@@ -1,0 +1,4 @@
+/sources/
+/validation/
+.venv*/
+__pycache__/

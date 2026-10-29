@@ -1,0 +1,37 @@
+{
+  "projects": [
+    {
+      "path": "sources/mt5-trading-common-py",
+      "extras": {
+        "base": [],
+        "full": [
+          "io",
+          "dukascopy",
+          "dukascopy-playwright",
+          "ml",
+          "conversion",
+          "viewer"
+        ]
+      },
+      "windows_extras": {
+        "full": [
+          "mt5"
+        ]
+      }
+    },
+    {
+      "path": "sources/mt5-trading-pipeline-py",
+      "extras": {
+        "base": [],
+        "full": []
+      }
+    },
+    {
+      "path": "sources/mt5-trading-research-py",
+      "extras": {
+        "base": [],
+        "full": []
+      }
+    }
+  ]
+}

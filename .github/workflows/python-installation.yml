@@ -1,0 +1,84 @@
+name: Python package installation (clean venv)
+
+on:
+  push:
+    paths: ['.github/workflows/python-installation.yml', 'tools/**', 'tests/**', 'suite-python.json']
+  pull_request:
+    paths: ['.github/workflows/python-installation.yml', 'tools/**', 'tests/**', 'suite-python.json']
+  workflow_dispatch:
+    inputs:
+      common_ref:
+        description: Common Python ref (use a commit SHA for a reproducible run)
+        default: main
+        required: true
+      pipeline_ref:
+        description: Pipeline Python ref
+        default: main
+        required: true
+      research_ref:
+        description: Research Python ref
+        default: main
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  installation:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+        profile: [base, full]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          architecture: x64
+          # No venv is restored. Do not cache installed site-packages.
+      - name: Test the validation driver
+        run: python -I -m unittest discover -s tests -v
+      - name: Checkout Common Python
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.MT5_COMMON_REPOSITORY || format('{0}/mt5-trading-common-py', github.repository_owner) }}
+          ref: ${{ inputs.common_ref || 'main' }}
+          path: sources/mt5-trading-common-py
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Checkout Pipeline Python
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.MT5_PIPELINE_REPOSITORY || format('{0}/mt5-trading-pipeline-py', github.repository_owner) }}
+          ref: ${{ inputs.pipeline_ref || 'main' }}
+          path: sources/mt5-trading-pipeline-py
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Checkout Research Python
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.MT5_RESEARCH_REPOSITORY || format('{0}/mt5-trading-research-py', github.repository_owner) }}
+          ref: ${{ inputs.research_ref || 'main' }}
+          path: sources/mt5-trading-research-py
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Build and validate installed packages
+        run: python -I tools/validate_python_suite.py --profile ${{ matrix.profile }} --output validation/run
+      - name: Keep diagnostic reports, including on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-${{ matrix.os }}-${{ matrix.profile }}
+          if-no-files-found: warn
+          path: |
+            validation/run/*.json
+            validation/run/*.txt
+            validation/run/*.log
+            validation/run/dist/**/*.whl
+            validation/run/dist/**/*.tar.gz
+          # Deliberately exclude venvs and the large third-party wheelhouse.
