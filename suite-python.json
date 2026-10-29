@@ -1,4 +1,5 @@
 {
+  "torch": {"variant": "cpu"},
   "projects": [
     {
       "path": "sources/mt5-trading-common-py",

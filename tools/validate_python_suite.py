@@ -14,6 +14,7 @@ import re
 import subprocess
 import shutil
 import tarfile
+import tempfile
 import sys
 import tomllib
 import uuid
@@ -90,10 +91,14 @@ def clean_environment():
 
 
 def execute(command, *, cwd, log, capture=False):
-    with log.open("a", encoding="utf-8") as stream:
+    # Every child owns its temporary files; remove pip-unpack/build leftovers
+    # as soon as the child exits. Never purge a runner's shared /tmp or cache.
+    with tempfile.TemporaryDirectory(prefix="process-", dir=log.parent) as temporary, log.open("a", encoding="utf-8") as stream:
         stream.write("\n$ " + repr([str(x) for x in command]) + "\n")
         stream.flush()
-        result = subprocess.run([str(x) for x in command], cwd=cwd, env=clean_environment(),
+        environment = clean_environment()
+        environment.update(TMPDIR=temporary, TEMP=temporary, TMP=temporary)
+        result = subprocess.run([str(x) for x in command], cwd=cwd, env=environment,
                                 stdout=subprocess.PIPE if capture else stream,
                                 stderr=stream if capture else subprocess.STDOUT, text=True,
                                 encoding="utf-8", errors="strict")
@@ -101,6 +106,45 @@ def execute(command, *, cwd, log, capture=False):
         tail="\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:])
         raise RuntimeError(f"Command failed (exit {result.returncode}); inspect {log}\n{tail}")
     return result.stdout if capture else None
+
+
+def discard(output, path):
+    """Only remove this run's generated directories, never checkouts/global caches."""
+    if not path.exists():
+        return
+    if path.is_symlink() or not path.resolve().is_relative_to(output.resolve()) or path.resolve() == output.resolve():
+        raise ValueError(f"Refusing cleanup outside the run directory: {path}")
+    shutil.rmtree(path)
+
+
+def disk_report(output, stage):
+    usage = shutil.disk_usage(output)
+    target = output / "disk-usage.json"
+    rows = json.loads(target.read_text(encoding="utf-8")) if target.exists() else []
+    rows.append({"stage": stage, "total": usage.total, "used": usage.used, "free": usage.free})
+    target.write_text(json.dumps(rows, indent=2), encoding="utf-8")
+    print(f"Disk [{stage}]: {usage.free / 1024**3:.2f} GiB free", flush=True)
+
+
+def torch_requirements(plan):
+    # The planner already evaluated markers for this platform/profile. Remove
+    # them for the direct CPU-index request (especially extra == ... markers).
+    requirements = sorted({text.split(";", 1)[0].strip() for entries in plan["install"].values() for text in entries
+                           if re.match(r"torch(?=[\s\[<>=!~@;]|$)", text, re.IGNORECASE)})
+    if any("@" in text for text in requirements):
+        raise ValueError("CPU Torch policy cannot override a declared direct Torch URL; correct the source requirement or select torch.variant=pypi")
+    return requirements
+
+
+def cpu_torch_contract(wheel):
+    metadata = check_internal_dependencies([wheel], False)
+    if set(metadata) != {"torch"}:
+        raise ValueError("Expected exactly one Torch distribution from the CPU index")
+    message = metadata["torch"][1]
+    for requirement in message.get_all("Requires-Dist", []):
+        if re.match(r"\s*(nvidia[-_]|cuda[-_])", requirement, re.IGNORECASE):
+            raise ValueError("The selected CPU Torch wheel unexpectedly declares GPU dependencies: " + requirement)
+    return message["Version"]
 
 
 def create_venv(directory):
@@ -148,12 +192,17 @@ if any(not row["ok"] for row in rows): raise RuntimeError(f"CLI/import checks fa
 '''
 
 
-def validate(manifest, output, profile):
+def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse=False):
     output.mkdir(parents=True, exist_ok=False)
     report = {"python": sys.version, "platform": sys.platform, "profile": profile, "success": False}
     log = output / "commands.log"
     try:
+        disk_report(output, "start")
         projects = load_projects(manifest)
+        configuration = json.loads(manifest.read_text(encoding="utf-8"))
+        torch_policy = configuration.get("torch", {}).get("variant", "cpu")
+        if torch_policy not in {"cpu", "pypi"}:
+            raise ValueError("torch.variant must be cpu or pypi")
         report["sources"] = []
         dist = output / "dist"
         dist.mkdir()
@@ -164,7 +213,7 @@ def validate(manifest, output, profile):
         # One fresh cumulative BUILD environment: predecessors are installed
         # before any dependent backend is invoked. Runtime remains separate.
         python = create_venv(output / ".venv-build")
-        execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "install", "--upgrade", "pip", "build", "packaging"], cwd=sandbox, log=log)
+        execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "install", "--upgrade", "pip", "build", "packaging"], cwd=sandbox, log=log)
         planner = Path(__file__).with_name("python_build_plan.py").resolve()
         payload = [{"name": p["name"], "metadata": str(p["source"] / "pyproject.toml"),
                     "extras": selected_extras(p, profile)} for p in projects]
@@ -178,11 +227,36 @@ def validate(manifest, output, profile):
         pins = output / "internal-constraints.txt"
         pins.write_text("", encoding="utf-8")
         wheels = []
+        cpu_wheel = None
+        cpu_constraints = output / "torch-constraints.txt"
+        cpu_constraints.write_text("", encoding="utf-8")
+        requested_torch = torch_requirements(plan) if torch_policy == "cpu" else []
+        if requested_torch:
+            cpu_directory = output / "cpu-wheels"
+            cpu_directory.mkdir()
+            print("Resolving CPU-only Torch from the official PyTorch CPU index", flush=True)
+            execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "download",
+                     "--only-binary=:all:", "--no-deps", "--index-url", "https://download.pytorch.org/whl/cpu",
+                     "--dest", cpu_directory, *requested_torch], cwd=sandbox, log=log)
+            candidates = list(cpu_directory.glob("*.whl"))
+            if len(candidates) != 1:
+                raise ValueError("Expected one compatible CPU Torch wheel")
+            cpu_wheel = candidates[0]
+            version = cpu_torch_contract(cpu_wheel)
+            # A direct constraint fixes both the version AND the wheel source.
+            # Other dependencies still use the normal index and keep their
+            # original Torch version restrictions; pip checks compatibility.
+            cpu_constraints.write_text("torch @ " + cpu_wheel.resolve().as_uri() + "\n", encoding="utf-8")
+            report["torch"] = {"variant": "cpu", "version": version,
+                               "index": "https://download.pytorch.org/whl/cpu", "wheel": cpu_wheel.name}
+        else:
+            report["torch"] = {"variant": torch_policy, "explicit_cpu_wheel": False}
 
         def install(requirements):
             if requirements:
-                execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "install", "--find-links", built_links,
-                         "--constraint", pins, *requirements], cwd=sandbox, log=log)
+                execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "install", "--find-links", built_links,
+                         "--constraint", pins, "--constraint", cpu_constraints,
+                         *requirements], cwd=sandbox, log=log)
 
         def hook_dependencies(source, kind, name):
             path = output / (name + "-" + kind + "-build-requires.json")
@@ -232,14 +306,17 @@ def validate(manifest, output, profile):
             sdist_metadata = tomllib.loads((roots[0] / "pyproject.toml").read_text(encoding="utf-8"))
             install(sdist_metadata.get("build-system", {}).get("requires", []))
             hook_dependencies(roots[0], "wheel", project["name"])
-            execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "wheel", "--no-build-isolation", "--no-deps", "--wheel-dir", destination, roots[0]], cwd=sandbox, log=log)
+            execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "wheel", "--no-build-isolation", "--no-deps", "--wheel-dir", destination, roots[0]], cwd=sandbox, log=log)
             built = list(destination.glob("*.whl"))
             if len(built) != 1:
                 raise ValueError(f"Expected exactly one wheel for {project['name']}")
             wheels.extend(built)
             metadata = check_internal_dependencies(wheels, False)
             pins.write_text("".join(name + "==" + message["Version"] + "\n" for name, (_, message) in metadata.items()), encoding="utf-8")
-            shutil.copyfile(built[0], built_links / built[0].name)
+            try:
+                os.link(built[0], built_links / built[0].name)
+            except OSError:
+                shutil.copyfile(built[0], built_links / built[0].name)
             # Check actual wheel requirements/markers before installation too.
             wheel_payload = [{"name": name, "metadata": str(path),
                               "extras": selected_extras(by_name[name], profile)} for name, (path, _) in metadata.items()]
@@ -248,7 +325,9 @@ def validate(manifest, output, profile):
             extras = selected_extras(project, profile)
             root = project["name"] + ("[" + ",".join(extras) + "]" if extras else "")
             install([root + " @ " + built[0].resolve().as_uri()])
-            execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "check"], cwd=sandbox, log=log)
+            execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "check"], cwd=sandbox, log=log)
+            discard(output, unpacked)
+            disk_report(output, "installed-" + project["name"])
         metadata = check_internal_dependencies(wheels, False)
         requirements = []
         for project in projects:
@@ -259,22 +338,36 @@ def validate(manifest, output, profile):
                 raise ValueError(f"Unknown extras for {project['name']}: {set(extras)-supported}")
             name = project["name"] + ("[" + ",".join(extras) + "]" if extras else "")
             requirements.append(name + " @ " + metadata[project["name"]][0].resolve().as_uri())
-        # Resolver/download tools also stay outside the runtime environment.
-        resolver = create_venv(output / ".venv-resolver")
-        execute([resolver, "-X", "utf8", "-I", "-m", "pip", "--isolated", "install", "--upgrade", "pip"], cwd=sandbox, log=log)
+        # All prerequisite imports/builds are complete. Release the large ML
+        # environment BEFORE downloading a second copy of its dependencies.
+        if not keep_environments:
+            discard(output, output / ".venv-build")
+        discard(output, built_links)
+        disk_report(output, "build-released")
+        # Resolution/download only needs pip: use the still-empty runtime venv,
+        # without installing build tools or application packages into it first.
+        runtime = create_venv(output / ".venv")
+        resolver = runtime
+        execute([resolver, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "install", "--upgrade", "pip"], cwd=sandbox, log=log)
         wheelhouse = output / "wheelhouse"
         wheelhouse.mkdir()
-        execute([resolver, "-X", "utf8", "-I", "-m", "pip", "--isolated", "download", "--only-binary=:all:",
-                 "--dest", wheelhouse, *requirements], cwd=sandbox, log=log)
-        print("Installing offline into a NEW runtime .venv", flush=True)
-        runtime = create_venv(output / ".venv")
+        execute([resolver, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "download", "--only-binary=:all:",
+                 "--dest", wheelhouse, "--constraint", cpu_constraints,
+                 *requirements], cwd=sandbox, log=log)
+        if cpu_wheel:
+            discard(output, output / "cpu-wheels")
+        disk_report(output, "wheelhouse-ready")
+        print("Installing offline into the NEW runtime .venv (pip only so far)", flush=True)
         offline = [project["name"] + ("[" + ",".join(selected_extras(project, profile)) + "]"
                    if selected_extras(project, profile) else "") for project in projects]
-        execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", "install", "--no-index", "--find-links", wheelhouse,
+        execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "install", "--no-index", "--find-links", wheelhouse,
                  "--report", output / "installation.json", *offline], cwd=sandbox, log=log)
-        execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", "check"], cwd=sandbox, log=log)
+        if not keep_wheelhouse:
+            discard(output, wheelhouse)
+        disk_report(output, "runtime-installed")
+        execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "check"], cwd=sandbox, log=log)
         for subcommand, filename in [("inspect", "environment.json"), ("freeze", "installed.txt")]:
-            result = execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", subcommand], cwd=sandbox, log=log, capture=True)
+            result = execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", subcommand], cwd=sandbox, log=log, capture=True)
             (output / filename).write_text(result, encoding="utf-8")
         execute([runtime, "-X", "utf8", "-I", "-c", SMOKE, json.dumps([p["name"] for p in projects]), output / "cli-smoke.json"], cwd=sandbox, log=log)
         report["success"] = True
@@ -282,7 +375,29 @@ def validate(manifest, output, profile):
         report["error"] = str(exc)
         raise
     finally:
+        # Keep source distributions, own wheels and diagnostics; the workflow
+        # does not publish environments or third-party wheelhouses.
+        primary_error = sys.exc_info()[0] is not None
+        cleanup_failure = None
+        try:
+            for unpacked in output.glob("sdist-*"):
+                if unpacked.is_dir():
+                    discard(output, unpacked)
+            if not keep_environments:
+                discard(output, output / ".venv-build")
+                discard(output, output / ".venv")
+            if not keep_wheelhouse:
+                discard(output, output / "wheelhouse")
+            discard(output, output / "cpu-wheels")
+            discard(output, output / "built-wheels")
+            disk_report(output, "finished")
+        except (OSError, ValueError) as cleanup_error:
+            report["cleanup_error"] = str(cleanup_error)
+            report["success"] = False
+            cleanup_failure = cleanup_error
         (output / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        if cleanup_failure is not None and not primary_error:
+            raise cleanup_failure
 
 
 def main():
@@ -290,9 +405,11 @@ def main():
     parser.add_argument("--manifest", type=Path, default=Path("suite-python.json"))
     parser.add_argument("--profile", choices=["base", "full"], default="base")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--keep-environments", action="store_true", help="Keep build/runtime venvs for local diagnosis (uses more disk)")
+    parser.add_argument("--keep-wheelhouse", action="store_true", help="Keep third-party wheels for packaging/offline reuse")
     args = parser.parse_args()
     output = args.output or Path("validation") / (datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:10])
-    validate(args.manifest.resolve(), output.resolve(), args.profile)
+    validate(args.manifest.resolve(), output.resolve(), args.profile, args.keep_environments, args.keep_wheelhouse)
 
 
 if __name__ == "__main__":
