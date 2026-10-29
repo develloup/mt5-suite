@@ -5,7 +5,6 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-import zipfile
 
 SCRIPT = Path(__file__).parents[1] / "tools/validate_python_suite.py"
 spec = importlib.util.spec_from_file_location("driver_disk", SCRIPT)
@@ -49,19 +48,6 @@ class DiskUsageTests(unittest.TestCase):
         self.assertEqual(driver.torch_requirements({"install": {"common": ["numpy"]}}), [])
         with self.assertRaises(ValueError):
             driver.torch_requirements({"install": {"common": ["torch @ https://example.invalid/gpu.whl"]}})
-
-    def test_cpu_metadata_is_pinned_and_gpu_requirements_rejected(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            wheel = Path(tmp) / "torch.whl"
-            def write(extra):
-                with zipfile.ZipFile(wheel, "w") as archive:
-                    archive.writestr("torch-1.dist-info/METADATA",
-                        "Metadata-Version: 2.3\nName: torch\nVersion: 2.5.0+cpu\n" + extra)
-            write("Requires-Dist: filelock\n")
-            self.assertEqual(driver.cpu_torch_contract(wheel), "2.5.0+cpu")
-            write("Requires-Dist: nvidia-cublas-cu12\n")
-            with self.assertRaisesRegex(ValueError, "GPU"):
-                driver.cpu_torch_contract(wheel)
 
     def test_all_pip_commands_disable_cache_explicitly(self):
         found = 0

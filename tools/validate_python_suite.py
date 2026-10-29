@@ -136,17 +136,6 @@ def torch_requirements(plan):
     return requirements
 
 
-def cpu_torch_contract(wheel):
-    metadata = check_internal_dependencies([wheel], False)
-    if set(metadata) != {"torch"}:
-        raise ValueError("Expected exactly one Torch distribution from the CPU index")
-    message = metadata["torch"][1]
-    for requirement in message.get_all("Requires-Dist", []):
-        if re.match(r"\s*(nvidia[-_]|cuda[-_])", requirement, re.IGNORECASE):
-            raise ValueError("The selected CPU Torch wheel unexpectedly declares GPU dependencies: " + requirement)
-    return message["Version"]
-
-
 def create_venv(directory):
     # No clear=True: refuse accidental reuse or deletion of an existing venv.
     if directory.exists():
@@ -242,7 +231,8 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
             if len(candidates) != 1:
                 raise ValueError("Expected one compatible CPU Torch wheel")
             cpu_wheel = candidates[0]
-            version = cpu_torch_contract(cpu_wheel)
+            version = json.loads(execute([python, "-X", "utf8", "-I", planner, "--cpu-torch", cpu_wheel],
+                                         cwd=sandbox, log=log, capture=True))
             # A direct constraint fixes both the version AND the wheel source.
             # Other dependencies still use the normal index and keep their
             # original Torch version restrictions; pip checks compatibility.

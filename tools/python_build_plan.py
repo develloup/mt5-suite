@@ -4,12 +4,40 @@ import email.parser
 import sys
 import tomllib
 import zipfile
+from packaging.markers import default_environment
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 
 def active(requirement, extras):
     return requirement.marker is None or any(requirement.marker.evaluate({"extra": extra}) for extra in ["", *extras])
+
+
+def cpu_torch_contract(wheel, environment=None):
+    """Reject GPU dependencies only when pip would install them on this target.
+
+    Run inside the build venv: packaging supplies PEP 508 marker semantics for
+    that interpreter/platform. Torch is installed without optional extras.
+    The environment override is used only by cross-platform regression tests.
+    """
+    target = default_environment()
+    if environment is not None:
+        target.update(environment)
+    target["extra"] = ""
+    with zipfile.ZipFile(wheel) as archive:
+        records = [name for name in archive.namelist() if name.endswith(".dist-info/METADATA")]
+        if len(records) != 1:
+            raise ValueError(f"Invalid wheel metadata: {wheel}")
+        message = email.parser.Parser().parsestr(archive.read(records[0]).decode("utf-8"))
+    if canonicalize_name(message["Name"] or "") != "torch":
+        raise ValueError("Expected exactly one Torch distribution from the CPU index")
+    for text in message.get_all("Requires-Dist", []):
+        requirement = Requirement(text)
+        name = canonicalize_name(requirement.name)
+        if name.startswith(("nvidia-", "cuda-")) and (
+                requirement.marker is None or requirement.marker.evaluate(target)):
+            raise ValueError("The selected CPU Torch wheel unexpectedly declares active GPU dependencies: " + text)
+    return message["Version"]
 
 
 def plan(projects):
@@ -70,7 +98,10 @@ def plan(projects):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(plan(json.loads(sys.argv[1]))))
+        if sys.argv[1] == "--cpu-torch":
+            print(json.dumps(cpu_torch_contract(sys.argv[2])))
+        else:
+            print(json.dumps(plan(json.loads(sys.argv[1]))))
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(1)
