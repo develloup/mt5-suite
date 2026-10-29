@@ -83,6 +83,8 @@ def clean_environment():
         if name.startswith(("PIP_", "PYTHON")) or name in {"VIRTUAL_ENV", "CONDA_PREFIX"}:
             environment.pop(name, None)
     environment["PYTHONNOUSERSITE"] = "1"
+    # Supports non-isolated descendants (e.g. generated CLI launchers).
+    # Our direct Python children also require -X utf8: -I ignores PYTHON*.
     environment["PYTHONUTF8"] = "1"
     return environment
 
@@ -93,7 +95,8 @@ def execute(command, *, cwd, log, capture=False):
         stream.flush()
         result = subprocess.run([str(x) for x in command], cwd=cwd, env=clean_environment(),
                                 stdout=subprocess.PIPE if capture else stream,
-                                stderr=stream if capture else subprocess.STDOUT, text=True)
+                                stderr=stream if capture else subprocess.STDOUT, text=True,
+                                encoding="utf-8", errors="strict")
     if result.returncode:
         tail="\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:])
         raise RuntimeError(f"Command failed (exit {result.returncode}); inspect {log}\n{tail}")
@@ -132,7 +135,7 @@ for name in names:
             ep.load()
             launcher=Path(sys.executable).parent/(ep.name+(".exe" if sys.platform=="win32" else ""))
             if not launcher.is_file(): raise RuntimeError(f"Missing launcher: {launcher}")
-            completed=subprocess.run([str(launcher),"--help"],capture_output=True,text=True,timeout=120)
+            completed=subprocess.run([str(launcher),"--help"],capture_output=True,text=True,encoding="utf-8",errors="strict",timeout=120)
             row.update(returncode=completed.returncode,stdout=completed.stdout,stderr=completed.stderr)
             if completed.returncode: raise RuntimeError(f"--help exited {completed.returncode}")
             row["ok"]=True
@@ -161,11 +164,11 @@ def validate(manifest, output, profile):
         # One fresh cumulative BUILD environment: predecessors are installed
         # before any dependent backend is invoked. Runtime remains separate.
         python = create_venv(output / ".venv-build")
-        execute([python, "-I", "-m", "pip", "--isolated", "install", "--upgrade", "pip", "build", "packaging"], cwd=sandbox, log=log)
+        execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "install", "--upgrade", "pip", "build", "packaging"], cwd=sandbox, log=log)
         planner = Path(__file__).with_name("python_build_plan.py").resolve()
         payload = [{"name": p["name"], "metadata": str(p["source"] / "pyproject.toml"),
                     "extras": selected_extras(p, profile)} for p in projects]
-        plan = json.loads(execute([python, "-I", planner, json.dumps(payload)], cwd=sandbox, log=log, capture=True))
+        plan = json.loads(execute([python, "-X", "utf8", "-I", planner, json.dumps(payload)], cwd=sandbox, log=log, capture=True))
         (output / "build-plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
         by_name = {p["name"]: p for p in projects}
         projects = [by_name[name] for name in plan["order"]]
@@ -178,12 +181,12 @@ def validate(manifest, output, profile):
 
         def install(requirements):
             if requirements:
-                execute([python, "-I", "-m", "pip", "--isolated", "install", "--find-links", built_links,
+                execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "install", "--find-links", built_links,
                          "--constraint", pins, *requirements], cwd=sandbox, log=log)
 
         def hook_dependencies(source, kind, name):
             path = output / (name + "-" + kind + "-build-requires.json")
-            execute([python, "-I", "-c",
+            execute([python, "-X", "utf8", "-I", "-c",
                      "import json,sys; from pathlib import Path; from build import ProjectBuilder; "
                      "Path(sys.argv[3]).write_text(json.dumps(sorted(ProjectBuilder(sys.argv[1]).get_requires_for_build(sys.argv[2]))),encoding='utf-8')",
                      source, kind, path], cwd=sandbox, log=log)
@@ -195,7 +198,7 @@ def validate(manifest, output, profile):
             hook_payload = [{"name": p["name"], "metadata": str(p["source"] / "pyproject.toml"),
                              "extras": selected_extras(p, profile)} for p in projects]
             hook_payload.append({"name": "hook", "metadata": str(contract), "extras": []})
-            hook_plan = json.loads(execute([python, "-I", planner, json.dumps(hook_payload)], cwd=sandbox, log=log, capture=True))
+            hook_plan = json.loads(execute([python, "-X", "utf8", "-I", planner, json.dumps(hook_payload)], cwd=sandbox, log=log, capture=True))
             built_names = {normalize(message["Name"]) for _, message in check_internal_dependencies(wheels, False).values()}
             unavailable = set(hook_plan["dependencies"]["hook"]) - built_names
             if unavailable:
@@ -214,7 +217,7 @@ def validate(manifest, output, profile):
             install(plan["install"][project["name"]])
             hook_dependencies(source, "sdist", project["name"])
             destination = dist / project["name"]
-            execute([python, "-I", "-m", "build", "--no-isolation", "--sdist", "--outdir", destination, source], cwd=sandbox, log=log)
+            execute([python, "-X", "utf8", "-I", "-m", "build", "--no-isolation", "--sdist", "--outdir", destination, source], cwd=sandbox, log=log)
             sdists = list(destination.glob("*.tar.gz"))
             if len(sdists) != 1:
                 raise ValueError(f"Expected exactly one sdist for {project['name']}")
@@ -229,7 +232,7 @@ def validate(manifest, output, profile):
             sdist_metadata = tomllib.loads((roots[0] / "pyproject.toml").read_text(encoding="utf-8"))
             install(sdist_metadata.get("build-system", {}).get("requires", []))
             hook_dependencies(roots[0], "wheel", project["name"])
-            execute([python, "-I", "-m", "pip", "--isolated", "wheel", "--no-build-isolation", "--no-deps", "--wheel-dir", destination, roots[0]], cwd=sandbox, log=log)
+            execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "wheel", "--no-build-isolation", "--no-deps", "--wheel-dir", destination, roots[0]], cwd=sandbox, log=log)
             built = list(destination.glob("*.whl"))
             if len(built) != 1:
                 raise ValueError(f"Expected exactly one wheel for {project['name']}")
@@ -240,12 +243,12 @@ def validate(manifest, output, profile):
             # Check actual wheel requirements/markers before installation too.
             wheel_payload = [{"name": name, "metadata": str(path),
                               "extras": selected_extras(by_name[name], profile)} for name, (path, _) in metadata.items()]
-            execute([python, "-I", planner, json.dumps(wheel_payload)], cwd=sandbox, log=log, capture=True)
+            execute([python, "-X", "utf8", "-I", planner, json.dumps(wheel_payload)], cwd=sandbox, log=log, capture=True)
             print("Installing built package:", project["name"], flush=True)
             extras = selected_extras(project, profile)
             root = project["name"] + ("[" + ",".join(extras) + "]" if extras else "")
             install([root + " @ " + built[0].resolve().as_uri()])
-            execute([python, "-I", "-m", "pip", "--isolated", "check"], cwd=sandbox, log=log)
+            execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "check"], cwd=sandbox, log=log)
         metadata = check_internal_dependencies(wheels, False)
         requirements = []
         for project in projects:
@@ -258,22 +261,22 @@ def validate(manifest, output, profile):
             requirements.append(name + " @ " + metadata[project["name"]][0].resolve().as_uri())
         # Resolver/download tools also stay outside the runtime environment.
         resolver = create_venv(output / ".venv-resolver")
-        execute([resolver, "-I", "-m", "pip", "--isolated", "install", "--upgrade", "pip"], cwd=sandbox, log=log)
+        execute([resolver, "-X", "utf8", "-I", "-m", "pip", "--isolated", "install", "--upgrade", "pip"], cwd=sandbox, log=log)
         wheelhouse = output / "wheelhouse"
         wheelhouse.mkdir()
-        execute([resolver, "-I", "-m", "pip", "--isolated", "download", "--only-binary=:all:",
+        execute([resolver, "-X", "utf8", "-I", "-m", "pip", "--isolated", "download", "--only-binary=:all:",
                  "--dest", wheelhouse, *requirements], cwd=sandbox, log=log)
         print("Installing offline into a NEW runtime .venv", flush=True)
         runtime = create_venv(output / ".venv")
         offline = [project["name"] + ("[" + ",".join(selected_extras(project, profile)) + "]"
                    if selected_extras(project, profile) else "") for project in projects]
-        execute([runtime, "-I", "-m", "pip", "--isolated", "install", "--no-index", "--find-links", wheelhouse,
+        execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", "install", "--no-index", "--find-links", wheelhouse,
                  "--report", output / "installation.json", *offline], cwd=sandbox, log=log)
-        execute([runtime, "-I", "-m", "pip", "--isolated", "check"], cwd=sandbox, log=log)
+        execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", "check"], cwd=sandbox, log=log)
         for subcommand, filename in [("inspect", "environment.json"), ("freeze", "installed.txt")]:
-            result = execute([runtime, "-I", "-m", "pip", "--isolated", subcommand], cwd=sandbox, log=log, capture=True)
+            result = execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", subcommand], cwd=sandbox, log=log, capture=True)
             (output / filename).write_text(result, encoding="utf-8")
-        execute([runtime, "-I", "-c", SMOKE, json.dumps([p["name"] for p in projects]), output / "cli-smoke.json"], cwd=sandbox, log=log)
+        execute([runtime, "-X", "utf8", "-I", "-c", SMOKE, json.dumps([p["name"] for p in projects]), output / "cli-smoke.json"], cwd=sandbox, log=log)
         report["success"] = True
     except Exception as exc:
         report["error"] = str(exc)
