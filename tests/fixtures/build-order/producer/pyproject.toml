@@ -1,0 +1,11 @@
+[build-system]
+requires=["hatchling"]
+build-backend="hatchling.build"
+[project]
+name="mt5-ci-producer"
+version="0.1.0"
+requires-python=">=3.10"
+[project.scripts]
+mt5-ci-producer="mt5_ci_producer:main"
+[tool.hatch.build.targets.wheel]
+packages=["src/mt5_ci_producer"]

@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import shutil
+import tarfile
 import sys
 import tomllib
 import uuid
@@ -50,7 +52,7 @@ def load_projects(manifest):
     return projects
 
 
-def check_internal_dependencies(wheels):
+def check_internal_dependencies(wheels, validate_internal=True):
     metadata = {}
     for wheel in wheels:
         with zipfile.ZipFile(wheel) as archive:
@@ -69,7 +71,7 @@ def check_internal_dependencies(wheels):
                 dependency = normalize(match[1])
                 # Never substitute an absent internal project with an arbitrary
                 # same-named package from the public package index.
-                if dependency.startswith("mt5-") and dependency not in metadata:
+                if validate_internal and dependency.startswith("mt5-") and dependency not in metadata:
                     raise ValueError(f"{name} requires internal package '{requirement}', but no suite wheel exists. "
                                      "Add its source repository to suite-python.json or correct the obsolete dependency.")
     return metadata
@@ -93,7 +95,8 @@ def execute(command, *, cwd, log, capture=False):
                                 stdout=subprocess.PIPE if capture else stream,
                                 stderr=stream if capture else subprocess.STDOUT, text=True)
     if result.returncode:
-        raise RuntimeError(f"Command failed (exit {result.returncode}); inspect {log}")
+        tail="\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:])
+        raise RuntimeError(f"Command failed (exit {result.returncode}); inspect {log}\n{tail}")
     return result.stdout if capture else None
 
 
@@ -155,7 +158,50 @@ def validate(manifest, output, profile):
         # build processes and contains neither src/ nor pytest configuration.
         sandbox = output / "runtime-cwd"
         sandbox.mkdir()
+        # One fresh cumulative BUILD environment: predecessors are installed
+        # before any dependent backend is invoked. Runtime remains separate.
+        python = create_venv(output / ".venv-build")
+        execute([python, "-I", "-m", "pip", "--isolated", "install", "--upgrade", "pip", "build", "packaging"], cwd=sandbox, log=log)
+        planner = Path(__file__).with_name("python_build_plan.py").resolve()
+        payload = [{"name": p["name"], "metadata": str(p["source"] / "pyproject.toml"),
+                    "extras": selected_extras(p, profile)} for p in projects]
+        plan = json.loads(execute([python, "-I", planner, json.dumps(payload)], cwd=sandbox, log=log, capture=True))
+        (output / "build-plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        by_name = {p["name"]: p for p in projects}
+        projects = [by_name[name] for name in plan["order"]]
+        print("Build/install order:", " -> ".join(plan["order"]), flush=True)
+        built_links = output / "built-wheels"
+        built_links.mkdir()
+        pins = output / "internal-constraints.txt"
+        pins.write_text("", encoding="utf-8")
         wheels = []
+
+        def install(requirements):
+            if requirements:
+                execute([python, "-I", "-m", "pip", "--isolated", "install", "--find-links", built_links,
+                         "--constraint", pins, *requirements], cwd=sandbox, log=log)
+
+        def hook_dependencies(source, kind, name):
+            path = output / (name + "-" + kind + "-build-requires.json")
+            execute([python, "-I", "-c",
+                     "import json,sys; from pathlib import Path; from build import ProjectBuilder; "
+                     "Path(sys.argv[3]).write_text(json.dumps(sorted(ProjectBuilder(sys.argv[1]).get_requires_for_build(sys.argv[2]))),encoding='utf-8')",
+                     source, kind, path], cwd=sandbox, log=log)
+            requirements = json.loads(path.read_text(encoding="utf-8"))
+            # Also validate dynamic backend requirements, so they cannot fetch
+            # an unbuilt/internal package from an unrelated public index.
+            contract = output / (name + "-" + kind + "-hook.toml")
+            contract.write_text('[project]\nname="hook"\ndependencies=' + json.dumps(requirements) + '\n', encoding="utf-8")
+            hook_payload = [{"name": p["name"], "metadata": str(p["source"] / "pyproject.toml"),
+                             "extras": selected_extras(p, profile)} for p in projects]
+            hook_payload.append({"name": "hook", "metadata": str(contract), "extras": []})
+            hook_plan = json.loads(execute([python, "-I", planner, json.dumps(hook_payload)], cwd=sandbox, log=log, capture=True))
+            built_names = {normalize(message["Name"]) for _, message in check_internal_dependencies(wheels, False).values()}
+            unavailable = set(hook_plan["dependencies"]["hook"]) - built_names
+            if unavailable:
+                raise ValueError(f"{name}: {kind} backend requires unbuilt internal packages {sorted(unavailable)}; declare them in build-system.requires")
+            install(requirements)
+
         for project in projects:
             print("Building release package:", project["name"], flush=True)
             source = project["source"]
@@ -163,21 +209,44 @@ def validate(manifest, output, profile):
                                       capture_output=True, text=True)
             report["sources"].append({"name": project["name"], "path": str(source),
                                       "commit": revision.stdout.strip() if not revision.returncode else None})
-            python = create_venv(output / (".venv-build-" + project["name"]))
-            execute([python, "-I", "-m", "pip", "--isolated", "install", "--upgrade", "pip", "build"], cwd=sandbox, log=log)
+            # Includes declared runtime, selected extras and backend requirements.
+            # Internal requirements can resolve only to already built, pinned wheels.
+            install(plan["install"][project["name"]])
+            hook_dependencies(source, "sdist", project["name"])
             destination = dist / project["name"]
-            execute([python, "-I", "-m", "build", "--sdist", "--outdir", destination, source], cwd=sandbox, log=log)
+            execute([python, "-I", "-m", "build", "--no-isolation", "--sdist", "--outdir", destination, source], cwd=sandbox, log=log)
             sdists = list(destination.glob("*.tar.gz"))
             if len(sdists) != 1:
                 raise ValueError(f"Expected exactly one sdist for {project['name']}")
-            # Build from the actual sdist, not directly from the checkout:
-            # omitted files in release sources become observable here.
-            execute([python, "-I", "-m", "pip", "--isolated", "wheel", "--no-deps", "--wheel-dir", destination, sdists[0]], cwd=sandbox, log=log)
+            # The wheel is still built from release source, not the checkout.
+            unpacked = output / ("sdist-" + project["name"])
+            unpacked.mkdir()
+            with tarfile.open(sdists[0]) as archive:
+                archive.extractall(unpacked, filter="data")
+            roots = list(unpacked.iterdir())
+            if len(roots) != 1 or not (roots[0] / "pyproject.toml").is_file():
+                raise ValueError(f"Invalid sdist layout: {sdists[0]}")
+            sdist_metadata = tomllib.loads((roots[0] / "pyproject.toml").read_text(encoding="utf-8"))
+            install(sdist_metadata.get("build-system", {}).get("requires", []))
+            hook_dependencies(roots[0], "wheel", project["name"])
+            execute([python, "-I", "-m", "pip", "--isolated", "wheel", "--no-build-isolation", "--no-deps", "--wheel-dir", destination, roots[0]], cwd=sandbox, log=log)
             built = list(destination.glob("*.whl"))
             if len(built) != 1:
                 raise ValueError(f"Expected exactly one wheel for {project['name']}")
             wheels.extend(built)
-        metadata = check_internal_dependencies(wheels)
+            metadata = check_internal_dependencies(wheels, False)
+            pins.write_text("".join(name + "==" + message["Version"] + "\n" for name, (_, message) in metadata.items()), encoding="utf-8")
+            shutil.copyfile(built[0], built_links / built[0].name)
+            # Check actual wheel requirements/markers before installation too.
+            wheel_payload = [{"name": name, "metadata": str(path),
+                              "extras": selected_extras(by_name[name], profile)} for name, (path, _) in metadata.items()]
+            execute([python, "-I", planner, json.dumps(wheel_payload)], cwd=sandbox, log=log, capture=True)
+            print("Installing built package:", project["name"], flush=True)
+            extras = selected_extras(project, profile)
+            root = project["name"] + ("[" + ",".join(extras) + "]" if extras else "")
+            install([root + " @ " + built[0].resolve().as_uri()])
+            execute([python, "-I", "-m", "pip", "--isolated", "check"], cwd=sandbox, log=log)
+        metadata = check_internal_dependencies(wheels, False)
         requirements = []
         for project in projects:
             extras = selected_extras(project, profile)

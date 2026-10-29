@@ -1,0 +1,15 @@
+[build-system]
+requires=["hatchling", "mt5-ci-producer==0.1.0"]
+build-backend="backend"
+backend-path=["."]
+[project]
+name="mt5-ci-consumer"
+version="0.1.0"
+requires-python=">=3.10"
+dependencies=["mt5-ci-producer==0.1.0"]
+[project.scripts]
+mt5-ci-consumer="mt5_ci_consumer:main"
+[tool.hatch.build.targets.wheel]
+packages=["src/mt5_ci_consumer"]
+[tool.hatch.build.targets.sdist]
+include=["src", "backend.py", "pyproject.toml"]

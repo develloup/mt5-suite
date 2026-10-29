@@ -30,18 +30,16 @@ Die aktuell vorhandenen Pflichtabhängigkeiten bleiben unverändert. Wenn beispi
 
 ## Ablauf
 
-1. Für jedes Projekt eine eigene neue `.venv-build-<name>` erstellen; darin nur Paket-Bauwerkzeuge installieren.
-2. Source Distribution bauen, anschließend **das Wheel aus diesem Quellarchiv** erzeugen. So fallen fehlende Dateien im Release-Quellpaket auf.
-3. Interne `mt5-*`-Abhängigkeiten kontrollieren. Ein fehlendes eigenes Paket darf nicht versehentlich vom öffentlichen Index bezogen werden.
-4. Mit einer separaten `.venv-resolver` alle gewählten Pakete/Extras und Drittanbieterabhängigkeiten in eine plattformspezifische Wheelhouse herunterladen. `--only-binary=:all:` verlangt verfügbare Wheels für Betriebssystem/Architektur/Python; eine fehlende Binärdistribution wird ausdrücklich gemeldet.
-5. Eine neue Runtime-`.venv` ohne System-/User-Site-Packages erstellen.
-6. Ausschließlich aus dieser Wheelhouse installieren: `--no-index`, keine Editable-Installation, kein Buildwerkzeug aus der Build-Umgebung. `--no-deps` wird **nicht** für die Runtime-Installation verwendet.
-7. `pip check`, Installationsreport, `pip inspect` und `pip freeze` ausführen.
-8. Außerhalb der Quellverzeichnisse die installierten CLI-Entry-Points laden und deren tatsächliche Starter mit `--help` aufrufen.
+1. Eine neue kumulative `.venv-build` anlegen und Buildwerkzeuge installieren.
+2. Die internen Abhängigkeiten aus pyproject.toml einschließlich gewählter Extras, Plattform-Marker und build-system.requires topologisch sortieren (`build-plan.json`).
+3. Voraussetzungen einer Komponente installieren, deren sdist und daraus ihr Wheel bauen, das Wheel sofort in die Build-venv installieren und pip check ausführen. Erst danach den nächsten abhängigen Build starten.
+4. Interne Pakete bleiben auf die bereits gebauten lokalen Versionen fixiert. Fehlende eigene Quellen, Zyklen und inkompatible Versionsanforderungen führen zu einem Fehler.
+5. In einer separaten Resolver-venv die Runtime-Wheelhouse aufbauen. Danach eine weitere neue `.venv` für die Offlineinstallation ohne Buildwerkzeuge erstellen.
+6. pip check, Installationsreport, pip inspect, pip freeze sowie Import-/CLI-Smokes außerhalb der Quellen ausführen.
 
-Der Driver nutzt `--no-deps` nur beim Erstellen des eigenen Wheels aus dem sdist. Die eigentliche Auflösung und Installation prüft alle Abhängigkeiten normal.
+Es werden keine Editable-Installationen verwendet: Die Prüfung soll die tatsächlich gebauten Release-Pakete und ihre Vollständigkeit testen. Die Build-venv wird nur innerhalb eines Laufs kumulativ verwendet; beim nächsten Lauf entstehen neue Umgebungen. Bereits existierende Ausgabeverzeichnisse werden abgewiesen.
 
-Es werden weder `.venv` noch installierte site-packages gecacht. Ausgabeverzeichnisse dürfen nicht bereits existieren; ein erneuter Lauf bekommt lokal automatisch einen neuen Namen. Auch die Build-Umgebungen werden nicht wiederverwendet.
+Die Einzelheiten, der separate Pipeline-Metadatenfehler und ein Zwei-Paket-Test mit echtem Backend-Import sind in [docs/python-build-order.md](docs/python-build-order.md) beschrieben.
 
 ## Ergebnisse
 
