@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 KEYS = ("common", "inference", "simulator", "ea")
@@ -73,6 +74,7 @@ def build():
     reports = output / "reports"
     reports.mkdir(parents=True)
     log = reports / "commands.log"
+    timings = []
     summary = {"success": False, "backend": "LIGHTGBM", "configuration": "Release",
                "tests": {"common": "all", "inference": "all", "ea": "all",
                          "sdk": "installed-package consumer",
@@ -95,13 +97,22 @@ def build():
 
     def run(command, cwd=ROOT, capture=False, env=None):
         command = [str(item) for item in command]
+        started = time.monotonic()
+        result = None
         with log.open("a", encoding="utf-8") as stream:
             stream.write("\n$ " + repr(command) + "\n")
             stream.flush()
-            result = subprocess.run(command, cwd=cwd, env=environment if env is None else env,
-                                    stdout=subprocess.PIPE if capture else stream,
-                                    stderr=stream if capture else subprocess.STDOUT,
-                                    text=True, encoding="utf-8", errors="replace")
+            try:
+                result = subprocess.run(command, cwd=cwd, env=environment if env is None else env,
+                                        stdout=subprocess.PIPE if capture else stream,
+                                        stderr=stream if capture else subprocess.STDOUT,
+                                        text=True, encoding="utf-8", errors="replace")
+            finally:
+                seconds = round(time.monotonic() - started, 3)
+                timings.append({"command": command, "seconds": seconds,
+                                "returncode": result.returncode if result is not None else None})
+                (reports / "command-timings.json").write_text(json.dumps(timings, indent=2), encoding="utf-8")
+                stream.write(f"\nElapsed: {seconds:.3f} seconds\n")
         if result.returncode:
             tail = "\n".join(log.read_text(encoding="utf-8").splitlines()[-45:])
             raise RuntimeError(f"Command failed ({result.returncode}); {log}\n{tail}")
@@ -109,7 +120,7 @@ def build():
 
     def configure(name, source, options=()):
         directory = output / "build" / name
-        flags = "/O2 /DNDEBUG /UNDEBUG" if windows else "-O2 -DNDEBUG -UNDEBUG"
+        flags = "/O2 /UNDEBUG" if windows else "-O2 -UNDEBUG"
         run(["cmake", "-S", source, "-B", directory, "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CXX_FLAGS_RELEASE={flags}",
              f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_INSTALL_LIBDIR=lib",

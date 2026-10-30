@@ -25,6 +25,29 @@ fixture = load("cpp_integration_fixture")
 
 
 class CppWorkflowTests(unittest.TestCase):
+    def test_failed_command_retains_timing_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            value = driver.config()
+
+            def execute(command, **kwargs):
+                if command == ["cmake", "--version"]:
+                    return subprocess.CompletedProcess(command, 42)
+                self.assertEqual(command, ["git", "rev-parse", "HEAD"])
+                sha = value["dependencies"].get(Path(kwargs["cwd"]).name, "a" * 40)
+                return subprocess.CompletedProcess(command, 0, stdout=sha + "\n")
+
+            (root / "cpp").mkdir()
+            shutil.copy2(ROOT / "cpp/vcpkg.json", root / "cpp/vcpkg.json")
+            with patch.object(driver, "ROOT", root), patch.object(driver, "config", return_value=value), \
+                    patch.object(driver.subprocess, "run", side_effect=execute):
+                with self.assertRaisesRegex(RuntimeError, "Command failed [(]42[)]"):
+                    driver.build()
+            timings = json.loads((root / "cpp-validation/reports/command-timings.json").read_text())
+            self.assertEqual(len(timings), 7)
+            self.assertEqual(timings[-1]["returncode"], 42)
+            self.assertTrue(all(row["seconds"] >= 0 for row in timings))
+
     @unittest.skipUnless(sys.platform == "linux" and all(shutil.which(tool) for tool in
                          ("cc", "cmake", "patchelf")), "Linux native packaging tools required")
     def test_linux_package_avoids_system_library_collision(self):
