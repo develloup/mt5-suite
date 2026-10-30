@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       - name: MSVC x64 environment
         if: runner.os == 'Windows'
-        uses: TheMrMilchmann/setup-msvc-dev@v4.1.0
+        uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9 # v4.1.0, Node.js 24
         with:
           arch: x64
       - name: Linux build prerequisites
