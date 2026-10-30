@@ -22,7 +22,6 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
       VCPKG_MAX_CONCURRENCY: '2'
       VCPKG_DISABLE_METRICS: '1'
-      VCPKG_BINARY_SOURCES: 'clear;files,${{ runner.temp }}/mt5-vcpkg-cache,readwrite'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -95,6 +94,8 @@ jobs:
           path: ${{ runner.temp }}/mt5-vcpkg-cache
           key: mt5-native-${{ runner.os }}-${{ hashFiles('cpp/**', 'suite-cpp.json') }}
       - name: Build, test, install separately and package
+        env:
+          VCPKG_BINARY_SOURCES: 'clear;files,${{ runner.temp }}/mt5-vcpkg-cache,readwrite'
         run: python -I tools/build_cpp_suite.py build
       - name: Keep native packages and diagnostics
         if: always()
