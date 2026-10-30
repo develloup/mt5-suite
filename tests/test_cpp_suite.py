@@ -1,8 +1,12 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
 import sqlite3
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -20,6 +24,67 @@ fixture = load("cpp_integration_fixture")
 
 
 class CppWorkflowTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux" and all(shutil.which(tool) for tool in
+                         ("cc", "cmake", "patchelf")), "Linux native packaging tools required")
+    def test_linux_package_avoids_system_library_collision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime, deps, stage = (root / name for name in ("runtime", "deps", "scan"))
+            (runtime / "bin").mkdir(parents=True)
+            (runtime / "lib").mkdir()
+            deps.mkdir()
+            clean = os.environ.copy()
+            clean.pop("LD_LIBRARY_PATH", None)
+            clean.pop("LD_PRELOAD", None)
+
+            def run(command):
+                result = subprocess.run(list(map(str, command)), env=clean,
+                                        capture_output=True, text=True)
+                if result.returncode:
+                    self.fail(f"{command}: {result.stdout}\n{result.stderr}")
+                return result
+
+            def compile_c(name, code, args):
+                source = root / (name + ".c")
+                source.write_text(code, encoding="utf-8")
+                run(["cc", source, *args])
+
+            # Same SONAME as Ubuntu's zlib, but a private test-only symbol.
+            leaf = deps / "libz.so.1"
+            compile_c("leaf", "int suite_value(void){return 42;}",
+                      ["-shared", "-fPIC", "-Wl,-soname,libz.so.1", "-o", leaf])
+            roots = []
+            for name, rpath in (("a", str(deps)), ("b", "")):
+                library = runtime / "lib" / ("lib" + name + ".so")
+                compile_c(name, f"extern int suite_value(void); int {name}(void){{return suite_value();}}",
+                          ["-shared", "-fPIC", "-Wl,-soname,lib" + name + ".so",
+                           "-L" + str(deps), "-l:libz.so.1", *(["-Wl,-rpath," + rpath] if rpath else []),
+                           "-o", library])
+                roots.append(library)
+            program = runtime / "bin/check"
+            compile_c("main", "extern int a(void),b(void); int main(void){return a()+b()!=84;}",
+                      [*roots, leaf, "-Wl,-rpath,$ORIGIN/../lib", "-o", program])
+            before = {p: p.read_bytes() for p in [*roots, program, leaf]}
+            script = ROOT / "tools/package_cpp_runtime.cmake"
+            old = subprocess.run(["cmake", "-DLIBRARIES=" + ";".join(map(str, roots)),
+                                  "-DSEARCH_DIRS=" + str(deps), "-DDESTINATION=" + str(root / "old"),
+                                  "-P", str(script)], env=clean, capture_output=True, text=True)
+            self.assertNotEqual(old.returncode, 0)
+            self.assertIn("Multiple conflicting paths", old.stderr)
+            driver.prepare_linux_runtime(runtime, deps, stage, run)
+            self.assertTrue(all(p.read_bytes() == data for p, data in before.items()))
+            run(["cmake", "-DEXECUTABLES=" + str(stage / "bin/check"),
+                 "-DLIBRARIES=" + ";".join(str(stage / p.relative_to(runtime)) for p in roots),
+                 "-DSEARCH_DIRS=" + str(stage / "lib"),
+                 "-DDESTINATION=" + str(runtime / "lib"), "-P", script])
+            for path in [program, *runtime.glob("lib/*.so*")]:
+                run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/../lib:$ORIGIN/../../lib", path])
+            shutil.rmtree(stage)
+            shutil.rmtree(deps)
+            relocated = root / "relocated"
+            runtime.rename(relocated)
+            run([relocated / "bin/check"])
+
     def test_dependency_baseline_matches_checkout(self):
         config = driver.config()
         dependencies = json.loads((ROOT / "cpp/vcpkg.json").read_text())

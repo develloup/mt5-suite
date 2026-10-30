@@ -14,6 +14,27 @@ ROOT = Path(__file__).resolve().parents[1]
 KEYS = ("common", "inference", "simulator", "ea")
 
 
+def prepare_linux_runtime(runtime, dependency_lib, stage, run):
+    """Resolve dependencies in a private tree with complete relative RUNPATHs."""
+    shutil.copytree(runtime, stage)
+    for library in sorted(dependency_lib.glob("*.so*")):
+        target = stage / "lib" / library.name
+        if target.exists():
+            if target.read_bytes() != library.read_bytes():
+                raise ValueError(f"Conflicting Linux runtime library: {library.name}")
+        else:
+            shutil.copy2(library, target, follow_symlinks=True)
+    # CMake's Linux resolver uses RUNPATH before ldconfig, but SEARCH_DIRS
+    # only after ldconfig. Give every staged ELF its complete package path
+    # before resolving, including transitive vcpkg dependencies.
+    for path in sorted(stage.rglob("*")):
+        if path.is_file():
+            with path.open("rb") as stream:
+                elf = stream.read(4) == b"\x7fELF"
+            if elf:
+                run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/../lib:$ORIGIN/../../lib", path])
+
+
 def config():
     value = json.loads((ROOT / "suite-cpp.json").read_text(encoding="utf-8"))
     for key in KEYS:
@@ -171,14 +192,22 @@ def build():
             raise ValueError(f"Missing installed inference shared library: {inference_path}")
         modules = sorted((runtime / "bin/eas").glob("*.dll" if windows else "*.so"))
         libraries = ([*sorted((runtime / "bin").glob("*.dll"))] if windows else [*sorted((runtime / "lib").glob("*.so*"))]) + modules
-        run(["cmake", f"-DEXECUTABLES={runtime / 'bin' / ('mt5sim-cpp' + exe_suffix)};{runtime / 'bin' / ('mt5-inference-cli' + exe_suffix)}",
+        scan = runtime
+        search_dirs = [prefix / "bin", prefix / "lib", dep_prefix / "bin", dep_prefix / "lib"]
+        if not windows:
+            scan = output / "linux-dependency-scan"
+            prepare_linux_runtime(runtime, dep_prefix / "lib", scan, run)
+            libraries = [scan / p.relative_to(runtime) for p in libraries]
+            search_dirs = [scan / "lib"]
+        run(["cmake", f"-DEXECUTABLES={scan / 'bin' / ('mt5sim-cpp' + exe_suffix)};{scan / 'bin' / ('mt5-inference-cli' + exe_suffix)}",
              "-DLIBRARIES=" + ";".join(str(p) for p in libraries),
-             f"-DSEARCH_DIRS={prefix / 'bin'};{prefix / 'lib'};{dep_prefix / 'bin'};{dep_prefix / 'lib'}",
+             "-DSEARCH_DIRS=" + ";".join(map(str, search_dirs)),
              f"-DDESTINATION={runtime / ('bin' if windows else 'lib')}",
              "-P", ROOT / "tools/package_cpp_runtime.cmake"])
         if not windows:
             for path in [*runtime.rglob("*.so*"), *[runtime / "bin" / name for name in ("mt5sim-cpp", "mt5-inference-cli")]]:
                 run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/../lib:$ORIGIN/../../lib", path])
+            shutil.rmtree(scan)
         # Retain third-party redistribution notices next to the binaries.
         for notice in (dep_prefix / "share").glob("*/copyright"):
             destination = runtime / "licenses" / notice.parent.name
