@@ -1,3 +1,4 @@
+from contextlib import closing
 import importlib.util
 import json
 import os
@@ -102,7 +103,7 @@ class CppWorkflowTests(unittest.TestCase):
     def test_fixture_contains_ticks_and_required_m1_partitions(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = fixture.generate(Path(tmp))
-            with sqlite3.connect(store / "catalog.sqlite") as db:
+            with closing(sqlite3.connect(store / "catalog.sqlite")) as db:
                 rows = db.execute("SELECT dataset,day,path FROM blocks").fetchall()
             datasets = {tuple(json.loads(row[0])) for row in rows}
             self.assertEqual(datasets, {("dukascopy", "EURUSD", "ticks", "base"),
