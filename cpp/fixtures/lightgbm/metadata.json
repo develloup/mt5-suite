@@ -1,0 +1,1 @@
+{"artifact_schema_version": 2, "framework": "lightgbm", "model_file": "model.txt", "features": ["directional_efficiency_24", "atr_14", "move_atr_24", "trend_direction", "atr_percentile_288", "session_tokyo", "session_london", "session_new_york"]}
