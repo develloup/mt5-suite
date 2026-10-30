@@ -1,10 +1,29 @@
 name: Python package installation (clean venv)
 
 on:
+  # Keep automatic Python runs independent of C++ tools and tests.
   push:
-    paths: ['.github/workflows/python-installation.yml', 'tools/**', 'tests/**', 'suite-python.json']
+    paths:
+      - '.github/workflows/python-installation.yml'
+      - 'suite-python.json'
+      - 'tools/validate_python_suite.py'
+      - 'tools/python_build_plan.py'
+      - 'tests/test_validation_driver.py'
+      - 'tests/test_utf8_subprocess.py'
+      - 'tests/test_disk_usage.py'
+      - 'tests/build_plan_contract.py'
+      - 'tests/fixtures/build-order/**'
   pull_request:
-    paths: ['.github/workflows/python-installation.yml', 'tools/**', 'tests/**', 'suite-python.json']
+    paths:
+      - '.github/workflows/python-installation.yml'
+      - 'suite-python.json'
+      - 'tools/validate_python_suite.py'
+      - 'tools/python_build_plan.py'
+      - 'tests/test_validation_driver.py'
+      - 'tests/test_utf8_subprocess.py'
+      - 'tests/test_disk_usage.py'
+      - 'tests/build_plan_contract.py'
+      - 'tests/fixtures/build-order/**'
   workflow_dispatch:
     inputs:
       common_ref:
