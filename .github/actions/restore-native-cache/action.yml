@@ -1,0 +1,79 @@
+name: Restore native dependency cache with bounded retries
+description: Retry downloads and prohibit an accidental cold build after transport failures.
+inputs:
+  path:
+    description: Binary cache directory
+    required: true
+  key:
+    description: Primary cache key
+    required: true
+  restore-keys:
+    description: Ordered fallback prefixes
+    required: true
+  token:
+    description: Suite GITHUB_TOKEN with actions read permission
+    required: true
+outputs:
+  cache-primary-key:
+    description: Key used when saving packages
+    value: ${{ inputs.key }}
+  cache-hit:
+    description: Whether the primary key was restored exactly
+    value: ${{ steps.first.outputs.cache-hit || steps.second.outputs.cache-hit || steps.third.outputs.cache-hit }}
+  ready:
+    description: Restore succeeded or absence was confirmed
+    value: ${{ steps.guard.outputs.ready }}
+runs:
+  using: composite
+  steps:
+    - name: Restore native cache (attempt 1 of 3)
+      id: first
+      continue-on-error: true
+      uses: actions/cache/restore@v6
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+    - name: Wait before second download attempt
+      if: steps.first.outputs.cache-matched-key == ''
+      shell: bash
+      run: python -I -c "import time; time.sleep(5)"
+    - name: Restore native cache (attempt 2 of 3)
+      id: second
+      if: steps.first.outputs.cache-matched-key == ''
+      continue-on-error: true
+      uses: actions/cache/restore@v6
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+    - name: Wait before final download attempt
+      if: steps.first.outputs.cache-matched-key == '' && steps.second.outputs.cache-matched-key == ''
+      shell: bash
+      run: python -I -c "import time; time.sleep(10)"
+    - name: Restore native cache (attempt 3 of 3)
+      id: third
+      if: steps.first.outputs.cache-matched-key == '' && steps.second.outputs.cache-matched-key == ''
+      continue-on-error: true
+      uses: actions/cache/restore@v6
+      env:
+        SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+    - name: Distinguish confirmed miss from unavailable cache
+      id: guard
+      shell: bash
+      env:
+        CACHE_MATCHED_KEY: ${{ steps.first.outputs.cache-matched-key || steps.second.outputs.cache-matched-key || steps.third.outputs.cache-matched-key }}
+        CACHE_PRIMARY_KEY: ${{ inputs.key }}
+        CACHE_RESTORE_KEYS: ${{ inputs.restore-keys }}
+        CACHE_DIRECTORY: ${{ inputs.path }}
+        CACHE_TOKEN: ${{ inputs.token }}
+        CACHE_POLICY_SCRIPT: ${{ github.action_path }}/policy.py
+      run: python -X utf8 -I "$CACHE_POLICY_SCRIPT"
