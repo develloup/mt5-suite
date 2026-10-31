@@ -168,6 +168,14 @@ def build():
              f"--triplet={triplet}", f"--overlay-triplets={ROOT / 'cpp/triplets'}",
              f"--x-manifest-root={ROOT / 'cpp'}", f"--x-install-root={installed}", "--clean-after-build"])
         shutil.copyfile(installed / "vcpkg/status", reports / "native-dependencies.txt")
+        # Compile all public SDK headers and all EAs before LightGBM/Common.
+        # vcpkg is already installed once; this step does not rebuild it.
+        run([sys.executable, "-X", "utf8", "-I", ROOT / "tools/check_cpp_sdk.py",
+             "--sdk-include", sources["simulator"] / "include",
+             "--ea-source", sources["ea"] / "src",
+             "--inference-include", sources["inference"] / "include",
+             "--include", dep_prefix / "include", "--output", reports / "sdk-preflight"])
+
         # Native CPU LightGBM is independent of the inference DLL. It is built
         # from a pinned checkout, then found as an installed dependency.
         native = configure("lightgbm", lightgbm, ["-DBUILD_TESTING=OFF", "-DBUILD_CLI=OFF",
@@ -181,11 +189,12 @@ def build():
             "-DMT5_INFERENCE_USE_LOCAL_TRADING_COMMON=OFF",
             "-DMT5_INFERENCE_BUILD_ANALYZE=OFF", "-DMT5_INFERENCE_BUILD_CLI=ON"])
         sim_tests = ["mt5sim_indexed_tick_cursor_contract_test", "mt5sim_copy_rates_closed_contract_test",
-                     "mt5sim_profit_factor_text_contract_test", "mt5sim_path_input_validation_test"]
+                     "mt5sim_profit_factor_text_contract_test", "mt5sim_path_input_validation_test",
+                     "mt5sim_sdk_portability_test", "mt5sim_network_contract_test"]
         compile_and_test("simulator", sources["simulator"], ["-DMT5SIM_USE_LOCAL_TRADING_COMMON=OFF",
             "-DMT5SIM_BUILD_GUI=OFF",
             "-DMT5SIM_ENABLE_OPENCL=OFF", "-DMT5SIM_ENABLE_ONNX=OFF"],
-            ["mt5sim-cpp", *sim_tests], r"^mt5sim\.(indexed_tick_cursor_contract|copy_rates_closed_contract|profit_factor_text_contract|path_input_validation)$")
+            ["mt5sim-cpp", *sim_tests], r"^mt5sim\.(indexed_tick_cursor_contract|copy_rates_closed_contract|profit_factor_text_contract|path_input_validation|sdk_portability|network_contract)$")
         compile_and_test("ea", sources["ea"], [f"-DMT5_INFERENCE_INCLUDE_DIR={prefix / 'include'}"])
         compile_and_test("sdk-consumer", ROOT / "cpp/sdk-consumer")
         # Packaging uses a copy. Source/build/install directories are not added
@@ -241,6 +250,12 @@ def build():
         if not modules:
             raise ValueError("EA package is empty")
         for module in modules:
+            if windows:
+                exports = run(["dumpbin", "/nologo", "/exports", module], capture=True)
+                (reports / (module.name + ".exports.txt")).write_text(exports, encoding="utf-8")
+                import re
+                if not re.search(r"\bmt5sim_get_ea_api\b", exports):
+                    raise ValueError(f"EA DLL does not export mt5sim_get_ea_api: {module}")
             run([runtime / "bin" / ("mt5sim-cpp" + exe_suffix), "ea", "check", module, "--library-path", inference_path.parent], cwd=smoke, env=clean)
         (reports / "runtime-smoke.json").write_text(json.dumps({"inference": info, "ea_modules": [p.name for p in modules]}, indent=2), encoding="utf-8")
         # Real CLI replay through Common's indexed store and the actual EA/DLL.

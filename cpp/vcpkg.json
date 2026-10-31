@@ -4,7 +4,7 @@
   "builtin-baseline": "ef7dbf94b9198bc58f45951adcf1f041fcbc5ea0",
   "dependencies": [
     {"name": "arrow", "default-features": false, "features": ["parquet"]},
-    "cli11", "sqlite3", "openssl", "zlib",
+    "cli11", "sqlite3", "openssl", "zlib", "boost-math",
     {"name": "curl", "default-features": false, "features": ["openssl"]}
   ]
 }
