@@ -1,0 +1,124 @@
+name: Release Suite
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: Manifest of the successful RC to promote
+        default: suite.json
+        type: string
+  workflow_call:
+    inputs:
+      manifest:
+        type: string
+        default: suite.json
+    secrets:
+      SUITE_READ_TOKEN:
+        required: false
+      SUITE_RELEASE_TOKEN:
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: marketforge-release
+  cancel-in-progress: false
+jobs:
+  config:
+    uses: ./.github/workflows/read-suite.yml
+    with:
+      manifest: ${{ inputs.manifest || 'suite.json' }}
+  prepare:
+    needs: config
+    runs-on: ${{ needs.config.outputs.linux_runner }}
+    outputs:
+      version: ${{ steps.promote.outputs.version }}
+      source_commit: ${{ steps.promote.outputs.source_commit }}
+      retention: ${{ steps.promote.outputs.retention }}
+      already_published: ${{ steps.promote.outputs.already_published }}
+      url: ${{ steps.promote.outputs.url }}
+      tool_python: ${{ steps.promote.outputs.tool_python }}
+      linux_runner: ${{ needs.config.outputs.linux_runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Require the Suite-only release credential before any build
+        env:
+          SUITE_RELEASE_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
+        run: python -I -c "import os; assert os.environ.get('SUITE_RELEASE_TOKEN'), 'Configure SUITE_RELEASE_TOKEN for this Suite repository (Contents and Workflows read/write)'"
+      - name: Check release contracts before expensive builds
+        run: |
+          python -I -m unittest discover -s tests -v
+          python -I -m unittest discover -s tests -p release_integration.py -v
+      - name: Promote the manifest RC to a pinned stable recipe
+        id: promote
+        env:
+          GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
+          MF_MANIFEST: ${{ inputs.manifest || 'suite.json' }}
+        run: python -I tools/release_suite.py prepare --manifest "$MF_MANIFEST"
+      - uses: actions/upload-artifact@v7
+        if: steps.promote.outputs.already_published != 'true'
+        with:
+          name: marketforge-promotion-lock
+          path: .marketforge/*.json
+          include-hidden-files: true
+          retention-days: ${{ steps.promote.outputs.retention }}
+      - name: Report an already verified published release
+        if: steps.promote.outputs.already_published == 'true'
+        env:
+          RELEASE_URL: ${{ steps.promote.outputs.url }}
+        run: echo "Release already published and asset digests verified - $RELEASE_URL"
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.already_published != 'true'
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/build-suite.yml
+    with:
+      manifest: ${{ inputs.manifest || 'suite.json' }}
+      lock_artifact: marketforge-promotion-lock
+      source_commit: ${{ needs.prepare.outputs.source_commit }}
+    secrets:
+      SUITE_READ_TOKEN: ${{ secrets.SUITE_READ_TOKEN }}
+  stage:
+    needs: [prepare, build]
+    runs-on: ${{ needs.prepare.outputs.linux_runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.prepare.outputs.tool_python }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-suite-${{ needs.prepare.outputs.version }}
+          path: release-input
+      - name: Verify stable rebuild, collect commits and prepare installable assets
+        env:
+          GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
+          MF_SOURCE_TOKEN: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+        run: python -I tools/release_suite.py stage --lock release-input/suite.lock.json --bundle release-input --output release-assets
+      - uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-release-assets-${{ needs.prepare.outputs.version }}
+          path: release-assets/*
+          retention-days: ${{ needs.prepare.outputs.retention }}
+  publish:
+    needs: [prepare, stage]
+    runs-on: ${{ needs.prepare.outputs.linux_runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-release-assets-${{ needs.prepare.outputs.version }}
+          path: release-assets
+      - name: Create annotated tag, upload and verify draft assets, publish
+        env:
+          GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
+        run: python -I tools/release_suite.py publish --lock release-assets/suite.lock.json --output release-assets

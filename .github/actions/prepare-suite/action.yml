@@ -1,0 +1,142 @@
+name: Prepare MarketForge baseline
+description: Resolve once or reuse the exact Suite lock from the controller
+inputs:
+  manifest:
+    default: suite.json
+    description: Manifest path inside this Suite checkout
+  lock-artifact:
+    default: ''
+    description: Existing lock artifact from the same workflow run
+  token:
+    required: true
+    description: Read token for private source repositories
+outputs:
+  linux_runner:
+    description: Manifest Linux runner
+    value: ${{ steps.plan.outputs.linux_runner }}
+  windows_runner:
+    description: Manifest Windows runner
+    value: ${{ steps.plan.outputs.windows_runner }}
+  suite_commit:
+    description: Exact Suite recipe commit
+    value: ${{ steps.plan.outputs.suite_commit }}
+  version:
+    description: Manifest-derived version
+    value: ${{ steps.plan.outputs.version }}
+  retention:
+    description: Manifest-derived retention
+    value: ${{ steps.plan.outputs.retention }}
+  tool_python:
+    description: Manifest-derived tool_python
+    value: ${{ steps.plan.outputs.tool_python }}
+  lock_digest:
+    description: Manifest-derived lock_digest
+    value: ${{ steps.plan.outputs.lock_digest }}
+  python_matrix:
+    description: Manifest-derived python_matrix
+    value: ${{ steps.plan.outputs.python_matrix }}
+  qt_version:
+    description: Pinned Qt version
+    value: ${{ steps.plan.outputs.qt_version }}
+  package_matrix:
+    description: Installer target matrix
+    value: ${{ steps.plan.outputs.package_matrix }}
+  cpp_matrix:
+    description: Manifest-derived cpp_matrix
+    value: ${{ steps.plan.outputs.cpp_matrix }}
+  common_py_repository:
+    description: Manifest-derived common_py_repository
+    value: ${{ steps.plan.outputs.common_py_repository }}
+  common_py_ref:
+    description: Manifest-derived common_py_ref
+    value: ${{ steps.plan.outputs.common_py_ref }}
+  common_py_path:
+    description: Manifest-derived common_py_path
+    value: ${{ steps.plan.outputs.common_py_path }}
+  pipeline_py_repository:
+    description: Manifest-derived pipeline_py_repository
+    value: ${{ steps.plan.outputs.pipeline_py_repository }}
+  pipeline_py_ref:
+    description: Manifest-derived pipeline_py_ref
+    value: ${{ steps.plan.outputs.pipeline_py_ref }}
+  pipeline_py_path:
+    description: Manifest-derived pipeline_py_path
+    value: ${{ steps.plan.outputs.pipeline_py_path }}
+  research_py_repository:
+    description: Manifest-derived research_py_repository
+    value: ${{ steps.plan.outputs.research_py_repository }}
+  research_py_ref:
+    description: Manifest-derived research_py_ref
+    value: ${{ steps.plan.outputs.research_py_ref }}
+  research_py_path:
+    description: Manifest-derived research_py_path
+    value: ${{ steps.plan.outputs.research_py_path }}
+  common_cpp_repository:
+    description: Manifest-derived common_cpp_repository
+    value: ${{ steps.plan.outputs.common_cpp_repository }}
+  common_cpp_ref:
+    description: Manifest-derived common_cpp_ref
+    value: ${{ steps.plan.outputs.common_cpp_ref }}
+  common_cpp_path:
+    description: Manifest-derived common_cpp_path
+    value: ${{ steps.plan.outputs.common_cpp_path }}
+  inference_cpp_repository:
+    description: Manifest-derived inference_cpp_repository
+    value: ${{ steps.plan.outputs.inference_cpp_repository }}
+  inference_cpp_ref:
+    description: Manifest-derived inference_cpp_ref
+    value: ${{ steps.plan.outputs.inference_cpp_ref }}
+  inference_cpp_path:
+    description: Manifest-derived inference_cpp_path
+    value: ${{ steps.plan.outputs.inference_cpp_path }}
+  simulator_cpp_repository:
+    description: Manifest-derived simulator_cpp_repository
+    value: ${{ steps.plan.outputs.simulator_cpp_repository }}
+  simulator_cpp_ref:
+    description: Manifest-derived simulator_cpp_ref
+    value: ${{ steps.plan.outputs.simulator_cpp_ref }}
+  simulator_cpp_path:
+    description: Manifest-derived simulator_cpp_path
+    value: ${{ steps.plan.outputs.simulator_cpp_path }}
+  ea_cpp_repository:
+    description: Manifest-derived ea_cpp_repository
+    value: ${{ steps.plan.outputs.ea_cpp_repository }}
+  ea_cpp_ref:
+    description: Manifest-derived ea_cpp_ref
+    value: ${{ steps.plan.outputs.ea_cpp_ref }}
+  ea_cpp_path:
+    description: Manifest-derived ea_cpp_path
+    value: ${{ steps.plan.outputs.ea_cpp_path }}
+  vcpkg_ref:
+    description: Manifest-derived vcpkg_ref
+    value: ${{ steps.plan.outputs.vcpkg_ref }}
+  lightgbm_ref:
+    description: Manifest-derived lightgbm_ref
+    value: ${{ steps.plan.outputs.lightgbm_ref }}
+  vcpkg_repository:
+    description: Manifest-derived vcpkg_repository
+    value: ${{ steps.plan.outputs.vcpkg_repository }}
+  lightgbm_repository:
+    description: Manifest-derived lightgbm_repository
+    value: ${{ steps.plan.outputs.lightgbm_repository }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v7
+      if: inputs.lock-artifact != ''
+      with:
+        name: ${{ inputs.lock-artifact }}
+        path: .marketforge
+    - id: plan
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        MF_SUITE_TOKEN: ${{ github.token }}
+        MF_MANIFEST: ${{ inputs.manifest }}
+        MF_LOCK_ARTIFACT: ${{ inputs.lock-artifact }}
+      run: |
+        if [ -z "$MF_LOCK_ARTIFACT" ]; then
+          python -I tools/marketforge.py freeze --manifest "$MF_MANIFEST"
+        else
+          python -I tools/marketforge.py plan
+        fi

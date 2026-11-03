@@ -74,7 +74,7 @@ def check_internal_dependencies(wheels, validate_internal=True):
                 # same-named package from the public package index.
                 if validate_internal and dependency.startswith("mt5-") and dependency not in metadata:
                     raise ValueError(f"{name} requires internal package '{requirement}', but no suite wheel exists. "
-                                     "Add its source repository to suite-python.json or correct the obsolete dependency.")
+                                     "Add its source repository to suite.json or correct the obsolete dependency.")
     return metadata
 
 
@@ -153,6 +153,7 @@ import subprocess
 import sys
 
 names=json.loads(sys.argv[1]); output=Path(sys.argv[2]); rows=[]
+expected=json.loads(sys.argv[3]) if len(sys.argv)>3 else None
 assert sys.prefix!=sys.base_prefix, "Runtime is not a venv"
 assert not site.ENABLE_USER_SITE, "User site packages must be disabled"
 prefix=Path(sys.prefix).resolve()
@@ -171,6 +172,11 @@ for name in names:
             completed=subprocess.run([str(launcher),"--help"],capture_output=True,text=True,encoding="utf-8",errors="strict",timeout=120)
             row.update(returncode=completed.returncode,stdout=completed.stdout,stderr=completed.stderr)
             if completed.returncode: raise RuntimeError(f"--help exited {completed.returncode}")
+            if expected:
+                if distribution.version!=expected["python_version"]: raise RuntimeError("Incorrect distribution version")
+                version=subprocess.run([str(launcher),"--version"],capture_output=True,text=True,encoding="utf-8",errors="strict",timeout=120)
+                if version.returncode or version.stdout.strip()!=expected["version"]: raise RuntimeError("Incorrect CLI Suite version: "+version.stdout)
+                row["suite_version"]=version.stdout.strip()
             row["ok"]=True
         except Exception as exc:
             row.update(ok=False,error=repr(exc))
@@ -178,6 +184,7 @@ for name in names:
 output.write_text(json.dumps(rows,indent=2),encoding="utf-8")
 if not rows: raise RuntimeError("No console scripts found; smoke coverage would be empty")
 if any(not row["ok"] for row in rows): raise RuntimeError(f"CLI/import checks failed; see {output}")
+if expected: (output.parent/"marketforge-versions.json").write_text(json.dumps({**expected,"entry_points":rows},indent=2),encoding="utf-8")
 '''
 
 
@@ -219,6 +226,16 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
         cpu_wheel = None
         cpu_constraints = output / "torch-constraints.txt"
         cpu_constraints.write_text("", encoding="utf-8")
+        external_pins = output / "external-constraints.txt"
+        cell = "marketforge-python-" + configuration.get("runners", {}).get(sys.platform, sys.platform) + "-" + str(sys.version_info.major) + "." + str(sys.version_info.minor) + "-" + profile
+        locked = configuration.get("dependency_locks", {}).get(cell, {})
+        lines = []
+        for name, version in sorted(locked.items()):
+            if normalize(name) in by_name or normalize(name) == "pip": continue
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+!-]*", version):
+                raise ValueError("Invalid Python dependency lock")
+            lines.append(name + "==" + version + "\n")
+        external_pins.write_text("".join(lines), encoding="utf-8")
         requested_torch = torch_requirements(plan) if torch_policy == "cpu" else []
         if requested_torch:
             cpu_directory = output / "cpu-wheels"
@@ -226,7 +243,7 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
             print("Resolving CPU-only Torch from the official PyTorch CPU index", flush=True)
             execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "download",
                      "--only-binary=:all:", "--no-deps", "--index-url", "https://download.pytorch.org/whl/cpu",
-                     "--dest", cpu_directory, *requested_torch], cwd=sandbox, log=log)
+                     "--dest", cpu_directory, "--constraint", external_pins, *requested_torch], cwd=sandbox, log=log)
             candidates = list(cpu_directory.glob("*.whl"))
             if len(candidates) != 1:
                 raise ValueError("Expected one compatible CPU Torch wheel")
@@ -245,7 +262,7 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
         def install(requirements):
             if requirements:
                 execute([python, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "install", "--find-links", built_links,
-                         "--constraint", pins, "--constraint", cpu_constraints,
+                         "--constraint", pins, "--constraint", cpu_constraints, "--constraint", external_pins,
                          *requirements], cwd=sandbox, log=log)
 
         def hook_dependencies(source, kind, name):
@@ -342,7 +359,7 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
         wheelhouse = output / "wheelhouse"
         wheelhouse.mkdir()
         execute([resolver, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "download", "--only-binary=:all:",
-                 "--dest", wheelhouse, "--constraint", cpu_constraints,
+                 "--dest", wheelhouse, "--constraint", cpu_constraints, "--constraint", external_pins,
                  *requirements], cwd=sandbox, log=log)
         if cpu_wheel:
             discard(output, output / "cpu-wheels")
@@ -359,7 +376,11 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
         for subcommand, filename in [("inspect", "environment.json"), ("freeze", "installed.txt")]:
             result = execute([runtime, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", subcommand], cwd=sandbox, log=log, capture=True)
             (output / filename).write_text(result, encoding="utf-8")
-        execute([runtime, "-X", "utf8", "-I", "-c", SMOKE, json.dumps([p["name"] for p in projects]), output / "cli-smoke.json"], cwd=sandbox, log=log)
+        smoke = [runtime, "-X", "utf8", "-I", "-c", SMOKE, json.dumps([p["name"] for p in projects]), output / "cli-smoke.json"]
+        if configuration.get("suite_version"):
+            smoke.append(json.dumps({"version": configuration["suite_version"], "python_version": configuration["expected_python_version"],
+                                     "lock_digest": configuration["lock_digest"]}))
+        execute(smoke, cwd=sandbox, log=log)
         report["success"] = True
     except Exception as exc:
         report["error"] = str(exc)
@@ -392,7 +413,7 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", type=Path, default=Path("suite-python.json"))
+    parser.add_argument("--manifest", type=Path, default=Path(".marketforge/python.json"))
     parser.add_argument("--profile", choices=["base", "full"], default="base")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--keep-environments", action="store_true", help="Keep build/runtime venvs for local diagnosis (uses more disk)")

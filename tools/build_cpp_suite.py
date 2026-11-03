@@ -15,16 +15,17 @@ ROOT = Path(__file__).resolve().parents[1]
 KEYS = ("common", "inference", "simulator", "ea")
 
 
-def prepare_linux_runtime(runtime, dependency_lib, stage, run):
+def prepare_linux_runtime(runtime, dependency_lib, stage, run, extra_dependency_lib=()):
     """Resolve dependencies in a private tree with complete relative RUNPATHs."""
     shutil.copytree(runtime, stage)
-    for library in sorted(dependency_lib.glob("*.so*")):
-        target = stage / "lib" / library.name
-        if target.exists():
-            if target.read_bytes() != library.read_bytes():
-                raise ValueError(f"Conflicting Linux runtime library: {library.name}")
-        else:
-            shutil.copy2(library, target, follow_symlinks=True)
+    for directory in [dependency_lib, *extra_dependency_lib]:
+        for library in sorted(directory.glob("*.so*")):
+            target = stage / "lib" / library.name
+            if target.exists():
+                if target.read_bytes() != library.read_bytes():
+                    raise ValueError(f"Conflicting Linux runtime library: {library.name}")
+            else:
+                shutil.copy2(library, target, follow_symlinks=True)
     # CMake's Linux resolver uses RUNPATH before ldconfig, but SEARCH_DIRS
     # only after ldconfig. Give every staged ELF its complete package path
     # before resolving, including transitive vcpkg dependencies.
@@ -33,11 +34,16 @@ def prepare_linux_runtime(runtime, dependency_lib, stage, run):
             with path.open("rb") as stream:
                 elf = stream.read(4) == b"\x7fELF"
             if elf:
-                run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/../lib:$ORIGIN/../../lib", path])
+                run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/" + os.path.relpath(stage / "lib", path.parent), path])
 
 
 def config():
-    value = json.loads((ROOT / "suite-cpp.json").read_text(encoding="utf-8"))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("marketforge", Path(__file__).with_name("marketforge.py"))
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    lock_path = ROOT / ".marketforge/lock.json"
+    declaration = module.validate(module.read(lock_path), locked=True) if lock_path.exists() else module.validate(module.read(ROOT / "suite.json"))
+    value = module.cpp_config(declaration)
     for key in KEYS:
         source = value["sources"][key]
         if not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?", source["repository"]):
@@ -81,7 +87,7 @@ def build():
                          "simulator": "selected core contracts (see command log)"}}
     windows = sys.platform == "win32"
     triplet = "mt5-x64-windows" if windows else "mt5-x64-linux"
-    sources = {key: ROOT / "cpp-sources" / key for key in KEYS}
+    sources = {key: ROOT / value["sources"][key].get("path", "cpp-sources/" + key) for key in KEYS}
     vcpkg = ROOT / "cpp-deps/vcpkg"
     lightgbm = ROOT / "cpp-deps/lightgbm"
     prefix = output / "install"
@@ -124,13 +130,16 @@ def build():
         run(["cmake", "-S", source, "-B", directory, "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_CXX_FLAGS_RELEASE={flags}",
              f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_INSTALL_LIBDIR=lib",
-             f"-DCMAKE_PREFIX_PATH={prefix};{dep_prefix}",
+             f"-DCMAKE_PREFIX_PATH={prefix};{dep_prefix};{os.environ.get('MARKETFORGE_QT_ROOT', '')}",
              f"-DCMAKE_TOOLCHAIN_FILE={vcpkg / 'scripts/buildsystems/vcpkg.cmake'}",
              f"-DVCPKG_TARGET_TRIPLET={triplet}", f"-DVCPKG_INSTALLED_DIR={installed}",
              f"-DVCPKG_OVERLAY_TRIPLETS={ROOT / 'cpp/triplets'}",
              "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL",
              "-DVCPKG_MANIFEST_MODE=OFF", "-DBUILD_TESTING=ON",
-             "-DCMAKE_INSTALL_RPATH=$ORIGIN;$ORIGIN/../lib", *options])
+             "-DCMAKE_INSTALL_RPATH=$ORIGIN;$ORIGIN/../lib",
+             *([f"-DCMAKE_PROJECT_INCLUDE={ROOT / 'tools/cmake/MarketForgeVersion.cmake'}",
+                f"-DMARKETFORGE_BUILD_INFO={source / '.marketforge/build-info.json'}"]
+               if name in KEYS else []), *options])
         return directory
 
     def compile_and_test(name, source, options=(), targets=(), regex=None):
@@ -160,6 +169,9 @@ def build():
         if json.loads((ROOT / "cpp/vcpkg.json").read_text())["builtin-baseline"] != value["dependencies"]["vcpkg"]:
             raise ValueError("vcpkg manifest baseline and checkout must match")
         run(["cmake", "--version"])
+        qt_root = Path(os.environ.get("MARKETFORGE_QT_ROOT", ""))
+        if not (qt_root / "lib/cmake/Qt6/Qt6Config.cmake").is_file():
+            raise ValueError("Qt SDK missing: run tools/qt_runtime.py install --cache <directory> first")
         if windows:
             run(["cmd", "/c", str(vcpkg / "bootstrap-vcpkg.bat"), "-disableMetrics"])
         else:
@@ -192,9 +204,9 @@ def build():
                      "mt5sim_profit_factor_text_contract_test", "mt5sim_path_input_validation_test",
                      "mt5sim_sdk_portability_test", "mt5sim_network_contract_test"]
         compile_and_test("simulator", sources["simulator"], ["-DMT5SIM_USE_LOCAL_TRADING_COMMON=OFF",
-            "-DMT5SIM_BUILD_GUI=OFF",
+            "-DMT5SIM_BUILD_GUI=ON",
             "-DMT5SIM_ENABLE_OPENCL=OFF", "-DMT5SIM_ENABLE_ONNX=OFF"],
-            ["mt5sim-cpp", *sim_tests], r"^mt5sim\.(indexed_tick_cursor_contract|copy_rates_closed_contract|profit_factor_text_contract|path_input_validation|sdk_portability|network_contract)$")
+            ["mt5sim-cpp", "mt5sim-gui", *sim_tests], r"^mt5sim\.(indexed_tick_cursor_contract|copy_rates_closed_contract|profit_factor_text_contract|path_input_validation|sdk_portability|network_contract)$")
         compile_and_test("ea", sources["ea"], [f"-DMT5_INFERENCE_INCLUDE_DIR={prefix / 'include'}"])
         compile_and_test("sdk-consumer", ROOT / "cpp/sdk-consumer")
         # Packaging uses a copy. Source/build/install directories are not added
@@ -210,23 +222,32 @@ def build():
         inference_path = runtime / ("bin" if windows else "lib") / inference_name
         if not inference_path.is_file():
             raise ValueError(f"Missing installed inference shared library: {inference_path}")
+        import importlib.util
+        qt_spec = importlib.util.spec_from_file_location("qt_runtime", ROOT / "tools/qt_runtime.py")
+        qt_module = importlib.util.module_from_spec(qt_spec); qt_spec.loader.exec_module(qt_module)
+        qt_module.deploy(qt_root, runtime, run)
         modules = sorted((runtime / "bin/eas").glob("*.dll" if windows else "*.so"))
-        libraries = ([*sorted((runtime / "bin").glob("*.dll"))] if windows else [*sorted((runtime / "lib").glob("*.so*"))]) + modules
+        libraries = ([*sorted((runtime / "bin").glob("*.dll"))] if windows else [*sorted((runtime / "lib").glob("*.so*"))]) + modules + sorted((runtime / "bin/plugins").rglob("*.dll" if windows else "*.so"))
         scan = runtime
         search_dirs = [prefix / "bin", prefix / "lib", dep_prefix / "bin", dep_prefix / "lib"]
         if not windows:
             scan = output / "linux-dependency-scan"
-            prepare_linux_runtime(runtime, dep_prefix / "lib", scan, run)
+            prepare_linux_runtime(runtime, dep_prefix / "lib", scan, run, [qt_root / "lib"])
             libraries = [scan / p.relative_to(runtime) for p in libraries]
             search_dirs = [scan / "lib"]
-        run(["cmake", f"-DEXECUTABLES={scan / 'bin' / ('mt5sim-cpp' + exe_suffix)};{scan / 'bin' / ('mt5-inference-cli' + exe_suffix)}",
+        run(["cmake", f"-DEXECUTABLES={scan / 'bin' / ('mt5sim-cpp' + exe_suffix)};{scan / 'bin' / ('mt5-inference-cli' + exe_suffix)};{scan / 'bin' / ('mt5sim-gui' + exe_suffix)}",
              "-DLIBRARIES=" + ";".join(str(p) for p in libraries),
              "-DSEARCH_DIRS=" + ";".join(map(str, search_dirs)),
              f"-DDESTINATION={runtime / ('bin' if windows else 'lib')}",
              "-P", ROOT / "tools/package_cpp_runtime.cmake"])
         if not windows:
-            for path in [*runtime.rglob("*.so*"), *[runtime / "bin" / name for name in ("mt5sim-cpp", "mt5-inference-cli")]]:
-                run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/../lib:$ORIGIN/../../lib", path])
+            for path in runtime.rglob("*"):
+                if not path.is_file():
+                    continue
+                with path.open("rb") as binary:
+                    elf = binary.read(4) == b"\x7fELF"
+                if elf:
+                    run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/" + os.path.relpath(runtime / "lib", path.parent), path])
             shutil.rmtree(scan)
         # Retain third-party redistribution notices next to the binaries.
         for notice in (dep_prefix / "share").glob("*/copyright"):
@@ -238,12 +259,16 @@ def build():
         clean = os.environ.copy()
         clean.pop("LD_LIBRARY_PATH", None)
         clean.pop("LD_PRELOAD", None)
+        for variable in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QTDIR"):
+            clean.pop(variable, None)
+        clean["QT_QPA_PLATFORM"] = "offscreen"
         if windows:
             system = Path(os.environ["SystemRoot"])
             clean["PATH"] = os.pathsep.join(map(str, [runtime / "bin", system / "System32", system]))
         smoke = output / "smoke-cwd"
         smoke.mkdir()
         run([runtime / "bin" / ("mt5sim-cpp" + exe_suffix), "--help"], cwd=smoke, env=clean)
+        run([runtime / "bin" / ("mt5sim-gui" + exe_suffix), "--help"], cwd=smoke, env=clean)
         info = run([runtime / "bin" / ("mt5-inference-cli" + exe_suffix), "--library", inference_path, "--info"], cwd=smoke, env=clean, capture=True)
         if "lightgbm" not in info.lower():
             raise ValueError(f"Installed inference has wrong backend: {info}")
@@ -258,6 +283,9 @@ def build():
                     raise ValueError(f"EA DLL does not export mt5sim_get_ea_api: {module}")
             run([runtime / "bin" / ("mt5sim-cpp" + exe_suffix), "ea", "check", module, "--library-path", inference_path.parent], cwd=smoke, env=clean)
         (reports / "runtime-smoke.json").write_text(json.dumps({"inference": info, "ea_modules": [p.name for p in modules]}, indent=2), encoding="utf-8")
+        run([sys.executable, "-X", "utf8", "-I", ROOT / "tools/verify_cpp_versions.py",
+             "--runtime", runtime, "--lock", ROOT / ".marketforge/lock.json",
+             "--output", reports / "marketforge-versions.json"], cwd=smoke, env=clean)
         # Real CLI replay through Common's indexed store and the actual EA/DLL.
         import importlib.util
         fixture_spec = importlib.util.spec_from_file_location("cpp_fixture", ROOT / "tools/cpp_integration_fixture.py")
@@ -300,12 +328,13 @@ def build():
         for name in ("runtime", "sdk", *(('mt5',) if windows else ())):
             folder = output / name
             shutil.copyfile(reports / "sources-resolved.json", folder / "sources-resolved.json")
+            shutil.copyfile(ROOT / ".marketforge/lock.json", folder / "suite.lock.json")
             hashes = {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
                       for p in folder.rglob("*") if p.is_file()}
             (folder / "SHA256SUMS.json").write_text(json.dumps(hashes, indent=2), encoding="utf-8")
             platform_name = "windows-x64" if windows else "linux-x64"
-            label = "mt5-inference-mt5" if name == "mt5" else "mt5-suite-" + name
-            shutil.make_archive(str(packages / f"{label}-{platform_name}-lightgbm"), "zip", folder)
+            version = json.loads((ROOT / ".marketforge/lock.json").read_text(encoding="utf-8"))["version"]
+            shutil.make_archive(str(packages / f"marketforge-{version}-{name}-{platform_name}-lightgbm"), "zip", folder)
         summary["success"] = True
     except Exception as exc:
         summary["error"] = repr(exc)

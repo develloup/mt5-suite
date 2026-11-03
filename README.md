@@ -1,102 +1,106 @@
-# MT5 Suite – Stufe 1: saubere Python-Paketinstallation
+# MarketForge Suite
 
-Dieses Starter-Repository prüft Common Python, Pipeline Python und Research Python unter Linux und Windows. Es baut Release-Pakete und installiert sie mit ihren deklarierten Abhängigkeiten in eine **neue `.venv` pro Lauf**. Es verändert oder löscht keine vorhandene Entwicklerumgebung.
+MarketForge fasst Common, Pipeline, Research, Simulator, Inference und C++ EAs unter einer gemeinsamen Auslieferungsversion zusammen. Der Repositoryname `mt5-suite` und die vorhandenen Programmnamen bleiben bestehen.
 
-## Auf GitHub starten
+## Manifest und Workflows
 
-1. Neues Repository `mt5-suite` anlegen und den Inhalt dieses Verzeichnisses einschließlich `.github/` übernehmen.
-2. Die Quellrepositories werden standardmäßig beim gleichen GitHub-Owner gesucht: `mt5-trading-common-py`, `mt5-trading-pipeline-py`, `mt5-trading-research-py`.
-3. Falls Owner/Namen abweichen, unter Settings → Secrets and variables → Actions → Variables die vollständigen `owner/repo`-Werte setzen: `MT5_COMMON_REPOSITORY`, `MT5_PIPELINE_REPOSITORY`, `MT5_RESEARCH_REPOSITORY`.
-4. Bei privaten Quellrepositories ein Secret `SUITE_READ_TOKEN` mit ausschließlich lesendem Zugriff auf deren Inhalte hinterlegen. Das normale GITHUB_TOKEN ist auf das Workflow-Repository begrenzt. Bei öffentlichen Quellrepositories reicht normalerweise das vorhandene Token. Credentials werden nicht in den Checkouts gespeichert.
-5. Actions → **Python package installation (clean venv)** → Run workflow. Die drei Ref-Felder wählen die zu prüfenden Quellstände. Für reproduzierbare Vergleiche vollständige Commit-SHAs eintragen. `main` ist nur der Startwert für laufende Entwicklungsprüfungen.
+`suite.json` ist die einzige gepflegte Konfiguration: Suite-Version als String, sieben Quellrepositories mit Ref oder vollständiger Commit-SHA, native Abhängigkeiten, Python-Korridor, Profile und Runner. Die bisherigen `suite-python.json` und `suite-cpp.json` entfallen. `.marketforge/python.json` und `.marketforge/cpp.json` sind ausschließlich generierte Arbeitsdateien.
 
-Der Workflow startet auch bei Änderungen seiner eigenen Dateien. Er startet in dieser ersten Stufe noch nicht automatisch bei Änderungen in einem anderen Repository. Für spätere Release-Läufe werden alle Suite-Komponenten über ein eingefrorenes Manifest gemeinsam versioniert; hier werden die tatsächlich ausgecheckten SHAs bereits protokolliert.
-
-Der Validator führt Python-Buildsysteme und CLI-Imports der ausgewählten Quellen aus. Nur vertrauenswürdige Quellstände verwenden. Der Workflow verwendet `pull_request`, nicht `pull_request_target`; Forks erhalten keine privaten Checkout-Secrets.
-
-## Matrix
-
-| Betriebssystem | Python | Profil |
+| Actions-Name | Datei | Einsatz |
 |---|---|---|
-| Ubuntu 24.04 x64 | 3.14 | base |
-| Ubuntu 24.04 x64 | 3.14 | full |
-| Windows Server 2022 x64 | 3.14 | base |
-| Windows Server 2022 x64 | 3.14 | full |
+| Build Suite | `.github/workflows/build-suite.yml` | Ein gemeinsamer RC-Build für Python und C++; SHA-Lock, Installer/DEB, Vollständigkeitsprüfung und gemeinsames Artefakt |
+| Build Python | `.github/workflows/build-python.yml` | Separater Python-Testlauf; außerdem wiederverwendbarer Teil von Build Suite |
+| Build C++ | `.github/workflows/build-cpp.yml` | Separater nativer Testlauf; außerdem wiederverwendbarer Teil von Build Suite |
+| Release Suite | `.github/workflows/release-suite.yml` | Erfolgreichen Manifest-RC zur stabilen Version bauen, taggen und veröffentlichen |
 
-`base` installiert ausschließlich die Pflichtabhängigkeiten der ausgewählten Pakete.
-`full` aktiviert die in `suite-python.json` angegebenen Extras. Im vorhandenen Common-Stand sind das IO, Dukascopy, Playwright-Anbindung, ML, Konvertierung und Viewer; unter Windows zusätzlich `mt5`. Die Auswahl ist explizit und kann für neue Extras erweitert werden. `full` bedeutet diese Auswahl, nicht automatisch jedes mögliche Extra aller Repositories. Die Python-Paketinstallation von Playwright installiert noch keinen Browser und führt keine Downloads beim Datenprovider aus.
+Der interne Workflow **Read Suite Configuration** liest zuerst das ausgewählte Manifest. Nur dieser kleine Bootstrap-Job hat `ubuntu-latest` als Startpunkt: GitHub muss einen Runner zuweisen, bevor der Checkout und das Lesen von `suite.json` möglich sind. Alle Planungs-, Build-, Verpackungs-, Prüf-, Abschluss- und Veröffentlichungsjobs verwenden danach `build.linux_runner` beziehungsweise die manifestgenerierten Matrizen.
 
-Die aktuell vorhandenen Pflichtabhängigkeiten bleiben unverändert. Wenn beispielsweise Torch oder CatBoost als Pflichtabhängigkeit deklariert sind, werden sie auch im base-Profil installiert. Die Matrix soll diese Vertragsprobleme sichtbar machen, nicht durch vorinstallierte Werkzeuge ausgleichen.
+Alle vier öffentlich startbaren Workflows haben ausschließlich `workflow_dispatch` und `workflow_call`. Ein Push startet keinen kostenpflichtigen Build. In Actions wird nur der Manifestpfad ausgewählt; Versionen und Repository-Refs werden im Manifest gepflegt. Das interne `lock_artifact` der beiden wiederverwendbaren Workflows verbindet sie mit dem Controller und ist kein Versionsparameter.
 
-## Ablauf
+Vor dem ersten Lauf die sieben Repositorynamen in `suite.json` prüfen. `SUITE_READ_TOKEN` bleibt das vorhandene Secret mit Contents-Lesezugriff auf diese privaten Repositories. Die früheren `MT5_*_REPOSITORY`-Variablen werden nicht mehr ausgewertet. Der gemeinsame Workflow schreibt mit dem normalen `GITHUB_TOKEN` eine erfolgreiche Baseline in dieses Suite-Repository; sein Abschlussjob hat dafür `contents: write`.
 
-1. Eine neue kumulative `.venv-build` anlegen und Buildwerkzeuge installieren.
-2. Die internen Abhängigkeiten aus pyproject.toml einschließlich gewählter Extras, Plattform-Marker und build-system.requires topologisch sortieren (`build-plan.json`).
-3. Voraussetzungen einer Komponente installieren, deren sdist und daraus ihr Wheel bauen, das Wheel sofort in die Build-venv installieren und pip check ausführen. Erst danach den nächsten abhängigen Build starten.
-4. Interne Pakete bleiben auf die bereits gebauten lokalen Versionen fixiert. Fehlende eigene Quellen, Zyklen und inkompatible Versionsanforderungen führen zu einem Fehler.
-5. In einer separaten Resolver-venv die Runtime-Wheelhouse aufbauen. Danach eine weitere neue `.venv` für die Offlineinstallation ohne Buildwerkzeuge erstellen.
-6. pip check, Installationsreport, pip inspect, pip freeze sowie Import-/CLI-Smokes außerhalb der Quellen ausführen.
+## Ein gemeinsamer RC-Stand
 
-Es werden keine Editable-Installationen verwendet: Die Prüfung soll die tatsächlich gebauten Release-Pakete und ihre Vollständigkeit testen. Die Build-venv wird nur innerhalb eines Laufs kumulativ verwendet; beim nächsten Lauf entstehen neue Umgebungen. Bereits existierende Ausgabeverzeichnisse werden abgewiesen.
+1. In `suite.json` beispielsweise `"version": "v1.0.0-rc1"` setzen und die gewünschten Komponentenstände eintragen. Für eine im Review bereits vollständig feste Baseline `ref` durch `commit` mit vollständiger SHA ersetzen. Die mitgelieferten `main`-Refs sind Startwerte und keine bereits geprüfte Release-Baseline.
+2. Die Manifest- und Suite-Änderungen committen. Der Build-Rezept-Commit gehört zum Lock.
+3. **Build Suite** manuell starten. Vor den teuren Jobs laufen die lokalen Vertragstests; danach löst der Controller alle noch symbolischen Refs genau einmal auf.
+4. Python und C++ erhalten denselben `lock.json`. Jeder Quellcheckout wird vor der Versionsübernahme gegen seine gelockte SHA geprüft.
+5. Erst wenn alle Matrixjobs erfolgreich sind und dieselbe Suite-Version und Lock-Prüfsumme melden, wird das gemeinsame Artefakt erstellt. Die kleinen SHA-Baselines und aufgelösten Python-Runtime-Versionen werden dauerhaft unter `candidates/v1.0.0-rc1.json` im Branch `marketforge-candidates` abgelegt. Der Branch wird bei Bedarf angelegt; er enthält keine Binärpakete.
 
-Die Einzelheiten, der separate Pipeline-Metadatenfehler und ein Zwei-Paket-Test mit echtem Backend-Import sind in [docs/python-build-order.md](docs/python-build-order.md) beschrieben.
+Ein bereits erfolgreicher RC darf nicht mit anderen Quellen oder einem anderen Build-Rezept überschrieben werden. Für Änderungen wird etwa `v1.0.0-rc2` im Manifest committed. Bei gleicher Baseline werden gespeicherte externe Python-Runtime-Versionen als Constraints wiederverwendet. Der Workflow **Release Suite** baut aus der ausgewählten erfolgreichen RC-Baseline die stabile Version und veröffentlicht sie. Ablauf und das dafür benötigte Suite-Release-Secret stehen in [docs/releases.md](docs/releases.md).
 
-## Ergebnisse
+Die RC-Binärartefakte bleiben standardmäßig 14 Tage in Actions. Der Git-Baseline-Datensatz überlebt diese Frist. Ein fehlgeschlagener Job kann im selben Actions-Lauf erneut gestartet werden. Für einen neuen Lauf werden Artefakte voriger Läufe noch nicht als fertige Komponenten übernommen. Vorhandene native Abhängigkeitscaches und deren Fehlerbehandlung bleiben aktiv.
 
-Jeder Matrixjob lädt eigene Wheels/Quellarchive und Diagnoseberichte als Actions-Artefakt hoch – auch bei einem fehlgeschlagenen Validierungslauf. Die großen Drittanbieter-Wheelhouses und die venvs werden nicht hochgeladen.
+## Version in den Paketen
 
-| Datei | Inhalt |
+| Stelle | Für `v1.0.0-rc1` |
 |---|---|
-| summary.json | Erfolg/Fehler, Plattform, Python-Version, Profil, Quell-SHAs |
-| commands.log | Vollständige Build-/Installationsausgabe |
-| installation.json | Aufgelöste Paketinstallation von pip |
-| environment.json | Installierte Pakete und deren Metadaten |
-| installed.txt | Tatsächlich installierte Versionen |
-| cli-smoke.json | CLI-Import- und --help-Ergebnisse, einschließlich Fehler |
-| dist/ | Eigene `.whl` und `.tar.gz` |
+| Suite-Lock, Artefakte, CLI `--version` | `v1.0.0-rc1` |
+| Python-Distribution und interne Paketabhängigkeiten | `1.0.0rc1` gemäß Python-Versionierung |
+| Native Shared Library / EA | Export `const char* marketforge_build_info()` mit Version, Quell-SHA und Lock-Prüfsumme als JSON |
+| Windows EXE / DLL | Zusätzlich VERSIONINFO mit vollständigem Versionsstring; das vorgeschriebene numerische Feld wird intern abgeleitet |
 
-Die Berichte entstehen je nach erreichter Stufe. Ein Abbruch bei der Paketauflösung kann noch keinen Runtime-/CLI-Report erzeugen. `installed.txt` ist ein Audit des Laufs, noch kein portabler Release-Lockfile; lokale Wheel-URLs können enthalten sein.
+Die Versionsübernahme erfolgt **nach dem Checkout** in den wegwerfbaren Arbeitskopien. Der zentrale Hatchling-Adapter setzt Python-Metadaten, pinnt eigene Paketabhängigkeiten und erzeugt CLI-Einstiegspunkte mit `--version`. Normale Aufrufe werden an den vorhandenen Einstiegspunkt weitergereicht. Versionierte Dateien werden auch in sdists und Wheels aufgenommen. Nicht unterstützte Buildbackends und dynamische Versionierung führen zum Fehler statt zu teilweise versionierten Paketen.
 
-## Bekannter Befund der hier vorliegenden Quellen
+Für C++ wird ein gemeinsamer CMake-Hook nur für die vier eigenen Komponenten aktiviert. Er ergänzt Versionsinformationen direkt in die gebauten Programme und Shared Libraries. Bestehende ABI-Nummern, SOVERSION und CMake-Paket-Kompatibilitätsversionen bleiben eigene Verträge. Der normale lokale Komponentenbuild ohne diesen Hook bleibt unverändert. Die SDK- und Inference-ABI wird nicht erweitert.
 
-Im Pipeline-Archiv `mt5-trading-pipeline-py(20261028-101216).zip` steht noch `mt5-trading-models>=0.1.0` als Pflichtabhängigkeit. Der Quellcode importiert dieses Paket nicht; das aktuelle `mt5-models` enthält deklarative Konfigurationen und kein installierbares Python-Projekt. Der Validator meldet das als fehlende interne Distribution.
+Nach dem Build werden tatsächlich installierte Python-Distributionen und CLI-Ausgaben sowie die ausgelagerten nativen Programme und Bibliotheken geprüft. Ein Dateiname allein gilt nicht als Versionsnachweis.
 
-Der separat beiliegende `mt5-trading-pipeline-py-dependency-cleanup.patch` entfernt diese veraltete Abhängigkeit aus genau diesem Quellstand. Im Pipeline-Repository erst `git apply --check /pfad/zum/patch` verwenden und die Änderung anschließend in den geprüften GitHub-Ref übernehmen. Ist die Abhängigkeit inzwischen schon entfernt, ist der Patch nicht erneut anzuwenden. Konfigurationsdateien werden weiterhin über ihre expliziten Repository-/Projektpfade geladen.
+## Build-Matrix und Installationsprüfung
 
-## Lokal verwenden
+| Bereich | Matrix / Verhalten |
+|---|---|
+| Python | Ubuntu 24.04 und Windows 2022; jeweils 3.12, 3.13, 3.14, 3.15 und Profile base/full: 16 Jobs |
+| C++ | Ubuntu 24.04 und Windows 2022: 2 Jobs; Qt-GUI, LightGBM, Common als Shared Library, getrennte Komponentenbuilds |
+| Installationstest | 2 zusätzliche frische Runner, manifestgesteuert; native Programme und Python base mit `build.tool_python`, ohne Neubau |
+| Installer | 2 kurze Verpackungsjobs nach den Builds; Windows-Setup und Linux-DEB aus denselben Artefakten, ohne Komponenten-Neubau |
+| Python-Installation | Neue kumulative Build-venv, sdist → Wheel, sofortige Installation vor abhängigen Builds, anschließend Offlineinstallation in neue Runtime-venv |
+| Native Prüfung | Vorhandene CTest-Verträge, SDK-Consumer, verschobene Runtime, DLL/EA-Laden und Handelsreplay; zusätzlich Versionskontrolle |
 
-Im Root dieses Starter-Repositories eine geeignete Python-3.14-Installation verwenden. Die Quellrepositories können unter `sources/` ausgecheckt oder ihre Pfade in einer eigenen Manifestkopie eingetragen werden. Pfade sind relativ zum Manifest, nicht zum aktuellen Arbeitsverzeichnis.
+Der Python-Korridor wird in die eigenen Paketmetadaten als `>=3.12,<3.16` übernommen. Ein fehlendes Drittanbieter-Wheel bleibt ein Fehler; der Workflow wechselt weder still die Python-Version noch zu einem Quellbuild. Die Erweiterung des Korridors ist durch die Matrix zu bestätigen. `full` nutzt die expliziten Extras aus dem Manifest, unter Windows zusätzlich `mt5`. Die CPU-Torch-Regel bleibt erhalten.
+
+Jeder Job bewahrt eigene Wheels/Quellarchive beziehungsweise native ZIPs und Diagnoseberichte auf. `summary.json`, `commands.log`, `cli-smoke.json`, `environment.json` und `marketforge-versions.json` liegen je nach erreichter Buildstufe im entsprechenden Actions-Artefakt. Drittanbieter-Wheelhouses und venvs werden weiterhin nicht hochgeladen. Die gemeinsame Sammlung enthält zusätzlich `suite.lock.json`, `python-dependencies.json` und `SHA256SUMS.json`.
+
+Ein SHA-Lock reproduziert den Quellstand, keine bitidentischen Binärdateien: Hosted-Runner-Images, Compiler und verfügbare externe Buildwerkzeuge können sich ändern. Aufgelöste Runtime-Abhängigkeiten werden protokolliert und bei Wiederholung eines erfolgreichen RC gepinnt; vollständige Wheel-Hash-Locks und eine archivierte Toolchain sind hier noch nicht enthalten.
+
+## Lokal vor GitHub prüfen
+
+Python 3.12 oder neuer genügt für die Suite-Werkzeuge:
 
 ```bash
-python tools/validate_python_suite.py --profile base
-python tools/validate_python_suite.py --profile full
-```
-
-Jeder Aufruf legt ein anderes Verzeichnis unter `validation/` an, darin jeweils eine neue `.venv`. Es muss nichts aktiviert werden; der Driver verwendet die jeweiligen Interpreter explizit. Unter Windows kann alternativ `py -3.14` zum Start des Drivers verwendet werden.
-
-```bash
+python -I tools/marketforge.py validate
 python -I -m unittest discover -s tests -v
 ```
 
-## Grenzen dieser ersten Stufe
+Der native Versionstest baut bei vorhandenem Linux-CMake und C++-Compiler ein kleines Programm und eine Shared Library. Er benötigt keine ML-Pakete. Die übrigen lokalen Vertragstests benötigen keinen GitHub-Zugriff.
 
-Eine erfolgreiche Installation und `pip check` beweisen nicht, dass jede tatsächlich verwendete Drittanbieterbibliothek direkt deklariert ist: transitive Abhängigkeiten können fehlende direkte Deklarationen noch verdecken. Die CLI-Smokes finden viele solcher Probleme, decken aber noch nicht jeden dynamisch geladenen Factory-/Backend-Pfad ab. Unbekannte Extras führen zum Fehler; sie werden nicht stillschweigend ignoriert.
+Für einen echten lokalen Komponentenbuild zuerst die Suite-Änderungen committen. `gh` benötigt Lesezugriff auf die Quellen; alternativ vollständige Komponenten-SHAs direkt ins Manifest eintragen. Danach:
 
-Noch nicht enthalten sind die vollständigen fachlichen pytest-Suites, echte Markt-/Trainingsläufe, Browserinstallation, C++-Builds, Installer oder automatische Veröffentlichung. Bestehende Tests mit pytest-pythonpath=src wären kein ausreichender Nachweis für installierte Wheels; deren Integration muss mit unverdeckter Paketinstallation gesondert erfolgen. Die bestehende Linux-Entwicklerumgebung wird nicht als Beweis für die saubere Paketinstallation verwendet.
+```bash
+python -I tools/marketforge.py freeze
+```
 
-Vor dem ersten echten Matrixlauf ist keine vollständige Windows-/Python-3.14-Kompatibilität der Suite behauptet. Der Lauf soll gerade die fehlenden Deklarationen und nicht verfügbaren Wheels ermitteln. Ein fehlendes Drittanbieter-Wheel bleibt ein konkreter Befund; es gibt keinen stillen Quellbuild und keinen stillen Python-Downgrade.
+Die Repositories anschließend unter den im Lock angegebenen Pfaden auf die dort angegebenen SHAs auschecken, einschließlich der nativen Dependencies für einen C++-Build. Die Arbeitskopien müssen sauber sein. Dann wahlweise:
 
-## Lokal geprüft
+```bash
+python -I tools/marketforge.py prepare --scope python
+python -I tools/validate_python_suite.py --profile base --output validation/local-base
+```
 
-- Standardbibliotheks-Tests des Drivers einschließlich Schutz vor Wiederverwendung, Fehlerreport und fehlenden internen Paketen.
-- Kleines unabhängiges Testpaket: sdist → Wheel → Wheelhouse → neue Runtime-venv → Offlineinstallation → pip check → CLI-Smoke.
+oder mit der bekannten nativen Toolchain:
 
-Der lokale Prüfhost verwendet Python 3.12/Linux; das Testpaket erlaubt diese Version. Die eigentliche Suite verlangt weiterhin Python 3.14. Windows und die vollständigen Suite-Abhängigkeiten werden erst in deinen GitHub-Jobs geprüft.
+```bash
+python -I tools/marketforge.py prepare --scope cpp
+python -I tools/build_cpp_suite.py build
+```
 
-## Referenzen
+Vorhandene Ausgabeverzeichnisse werden nicht wiederverwendet. Die lokale Vorbereitung schreibt keine Änderungen in die Quellrepositories zurück. Native Details stehen in [docs/cpp-build.md](docs/cpp-build.md).
 
-- https://docs.github.com/en/actions/tutorials/build-and-test-code/python
-- https://github.com/actions/setup-python
-- https://github.com/actions/upload-artifact
-- https://pip.pypa.io/en/stable/cli/pip_check/
-- https://pip.pypa.io/en/stable/cli/pip_inspect/
+## Installation und nächste Schritte
+
+Schritt 2 ist enthalten: GUI und Qt-Runtime, Windows-Setup und Ubuntu-DEB sowie benutzerspezifische Python-venvs. Optionen, lokale Tests und Installationsaufrufe stehen in [docs/distribution.md](docs/distribution.md). Die eigenen Wheels sind im Installer enthalten; externe Python-Abhängigkeiten werden bei der Einrichtung über das Internet geladen. Ein vollständig offline installierbares Python-Bundle wird noch nicht erzeugt.
+
+Schritt 3 ist ebenfalls enthalten: **Release Suite** übernimmt RC-Promotion, Stable-Neubau, annotierten Tag, GitHub Release, vollständige Commit-/Autorenlisten und installierbare Python-Release-Dateien. Siehe [docs/releases.md](docs/releases.md).
+Schritt 4 ergänzt die tatsächliche Installations-, Reinstallations- und Deinstallationsprüfung auf zwei frischen Runnern. Ein optionaler Versionswechsel wird über `verification.upgrade_from` im Manifest festgelegt; ohne Vorgängerversion wird kein erfolgreicher Upgrade-Test behauptet. Ablauf und lokale Vorprüfungen: [docs/verification.md](docs/verification.md).
+
+Nur der ausdrücklich manuell gestartete **Release Suite** veröffentlicht eine stabile Release. Die Build-Workflows allein erzeugen weiterhin Actions-Artefakte; Push-/PR-Trigger bleiben deaktiviert. MQL5-EAs bleiben außerhalb der Suite. Die Inference-DLL wird weiterhin nur einmal gebaut.

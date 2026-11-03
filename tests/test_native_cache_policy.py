@@ -115,7 +115,7 @@ class NativeCachePolicyTests(unittest.TestCase):
         self.assertEqual(output.read_text(encoding="utf-8"), "ready=true\nstate=restored\n")
 
     def test_workflow_uses_guard_and_save_is_gated(self):
-        workflow = (ROOT / ".github/workflows/cpp-build.yml").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github/workflows/build-cpp.yml").read_text(encoding="utf-8")
         self.assertIn("uses: ./.github/actions/restore-native-cache", workflow)
         self.assertIn("actions: read", workflow)
         self.assertIn("steps.native-cache.outputs.ready == 'true'", workflow)

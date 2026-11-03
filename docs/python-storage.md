@@ -25,7 +25,7 @@ Danach committen, pushen und den vorhandenen Workflow neu starten.
 
 ## CPU-Torch
 
-suite-python.json enthält jetzt ausdrücklich:
+suite.json (python.torch) enthält jetzt ausdrücklich:
 
 ```json
 "torch": {"variant": "cpu"}

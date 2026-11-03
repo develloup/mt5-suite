@@ -73,7 +73,7 @@ def plan(projects):
                 continue
             dependency = canonicalize_name(requirement.name)
             if dependency.startswith("mt5-") and dependency not in by_name:
-                raise ValueError(f"{project['name']} requires internal package '{text}', but no source project exists in suite-python.json. "
+                raise ValueError(f"{project['name']} requires internal package '{text}', but no source project exists in suite.json. "
                                  "Building/installing other packages cannot supply it. Add the actual Python project or remove an obsolete dependency.")
             if dependency in by_name:
                 if requirement.url:

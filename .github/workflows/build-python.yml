@@ -1,0 +1,147 @@
+name: Build Python
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: MarketForge manifest path
+        default: suite.json
+        type: string
+  workflow_call:
+    inputs:
+      manifest:
+        type: string
+        default: suite.json
+      lock_artifact:
+        type: string
+        default: ''
+      source_commit:
+        type: string
+        default: ''
+    secrets:
+      SUITE_READ_TOKEN:
+        required: false
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  config:
+    uses: ./.github/workflows/read-suite.yml
+    with:
+      manifest: ${{ inputs.manifest || 'suite.json' }}
+      source_commit: ${{ inputs.source_commit || github.sha }}
+  plan:
+    needs: config
+    runs-on: ${{ needs.config.outputs.linux_runner }}
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      retention: ${{ steps.plan.outputs.retention }}
+      tool_python: ${{ steps.plan.outputs.tool_python }}
+      lock_digest: ${{ steps.plan.outputs.lock_digest }}
+      python_matrix: ${{ steps.plan.outputs.python_matrix }}
+      cpp_matrix: ${{ steps.plan.outputs.cpp_matrix }}
+      common_py_repository: ${{ steps.plan.outputs.common_py_repository }}
+      common_py_ref: ${{ steps.plan.outputs.common_py_ref }}
+      common_py_path: ${{ steps.plan.outputs.common_py_path }}
+      pipeline_py_repository: ${{ steps.plan.outputs.pipeline_py_repository }}
+      pipeline_py_ref: ${{ steps.plan.outputs.pipeline_py_ref }}
+      pipeline_py_path: ${{ steps.plan.outputs.pipeline_py_path }}
+      research_py_repository: ${{ steps.plan.outputs.research_py_repository }}
+      research_py_ref: ${{ steps.plan.outputs.research_py_ref }}
+      research_py_path: ${{ steps.plan.outputs.research_py_path }}
+      common_cpp_repository: ${{ steps.plan.outputs.common_cpp_repository }}
+      common_cpp_ref: ${{ steps.plan.outputs.common_cpp_ref }}
+      common_cpp_path: ${{ steps.plan.outputs.common_cpp_path }}
+      inference_cpp_repository: ${{ steps.plan.outputs.inference_cpp_repository }}
+      inference_cpp_ref: ${{ steps.plan.outputs.inference_cpp_ref }}
+      inference_cpp_path: ${{ steps.plan.outputs.inference_cpp_path }}
+      simulator_cpp_repository: ${{ steps.plan.outputs.simulator_cpp_repository }}
+      simulator_cpp_ref: ${{ steps.plan.outputs.simulator_cpp_ref }}
+      simulator_cpp_path: ${{ steps.plan.outputs.simulator_cpp_path }}
+      ea_cpp_repository: ${{ steps.plan.outputs.ea_cpp_repository }}
+      ea_cpp_ref: ${{ steps.plan.outputs.ea_cpp_ref }}
+      ea_cpp_path: ${{ steps.plan.outputs.ea_cpp_path }}
+      vcpkg_ref: ${{ steps.plan.outputs.vcpkg_ref }}
+      lightgbm_ref: ${{ steps.plan.outputs.lightgbm_ref }}
+      vcpkg_repository: ${{ steps.plan.outputs.vcpkg_repository }}
+      lightgbm_repository: ${{ steps.plan.outputs.lightgbm_repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+          persist-credentials: false
+      - id: plan
+        uses: ./.github/actions/prepare-suite
+        with:
+          manifest: ${{ inputs.manifest || 'suite.json' }}
+          lock-artifact: ${{ inputs.lock_artifact || '' }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-python-lock
+          path: .marketforge/lock.json
+          include-hidden-files: true
+          retention-days: ${{ steps.plan.outputs.retention }}
+  python:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.python_matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x64
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-python-lock
+          path: .marketforge
+      - name: Render locked build configuration
+        run: python -I tools/marketforge.py plan
+      - name: Test Suite and validation tools
+        run: python -I -m unittest discover -s tests -v
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ needs.plan.outputs.common_py_repository }}
+          ref: ${{ needs.plan.outputs.common_py_ref }}
+          path: ${{ needs.plan.outputs.common_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ needs.plan.outputs.pipeline_py_repository }}
+          ref: ${{ needs.plan.outputs.pipeline_py_ref }}
+          path: ${{ needs.plan.outputs.pipeline_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ needs.plan.outputs.research_py_repository }}
+          ref: ${{ needs.plan.outputs.research_py_ref }}
+          path: ${{ needs.plan.outputs.research_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Prepare own package versions
+        run: python -I tools/marketforge.py prepare --scope python
+      - name: Build and validate in NEW environments
+        run: python -I tools/validate_python_suite.py --manifest .marketforge/python.json --profile ${{ matrix.profile }} --output validation/run
+      - name: Keep packages and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-python-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.profile }}
+          retention-days: ${{ needs.plan.outputs.retention }}
+          if-no-files-found: warn
+          path: |
+            validation/run/*.json
+            validation/run/*.txt
+            validation/run/*.log
+            validation/run/dist/**/*.whl
+            validation/run/dist/**/*.tar.gz

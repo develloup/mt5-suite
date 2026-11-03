@@ -2,17 +2,17 @@
 
 This workflow adds native builds alongside the existing Python workflow. It does
 not publish releases or build MQL5 EAs. Linux x64 (Ubuntu 24.04/GCC) and Windows
-x64 (Windows 2022/MSVC) are separate jobs; Qt GUI, OpenCL and ONNX are disabled
-for this first build. Inference is always compiled with the LIGHTGBM backend.
+x64 (Windows 2022/MSVC) are separate jobs; The Qt GUI is built and deployed; OpenCL and ONNX remain disabled
+for this build. Inference is always compiled with the LIGHTGBM backend.
 
 ## Source and dependency configuration
 
-`suite-cpp.json` names the four repositories. A short repository name uses the
-suite repository's GitHub owner; `owner/repository` is also supported. No new
-repository variables are required. The initial component refs are `main` so the
-first run can pick up the accompanying component patches. For a fixed baseline,
-replace those refs with full commit SHAs. Each run records the actually checked
-out SHAs in `reports/sources-resolved.json`.
+`suite.json` contains all seven Python/C++ sources and the common Suite version.
+`Build Suite` resolves component refs once to a shared SHA lock; `Build C++` can
+also run manually and is reusable through `workflow_call`. Only the manifest
+path is a user input. Full repository names and refs/commits belong in that
+manifest, not repository variables or workflow parameters. Every source is
+checked against the locked SHA before version preparation.
 
 External native dependencies are pinned:
 
@@ -51,9 +51,9 @@ The build uses separate CMake build directories and an install prefix:
    verifies that Common is an imported shared-library target and calls its API.
 
 Release-build contract tests retain assertions (`-UNDEBUG` or `/UNDEBUG`). Common,
-inference and EA CTest tests are run in full. The simulator initially runs four
-selected core contracts: indexed cursor, closed CopyRates, profit-factor output
-and path validation. The large remaining simulator test catalog is not part of
+inference and EA CTest tests are run in full. The simulator runs six
+selected contracts: indexed cursor, closed CopyRates, profit-factor output,
+path validation, SDK portability and networking. The large remaining simulator test catalog is not part of
 this first native workflow; a green run must not be interpreted as full test
 coverage of every simulator subsystem.
 
@@ -88,13 +88,13 @@ only Python's standard library; Python ML packages/CUDA are not installed here.
 
 ## Workflow artifacts
 
-`mt5-cpp-ubuntu-24.04-lightgbm` and `mt5-cpp-windows-2022-lightgbm` contain:
+`marketforge-cpp-ubuntu-24.04` and `marketforge-cpp-windows-2022` contain:
 
-- runtime ZIP: executable simulator, installed EA modules, Common, inference and
+- runtime ZIP: simulator GUI/CLI with Qt runtime, installed EA modules, Common, inference and
   their required redistributable libraries;
 - SDK ZIP: install tree with headers, import/link libraries, CMake packages and
   the native dependency SDK under `dependencies/`;
-- Windows only: `mt5-inference-mt5-windows-x64-lightgbm.zip`, with the exact same
+- Windows only: a versioned `marketforge-...-mt5-windows-x64-lightgbm.zip`, with the exact same
   inference DLL and its dependency closure under `MQL5/Libraries/`;
 - reports: resolved SHAs, dependency versions, CTest/JUnit, CMake caches, command
   log, loader checks, integration inputs/results and final success/failure status.
@@ -109,11 +109,20 @@ same Windows binary and compare its SHA-256; there is no second inference build.
 Every package also includes the resolved source manifest and file checksums.
 
 Linux targets Ubuntu 24.04 x64 and still needs the compatible system glibc and
-libstdc++ runtime. Windows needs the compatible Microsoft Visual C++ x64 runtime;
-this initial archive does not install the VC Redistributable. SDK consumers must
+libstdc++ runtime. Windows runtime archives include the x64 CRT DLLs from the selected MSVC
+Redist directory; the installer remains per-user. SDK consumers must
 use a compatible compiler, Release configuration and C++ runtime. Configure a
 consumer with both `<sdk>` and `<sdk>/dependencies` in `CMAKE_PREFIX_PATH`; set
 its development loader path to the corresponding `bin`/`lib` directories.
 
-GUI, Windows installer, `.mqh` adapter, release version injection/publishing and
-other inference model backends remain separate follow-up steps.
+Own component binaries now receive the manifest version through
+`tools/cmake/MarketForgeVersion.cmake`, only in Suite builds. Relocated CLIs must
+return the complete version on `--version`; Common, inference and EA libraries
+must expose matching `marketforge_build_info()` JSON. Windows also receives
+VERSIONINFO resources. ABI/SOVERSION and installed CMake package compatibility
+versions are deliberately preserved. Packaging verifies actual binaries, not
+just archive names. All archives now start with `marketforge-<full version>`.
+
+GUI deployment and installer/DEB packaging are documented in [distribution.md](distribution.md).
+A `.mqh` adapter, release publishing and other inference model backends remain
+separate follow-up steps.

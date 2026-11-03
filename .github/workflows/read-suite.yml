@@ -1,0 +1,38 @@
+name: Read Suite Configuration
+on:
+  workflow_call:
+    inputs:
+      manifest:
+        type: string
+        default: suite.json
+      source_commit:
+        type: string
+        default: ''
+    outputs:
+      linux_runner:
+        value: ${{ jobs.read.outputs.linux_runner }}
+      windows_runner:
+        value: ${{ jobs.read.outputs.windows_runner }}
+      tool_python:
+        value: ${{ jobs.read.outputs.tool_python }}
+permissions:
+  contents: read
+jobs:
+  read:
+    # Scheduling precedes checkout: this is the ONLY manifest-independent runner.
+    # No compilation, package installation or source dependency checkout here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      linux_runner: ${{ steps.config.outputs.linux_runner }}
+      windows_runner: ${{ steps.config.outputs.windows_runner }}
+      tool_python: ${{ steps.config.outputs.tool_python }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+          persist-credentials: false
+      - id: config
+        env:
+          MF_MANIFEST: ${{ inputs.manifest }}
+        run: python3 -I tools/read_suite.py

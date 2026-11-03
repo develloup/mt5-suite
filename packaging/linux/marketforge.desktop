@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MarketForge Simulator
+Comment=Market simulation and strategy research
+Exec=mt5sim-gui
+Icon=marketforge
+Terminal=false
+Categories=Science;Finance;

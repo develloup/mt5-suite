@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Per-user Python environment for an installed MarketForge distribution."""
+import argparse
+import email.parser
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import sysconfig
+import venv
+import zipfile
+
+
+def read(path):
+    return json.loads(Path(path).read_text(encoding='utf-8'))
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+
+def normalize(name):
+    return re.sub(r'[-_.]+','-',name).lower()
+
+
+def configuration(root):
+    config=read(root/'python/distribution.json')
+    lock=read(root/'suite.lock.json')
+    if config['version']!=lock['version'] or config['lock_digest']!=digest(lock):
+        raise ValueError('Installed Python configuration does not match Suite baseline')
+    if platform.machine().lower() not in {'amd64','x86_64'} or sys.implementation.name!='cpython' or struct.calcsize('P')!=8 or sysconfig.get_config_var('Py_GIL_DISABLED'):
+        raise ValueError('MarketForge requires standard 64-bit CPython (with GIL)')
+    minor=f'{sys.version_info.major}.{sys.version_info.minor}'
+    if minor not in config['supported_versions']:
+        raise ValueError('Supported Python versions: '+', '.join(config['supported_versions']))
+    return config
+
+
+def cache_root():
+    if sys.platform=='win32':
+        local=os.environ.get('LOCALAPPDATA')
+        if not local:raise ValueError('LOCALAPPDATA is required for a per-user installation')
+        return Path(local)/'MarketForge'
+    return Path(os.environ.get('XDG_DATA_HOME',str(Path.home()/'.local/share')))/'marketforge'
+
+
+def key(config):
+    return config['version']+'-'+config['lock_digest'][:16]
+
+
+def pointer(config):
+    return cache_root()/'installations'/key(config)/'python-env.txt'
+
+
+def clean_environment():
+    env={k:v for k,v in os.environ.items() if not k.startswith(('PYTHON','PIP_')) and k not in {'VIRTUAL_ENV','CONDA_PREFIX'}}
+    env['PYTHONUTF8']='1'
+    return env
+
+
+def command(args,log):
+    with log.open('a',encoding='utf-8') as stream:
+        stream.write('\n$ '+repr([str(x) for x in args])+'\n');stream.flush()
+        result=subprocess.run([str(x) for x in args],stdout=stream,stderr=subprocess.STDOUT,env=clean_environment())
+    if result.returncode:raise RuntimeError(f'Python setup failed (exit {result.returncode}); see {log}')
+
+
+def wheel_contract(root,config):
+    result=[]
+    for record in config['wheels']:
+        path=root/'python/wheels'/record['file']
+        if hashlib.sha256(path.read_bytes()).hexdigest()!=record['sha256']:
+            raise ValueError('Wheel checksum mismatch: '+path.name)
+        with zipfile.ZipFile(path) as archive:
+            metadata=[p for p in archive.namelist() if p.endswith('.dist-info/METADATA')]
+            if len(metadata)!=1:raise ValueError('Invalid wheel metadata: '+path.name)
+            data=email.parser.Parser().parsestr(archive.read(metadata[0]).decode('utf-8'))
+        if data['Name']!=record['name'] or data['Version']!=config['python_version']:
+            raise ValueError('Wheel name/version mismatch: '+path.name)
+        result.append((path,record))
+    if len(result)!=3:raise ValueError('The distribution must contain all three own Python wheels')
+    return result
+
+
+def setup(root,config,profile):
+    if os.name!='nt' and hasattr(os,'geteuid') and os.geteuid()==0:
+        raise ValueError('Run Python setup as your normal user, without sudo')
+    wheels=wheel_contract(root,config)
+    minor=f'{sys.version_info.major}.{sys.version_info.minor}'
+    parent=cache_root()/'venvs'/key(config);parent.mkdir(parents=True,exist_ok=True)
+    target=parent/(minor+'-'+profile)
+    identity={'version':config['version'],'lock_digest':config['lock_digest'],'python':minor,'profile':profile}
+    marker=target/'marketforge-environment.json';lockfile=parent/(minor+'-'+profile+'.creating')
+    python=target/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
+    ptr=pointer(config)
+    if marker.is_file() and read(marker)==identity and python.is_file():
+        ptr.parent.mkdir(parents=True,exist_ok=True);ptr.write_text(str(target)+'\n',encoding='utf-8')
+        print('MarketForge Python ready:',target);return target
+    if target.exists():raise ValueError(f'Incomplete or foreign environment: {target}. Remove that directory explicitly and retry.')
+    try: fd=os.open(lockfile,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    except FileExistsError:raise ValueError(f'Another setup is running, or left a stale setup lock: {lockfile}')
+    os.close(fd)
+    log=parent/(minor+'-'+profile+'-setup.log')
+    temporary=parent/(minor+'-'+profile+'-downloads')
+    created=False
+    try:
+        if target.exists():raise ValueError('Environment was created concurrently; retry setup')
+        created=True
+        print('Creating a NEW per-user environment:',target,flush=True)
+        venv.EnvBuilder(with_pip=True,system_site_packages=False).create(target)
+        constraints=parent/(minor+'-'+profile+'-constraints.txt')
+        cell='marketforge-python-'+config['runner']+'-'+minor+'-'+profile
+        inventory=config['dependency_locks'].get(cell)
+        if inventory is None:raise ValueError('Missing validated dependency inventory for '+cell)
+        own={normalize(r['name']) for _,r in wheels};pins=[]
+        for name,version in sorted(inventory.items()):
+            if normalize(name) in own or normalize(name)=='pip':continue
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*',name) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+!-]*',version):
+                raise ValueError('Invalid dependency inventory')
+            pins.append(name+'=='+version+'\n')
+        constraints.write_text(''.join(pins),encoding='utf-8')
+        base=[python,'-X','utf8','-I','-m','pip','--isolated','--no-cache-dir','--disable-pip-version-check']
+        torch_constraint=parent/(minor+'-'+profile+'-torch.txt');torch_constraint.write_text('',encoding='utf-8')
+        if config.get('torch',{}).get('variant')=='cpu' and any(normalize(n)=='torch' for n in inventory):
+            temporary.mkdir()
+            torch_version=next(v for n,v in inventory.items() if normalize(n)=='torch')
+            command([*base,'download','--no-deps','--only-binary=:all:','--index-url','https://download.pytorch.org/whl/cpu',
+                     '--dest',temporary,'torch=='+torch_version],log)
+            found=list(temporary.glob('torch-*.whl'))
+            if len(found)!=1:raise ValueError('Expected one compatible CPU Torch wheel')
+            torch_constraint.write_text('torch @ '+found[0].resolve().as_uri()+'\n',encoding='utf-8')
+        requirements=[]
+        for path,record in wheels:
+            extras=record['extras'][profile]
+            requirements.append(record['name']+('['+','.join(extras)+']' if extras else '')+' @ '+path.resolve().as_uri())
+        command([*base,'install','--only-binary=:all:','--constraint',constraints,'--constraint',torch_constraint,*requirements],log)
+        command([*base,'check'],log)
+        # Check installed entry points and own distribution versions inside the venv.
+        check="import importlib.metadata as m,json,sys; x=json.loads(sys.argv[1]); assert all(m.version(n)==sys.argv[2] for n in x)"
+        command([python,'-X','utf8','-I','-c',check,json.dumps([r['name'] for _,r in wheels]),config['python_version']],log)
+        for entry in config['entry_points']:
+            executable=target/('Scripts' if os.name=='nt' else 'bin')/(entry+('.exe' if os.name=='nt' else ''))
+            result=subprocess.run([str(executable),'--version'],capture_output=True,text=True,encoding='utf-8',env=clean_environment())
+            if result.returncode or result.stdout.strip()!=config['version']:raise ValueError('Installed CLI version mismatch: '+entry)
+        marker.write_text(json.dumps(identity,indent=2)+'\n',encoding='utf-8')
+        ptr.parent.mkdir(parents=True,exist_ok=True);ptr.write_text(str(target)+'\n',encoding='utf-8')
+        print('MarketForge Python ready:',target);return target
+    except BaseException:
+        if created and target.exists():shutil.rmtree(target)
+        raise
+    finally:
+        if temporary.exists():shutil.rmtree(temporary)
+        lockfile.unlink(missing_ok=True)
+
+
+def run(root,config,entry,args):
+    if entry not in config['entry_points']:raise ValueError('Unknown MarketForge entry point: '+entry)
+    ptr=pointer(config)
+    if not ptr.is_file():raise ValueError('Python tools are not configured. Run marketforge-python-setup first.')
+    target=Path(ptr.read_text(encoding='utf-8').strip())
+    if not target.resolve().is_relative_to((cache_root()/'venvs'/key(config)).resolve()):raise ValueError('Environment pointer escaped its installation')
+    state=read(target/'marketforge-environment.json')
+    if state.get('lock_digest')!=config['lock_digest']:raise ValueError('Environment belongs to another Suite baseline')
+    executable=target/('Scripts' if os.name=='nt' else 'bin')/(entry+('.exe' if os.name=='nt' else ''))
+    return subprocess.call([str(executable),*args],env=clean_environment())
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[1])
+    sub=parser.add_subparsers(dest='command',required=True)
+    install=sub.add_parser('setup');install.add_argument('--profile',choices=('base','full'),default='base')
+    sub.add_parser('doctor')
+    launch=sub.add_parser('run');launch.add_argument('entry');launch.add_argument('arguments',nargs=argparse.REMAINDER)
+    args=parser.parse_args();root=args.root.resolve();config=configuration(root)
+    if args.command=='setup':setup(root,config,args.profile)
+    elif args.command=='doctor':print(json.dumps({'version':config['version'],'python':sys.executable,'environment_pointer':str(pointer(config)),
+                                                'configured':pointer(config).is_file()},indent=2))
+    else:return run(root,config,args.entry,args.arguments)
+    return 0
+
+
+if __name__=='__main__':
+    try:sys.exit(main())
+    except (ValueError,RuntimeError,OSError) as exc:print('MarketForge:',exc,file=sys.stderr);sys.exit(1)

@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Promote a recorded RC, build a stable baseline and publish checked release assets."""
+import argparse
+import base64
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from urllib.parse import quote
+
+ROOT=Path(__file__).resolve().parents[1]
+spec=importlib.util.spec_from_file_location('marketforge',ROOT/'tools/marketforge.py')
+mf=importlib.util.module_from_spec(spec);spec.loader.exec_module(mf)
+OWN_PYTHON={'mt5-trading-common','mt5-trading-pipeline','mt5-trading-research'}
+
+
+class GitHub:
+    def __init__(self,token=None):self.token=token
+    def env(self):
+        env=os.environ.copy()
+        if self.token:env['GH_TOKEN']=self.token
+        return env
+    def request(self,path,data=None,method=None,missing=False,raw=False):
+        command=['gh','api',path]
+        if raw:command+=['-H','Accept: application/octet-stream']
+        if data is not None:command+=['--input','-']
+        if method:command+=['--method',method]
+        result=subprocess.run(command,input=json.dumps(data).encode() if data is not None else None,
+                              capture_output=True,env=self.env())
+        if result.returncode:
+            error=result.stderr.decode('utf-8',errors='replace')
+            if missing and 'HTTP 404' in error:return None
+            raise RuntimeError('GitHub request failed: '+path+'\n'+error)
+        return result.stdout if raw else json.loads(result.stdout) if result.stdout else None
+    def get(self,path,missing=False):return self.request(path,missing=missing)
+    def post(self,path,data):return self.request(path,data,'POST')
+    def patch(self,path,data):return self.request(path,data,'PATCH')
+    def read_asset(self,repository,id):return self.request(f'repos/{repository}/releases/assets/{id}',raw=True)
+    def delete_asset(self,repository,id):return self.request(f'repos/{repository}/releases/assets/{id}',method='DELETE')
+    def upload(self,repository,tag,file):
+        subprocess.run(['gh','release','upload',tag,str(file),'--repo',repository],check=True,env=self.env())
+
+
+def contents(api,repository,path,ref,missing=False):
+    result=api.get(f'repos/{repository}/contents/{quote(path,safe="/")}?ref={quote(ref,safe="")}',missing=missing)
+    return None if result is None else json.loads(base64.b64decode(result['content']))
+
+
+def expected_cells(lock):
+    return [f'marketforge-python-{runner}-{minor}-{profile}'
+            for runner in (lock['build']['linux_runner'],lock['build']['windows_runner'])
+            for minor in lock['python']['supported_versions'] for profile in ('base','full')]
+
+
+def stable_manifest(candidate,manifest_path):
+    mf.validate(candidate,locked=True)
+    version=mf.versions(candidate['version'])
+    if not version['prerelease']:raise ValueError('Release Suite expects an RC version in the manifest')
+    inventories=candidate.get('python_dependencies',{})
+    if set(inventories)!=set(expected_cells(candidate)):raise ValueError('RC has no complete successful Python dependency baseline')
+    for cell,packages in inventories.items():
+        if not OWN_PYTHON.issubset(packages) or any(packages[name]!=version['python'] for name in OWN_PYTHON):
+            raise ValueError('RC own Python distributions are missing or have another version: '+cell)
+    target='v'+version['numeric']
+    value={k:copy.deepcopy(v) for k,v in candidate.items() if k not in {'suite_commit','promotion'}}
+    value['version']=target
+    for packages in value['python_dependencies'].values():
+        for name in OWN_PYTHON:packages[name]=version['numeric']
+    value['promotion']={'candidate':candidate['version'],'candidate_digest':mf.digest(candidate),
+                        'source_suite_commit':candidate['suite_commit'],'manifest':manifest_path,
+                        'branch':'marketforge-release/'+target}
+    return mf.validate(value)
+
+
+def peel_tag(api,repository,version):
+    ref=api.get(f'repos/{repository}/git/ref/tags/{version}',missing=True)
+    if ref is None:return None
+    obj=ref['object']
+    for _ in range(8):
+        if obj['type']=='commit':return obj['sha']
+        if obj['type']!='tag':raise ValueError('Release tag does not refer to a commit')
+        obj=api.get(f'repos/{repository}/git/tags/{obj["sha"]}')['object']
+    raise ValueError('Release tag chain is too deep')
+
+
+def release_assets(api,repository,id):
+    result=[];page=1
+    while True:
+        rows=api.get(f'repos/{repository}/releases/{id}/assets?per_page=100&page={page}')
+        result.extend(rows)
+        if len(rows)<100:return result
+        page+=1
+
+
+def verify_published(api,repository,release,lock):
+    if release.get('prerelease'):raise ValueError('Published stable tag is marked as a prerelease; it will not be changed automatically')
+    assets=release_assets(api,repository,release['id']);by_name={x['name']:x for x in assets}
+    if 'release-assets.json' not in by_name:raise ValueError('Published release lacks its asset manifest; it will not be overwritten')
+    plan=json.loads(api.read_asset(repository,by_name['release-assets.json']['id']))
+    if plan.get('version')!=lock['version'] or plan.get('lock_digest')!=mf.digest(lock):raise ValueError('Published release belongs to another baseline')
+    if set(by_name)!=set(plan['assets'])|{'release-assets.json'}:raise ValueError('Published release asset set differs from its manifest')
+    for name,expected in plan['assets'].items():
+        if by_name[name].get('state')!='uploaded' or by_name[name].get('digest')!='sha256:'+expected['sha256'] or by_name[name].get('size')!=expected['size']:
+            raise ValueError('Published release asset digest/size mismatch: '+name)
+    return release['html_url']
+
+
+def prepare(api,repository,current,head,manifest_path):
+    mf.validate(current)
+    if not mf.REPO.fullmatch(repository):raise ValueError('Invalid Suite repository')
+    relative=Path(manifest_path)
+    if relative.is_absolute() or '..' in relative.parts or not re.fullmatch(r'[A-Za-z0-9_./-]+',manifest_path):raise ValueError('Manifest must be a repository-relative JSON path')
+    if not mf.versions(current['version'])['prerelease']:raise ValueError('Select the RC manifest; stable versions are derived automatically')
+    candidate=contents(api,repository,'candidates/'+current['version']+'.json','marketforge-candidates',missing=True)
+    if candidate is None:raise ValueError('No successful recorded RC baseline. Run Build Suite for this RC first.')
+    if candidate['suite_commit']!=head:raise ValueError('Suite/build recipe changed after the RC; build and record a new RC first')
+    # Pin without resolving mutable refs again. The exact recipe commit is the identity.
+    declared=copy.deepcopy(current)
+    declared['suite_commit']=head
+    for key,entry in declared['components'].items():
+        if entry['repository']!=candidate['components'][key]['repository']:raise ValueError('RC repository changed')
+        entry['commit']=candidate['components'][key]['commit'];entry.pop('ref',None)
+    if {k:v for k,v in declared.items() if k!='python_dependencies'}!={k:v for k,v in candidate.items() if k!='python_dependencies'}:
+        raise ValueError('Manifest configuration differs from the successful RC')
+    promoted=stable_manifest(candidate,manifest_path);version=promoted['version'];branch=promoted['promotion']['branch']
+    receipt_path='releases/'+version+'.json';receipt={'version':version,'candidate':candidate}
+    ref=api.get(f'repos/{repository}/git/ref/heads/{branch}',missing=True)
+    if ref is None:
+        parent=api.get(f'repos/{repository}/git/commits/{head}')
+        tree=api.post(f'repos/{repository}/git/trees',{'base_tree':parent['tree']['sha'],'tree':[
+            {'path':manifest_path,'mode':'100644','type':'blob','content':json.dumps(promoted,indent=2,sort_keys=True)+'\n'},
+            {'path':receipt_path,'mode':'100644','type':'blob','content':json.dumps(receipt,indent=2,sort_keys=True)+'\n'}]})
+        commit=api.post(f'repos/{repository}/git/commits',{'message':'Release MarketForge '+version+' from '+candidate['version'],
+                                                       'tree':tree['sha'],'parents':[head]})
+        api.post(f'repos/{repository}/git/refs',{'ref':'refs/heads/'+branch,'sha':commit['sha']})
+        sha=commit['sha']
+    else:sha=ref['object']['sha']
+    if contents(api,repository,manifest_path,sha)!=promoted or contents(api,repository,receipt_path,sha)!=receipt:
+        raise ValueError('Release branch already contains another promotion; it will not be overwritten')
+    comparison=api.get(f'repos/{repository}/compare/{head}...{sha}')
+    if comparison['total_commits']!=1 or {x['filename'] for x in comparison['files']}!={manifest_path,receipt_path}:
+        raise ValueError('Release recipe differs beyond the manifest and promotion receipt')
+    lock=mf.freeze(promoted,sha,lambda *_:(_ for _ in ()).throw(ValueError('Promotion must contain only full SHAs')))
+    tag=peel_tag(api,repository,version)
+    if tag is not None and tag!=sha:raise ValueError('Stable tag already points to another commit; it will not be moved')
+    existing=api.get(f'repos/{repository}/releases/tags/{version}',missing=True)
+    url=None
+    if existing and not existing['draft']:
+        if tag!=sha:raise ValueError('Published release has another tag target')
+        url=verify_published(api,repository,existing,lock)
+    return lock,{'version':version,'source_commit':sha,'branch':branch,'already_published':bool(url),'url':url,
+                 'candidate':candidate['version'],'candidate_digest':mf.digest(candidate)}
+
+
+def verify_build(candidate,lock,bundle):
+    mf.validate(lock,locked=True)
+    expected=stable_manifest(candidate,lock['promotion']['manifest'])
+    if {k:v for k,v in lock.items() if k!='suite_commit'}!=expected:raise ValueError('Stable build deviated from the promoted RC')
+    summary=mf.read(bundle/'summary.json')
+    if not summary.get('success') or summary.get('lock_digest')!=mf.digest(lock):raise ValueError('Stable Suite build is incomplete or mixed')
+    hashes=mf.read(bundle/'SHA256SUMS.json')
+    # Nested producer checksums belong to the outer manifest too.
+    actual={p.relative_to(bundle).as_posix() for p in bundle.rglob('*') if p.is_file() and p!=bundle/'SHA256SUMS.json'}
+    if actual!=set(hashes):raise ValueError('Suite artifact file set changed after assembly')
+    for name,expected_hash in hashes.items():
+        path=bundle/name
+        if Path(name).is_absolute() or '..' in Path(name).parts or hashlib.sha256(path.read_bytes()).hexdigest()!=expected_hash:
+            raise ValueError('Suite artifact checksum mismatch: '+name)
+    actual_pins=mf.read(bundle/'python-dependencies.json')
+    if actual_pins!=lock['python_dependencies']:raise ValueError('Stable runtime dependency versions differ from the selected RC baseline')
+    # Re-run the original collector's complete build/package/installation success/version contract.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:mf.collect(lock,bundle,Path(d)/'rechecked')
+
+
+def stage_assets(lock,bundle,output):
+    if output.exists():raise ValueError('Use a NEW release staging directory')
+    output.mkdir(parents=True)
+    version=lock['version'];systems=(lock['build']['linux_runner'],lock['build']['windows_runner'])
+    wanted=[]
+    for runner,platform in zip(systems,('linux','windows')):
+        native=bundle/('marketforge-cpp-'+runner)
+        for kind in (('runtime','sdk','mt5') if platform=='windows' else ('runtime','sdk')):
+            name=f'marketforge-{version}-{kind}-{platform}-x64-lightgbm.zip'
+            matches=list(native.rglob(name))
+            if len(matches)!=1:raise ValueError('Missing/ambiguous native release archive: '+name)
+            wanted.append(matches[0])
+        installer=bundle/('marketforge-installers-'+runner)
+        name=(f'marketforge-{version}-windows-x64-setup.exe' if platform=='windows' else f'marketforge-suite_{version[1:]}_amd64.deb')
+        matches=list(installer.rglob(name))
+        if len(matches)!=1:raise ValueError('Missing/ambiguous installer: '+name)
+        wanted.append(matches[0])
+    for source in wanted:
+        if version not in source.name and version[1:].replace('-rc','~rc') not in source.name:raise ValueError('Unversioned release asset: '+source.name)
+        if (output/source.name).exists():raise ValueError('Duplicate release asset name')
+        shutil.copy2(source,output/source.name)
+    mf.write(output/'installation-verification.json',{runner:mf.read(bundle/('marketforge-validation-'+runner)/'installation.json') for runner in systems})
+    for name in ('suite.lock.json','python-dependencies.json'):shutil.copy2(bundle/name,output/name)
+    return output
+
+
+def publish(api,repository,lock,output,body):
+    mf.validate(lock,locked=True)
+    if mf.versions(lock['version'])['prerelease'] or not lock.get('promotion'):raise ValueError('Only a promoted stable baseline can be published')
+    plan=mf.read(output/'release-assets.json')
+    if plan.get('version')!=lock['version'] or plan.get('lock_digest')!=mf.digest(lock):raise ValueError('Asset plan belongs to another release')
+    actual={p.name for p in output.iterdir() if p.is_file()}
+    if actual!=set(plan['assets'])|{'release-assets.json'}:raise ValueError('Unexpected release files')
+    for name,info in plan['assets'].items():
+        file=output/name
+        if hashlib.sha256(file.read_bytes()).hexdigest()!=info['sha256'] or file.stat().st_size!=info['size']:raise ValueError('Release asset changed: '+name)
+    version=lock['version'];tag=peel_tag(api,repository,version)
+    if tag is not None and tag!=lock['suite_commit']:raise ValueError('Existing tag points to another commit')
+    previous=api.get(f'repos/{repository}/releases/tags/{version}',missing=True)
+    if previous and not previous['draft']:return verify_published(api,repository,previous,lock)
+    if previous and tag!=lock['suite_commit']:raise ValueError('Existing draft lacks the matching stable tag')
+    if tag is None:
+        annotated=api.post(f'repos/{repository}/git/tags',{'tag':version,'message':'MarketForge Suite '+version,
+                                                         'object':lock['suite_commit'],'type':'commit'})
+        api.post(f'repos/{repository}/git/refs',{'ref':'refs/tags/'+version,'sha':annotated['sha']})
+    if previous is None:
+        previous=api.post(f'repos/{repository}/releases',{'tag_name':version,'target_commitish':lock['suite_commit'],
+                    'name':'MarketForge Suite '+version,'body':body,'draft':True,'prerelease':False})
+    else:api.patch(f'repos/{repository}/releases/{previous["id"]}',{'body':body,'name':'MarketForge Suite '+version})
+    remote=release_assets(api,repository,previous['id']);remote_by_name={x['name']:x for x in remote}
+    if set(remote_by_name)-actual:raise ValueError('Existing draft has unexpected assets; review it before retrying')
+    # A retry never destroys a different uploaded file. Missing files may be added.
+    files={p.name:p for p in output.iterdir() if p.is_file()}
+    for name,file in sorted(files.items()):
+        expected='sha256:'+hashlib.sha256(file.read_bytes()).hexdigest()
+        if name in remote_by_name:
+            if remote_by_name[name].get('digest')!=expected or remote_by_name[name].get('size')!=file.stat().st_size:
+                raise ValueError('Draft asset differs from this build; it will not be overwritten: '+name)
+        else:api.upload(repository,version,file)
+    uploaded=release_assets(api,repository,previous['id'])
+    if {x['name'] for x in uploaded}!=actual:raise ValueError('Release upload is incomplete; draft retained')
+    for asset in uploaded:
+        file=files[asset['name']]
+        if asset.get('state')!='uploaded' or asset.get('digest')!='sha256:'+hashlib.sha256(file.read_bytes()).hexdigest() or asset.get('size')!=file.stat().st_size:
+            raise ValueError('Uploaded asset failed digest/size verification; draft retained')
+    if peel_tag(api,repository,version)!=lock['suite_commit']:raise ValueError('Tag target changed during upload; draft retained')
+    result=api.patch(f'repos/{repository}/releases/{previous["id"]}',{'draft':False,'prerelease':False,'make_latest':'legacy'})
+    return result['html_url']
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('command',choices=('prepare','stage','publish'))
+    parser.add_argument('--manifest',type=Path,default=Path('suite.json'));parser.add_argument('--lock',type=Path,default=ROOT/'.marketforge/lock.json')
+    parser.add_argument('--bundle',type=Path,default=ROOT/'release-input');parser.add_argument('--output',type=Path,default=ROOT/'release-assets')
+    args=parser.parse_args();repository=os.environ['GITHUB_REPOSITORY'];api=GitHub()
+    if args.command=='prepare':
+        if not os.environ.get('GH_TOKEN'):raise ValueError('Set SUITE_RELEASE_TOKEN for the Suite repository (Contents + Workflows read/write) before starting Release Suite')
+        head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+        lock,info=prepare(api,repository,mf.read(ROOT/args.manifest),head,args.manifest.as_posix())
+        mf.write(args.lock,lock);mf.write(args.lock.parent/'promotion.json',info)
+        if os.environ.get('GITHUB_OUTPUT'):
+            with Path(os.environ['GITHUB_OUTPUT']).open('a',encoding='utf-8') as stream:
+                for key,value in {**info,'retention':lock['build']['artifact_retention_days'],'tool_python':lock['build']['tool_python']}.items():
+                    if key in {'version','source_commit','already_published','url','retention','tool_python'}:
+                        stream.write(key+'='+(str(value).lower() if isinstance(value,bool) else str(value or ''))+'\n')
+    else:
+        lock=mf.read(args.lock)
+        if args.command=='stage':
+            candidate=contents(api,repository,'candidates/'+lock['promotion']['candidate']+'.json','marketforge-candidates')
+            verify_build(candidate,lock,args.bundle)
+            stage_assets(lock,args.bundle,args.output)
+            spec=importlib.util.spec_from_file_location('release_notes',ROOT/'tools/release_notes.py');notes=importlib.util.module_from_spec(spec);spec.loader.exec_module(notes)
+            notes.generate(api,GitHub(os.environ.get('MF_SOURCE_TOKEN')),repository,lock,candidate,args.bundle,args.output)
+        else:print(publish(api,repository,lock,args.output,(args.output/'RELEASE_NOTES.md').read_text(encoding='utf-8')))
+
+
+if __name__=='__main__':main()

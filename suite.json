@@ -1,0 +1,111 @@
+{
+  "schema": 1,
+  "product": "MarketForge Suite",
+  "version": "v1.0.0-rc1",
+  "python": {
+    "supported_versions": [
+      "3.12",
+      "3.13",
+      "3.14",
+      "3.15"
+    ],
+    "profiles": [
+      "base",
+      "full"
+    ],
+    "torch": {
+      "variant": "cpu"
+    }
+  },
+  "build": {
+    "linux_runner": "ubuntu-24.04",
+    "windows_runner": "windows-2022",
+    "tool_python": "3.14",
+    "artifact_retention_days": 14,
+    "qt": {
+      "version": "6.8.3",
+      "aqtinstall": "3.3.0"
+    }
+  },
+  "components": {
+    "common_py": {
+      "kind": "python",
+      "repository": "develloup/mt5-trading-common-py",
+      "ref": "main",
+      "path": "sources/mt5-trading-common-py",
+      "extras": {
+        "base": [],
+        "full": [
+          "io",
+          "dukascopy",
+          "dukascopy-playwright",
+          "ml",
+          "conversion",
+          "viewer"
+        ]
+      },
+      "windows_extras": {
+        "full": [
+          "mt5"
+        ]
+      }
+    },
+    "pipeline_py": {
+      "kind": "python",
+      "repository": "develloup/mt5-trading-pipeline-py",
+      "ref": "main",
+      "path": "sources/mt5-trading-pipeline-py",
+      "extras": {
+        "base": [],
+        "full": []
+      }
+    },
+    "research_py": {
+      "kind": "python",
+      "repository": "develloup/mt5-trading-research-py",
+      "ref": "main",
+      "path": "sources/mt5-trading-research-py",
+      "extras": {
+        "base": [],
+        "full": []
+      }
+    },
+    "common_cpp": {
+      "kind": "cpp",
+      "repository": "develloup/mt5-trading-common-cpp",
+      "ref": "main",
+      "path": "cpp-sources/common"
+    },
+    "inference_cpp": {
+      "kind": "cpp",
+      "repository": "develloup/mt5-inference-cpp",
+      "ref": "main",
+      "path": "cpp-sources/inference"
+    },
+    "simulator_cpp": {
+      "kind": "cpp",
+      "repository": "develloup/mt5-simulator-cpp",
+      "ref": "main",
+      "path": "cpp-sources/simulator"
+    },
+    "ea_cpp": {
+      "kind": "cpp",
+      "repository": "develloup/mt5-ea-cpp",
+      "ref": "main",
+      "path": "cpp-sources/ea"
+    }
+  },
+  "dependencies": {
+    "vcpkg": {
+      "repository": "microsoft/vcpkg",
+      "commit": "ef7dbf94b9198bc58f45951adcf1f041fcbc5ea0"
+    },
+    "lightgbm": {
+      "repository": "lightgbm-org/LightGBM",
+      "commit": "8f7036f03627054d5a54a6f965b13f4b9ff2cb63"
+    }
+  },
+  "verification": {
+    "upgrade_from": null
+  }
+}

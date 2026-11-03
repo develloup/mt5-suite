@@ -1,0 +1,203 @@
+name: Build Suite
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: MarketForge manifest path
+        default: suite.json
+        type: string
+  workflow_call:
+    inputs:
+      manifest:
+        type: string
+        default: suite.json
+      source_commit:
+        type: string
+        default: ''
+      lock_artifact:
+        type: string
+        default: ''
+    secrets:
+      SUITE_READ_TOKEN:
+        required: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: marketforge-suite
+  cancel-in-progress: false
+jobs:
+  config:
+    uses: ./.github/workflows/read-suite.yml
+    with:
+      manifest: ${{ inputs.manifest || 'suite.json' }}
+      source_commit: ${{ inputs.source_commit || github.sha }}
+  baseline:
+    needs: config
+    runs-on: ${{ needs.config.outputs.linux_runner }}
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      retention: ${{ steps.plan.outputs.retention }}
+      source_commit: ${{ steps.plan.outputs.suite_commit }}
+      tool_python: ${{ steps.plan.outputs.tool_python }}
+      package_matrix: ${{ steps.plan.outputs.package_matrix }}
+      linux_runner: ${{ steps.plan.outputs.linux_runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+          persist-credentials: false
+      - name: Local-contract checks before expensive builds
+        run: |
+          python -I -m unittest discover -s tests -v
+          python -I -m unittest discover -s tests -p installer_integration.py -v
+      - id: plan
+        uses: ./.github/actions/prepare-suite
+        with:
+          manifest: ${{ inputs.manifest || 'suite.json' }}
+          lock-artifact: ${{ inputs.lock_artifact || '' }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-suite-lock
+          path: .marketforge/lock.json
+          include-hidden-files: true
+          retention-days: ${{ steps.plan.outputs.retention }}
+  python:
+    needs: baseline
+    uses: ./.github/workflows/build-python.yml
+    with:
+      manifest: ${{ inputs.manifest || 'suite.json' }}
+      lock_artifact: marketforge-suite-lock
+      source_commit: ${{ needs.baseline.outputs.source_commit }}
+    secrets: inherit
+  cpp:
+    needs: baseline
+    uses: ./.github/workflows/build-cpp.yml
+    with:
+      manifest: ${{ inputs.manifest || 'suite.json' }}
+      lock_artifact: marketforge-suite-lock
+      source_commit: ${{ needs.baseline.outputs.source_commit }}
+    secrets: inherit
+  packages:
+    needs: [baseline, python, cpp]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.baseline.outputs.package_matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.baseline.outputs.tool_python }}
+          architecture: x64
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-suite-lock
+          path: .marketforge
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-cpp-${{ matrix.os }}
+          path: package-input/native
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: marketforge-python-${{ matrix.os }}-*
+          path: package-input/python
+      - name: Check Windows installer and Python environment contracts
+        if: runner.os == 'Windows'
+        run: python -I -m unittest discover -s tests -p installer_integration.py -v
+      - name: Build installer from validated artifacts (no component rebuild)
+        run: python -I tools/package_suite.py --native package-input/native --python package-input/python --platform ${{ matrix.platform }} --output suite-packaging
+      - name: Preserve installer and packaging reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-installers-${{ matrix.os }}
+          retention-days: ${{ needs.baseline.outputs.retention }}
+          if-no-files-found: warn
+          path: |
+            suite-packaging/dist/*
+            suite-packaging/*.json
+  verify:
+    needs: [baseline, packages]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.baseline.outputs.package_matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.baseline.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.baseline.outputs.tool_python }}
+          architecture: x64
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-suite-lock
+          path: .marketforge
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-installers-${{ matrix.os }}
+          path: installer-input
+      - name: Install, run, reinstall and uninstall the delivered package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -X utf8 -I tools/check_installation.py --execute --installers installer-input --output installation-validation
+      - name: Preserve installation evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-validation-${{ matrix.os }}
+          path: installation-validation/**
+          retention-days: ${{ needs.baseline.outputs.retention }}
+          if-no-files-found: error
+  assemble:
+    needs: [baseline, python, cpp, packages, verify]
+    runs-on: ${{ needs.baseline.outputs.linux_runner }}
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-suite-lock
+          path: .marketforge
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: marketforge-python-*
+          path: suite-artifacts
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: marketforge-cpp-*
+          path: suite-artifacts
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: marketforge-installers-*
+          path: suite-artifacts
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: marketforge-validation-*
+          path: suite-artifacts
+      - name: Verify completeness, version identity and combine packages
+        run: python -I tools/marketforge.py collect --artifacts suite-artifacts --output suite-validation
+      - name: Retain successful RC baseline in Git
+        if: contains(needs.baseline.outputs.version, '-rc')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I tools/marketforge.py record
+      - uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-suite-${{ needs.baseline.outputs.version }}
+          path: suite-validation/**
+          retention-days: ${{ needs.baseline.outputs.retention }}

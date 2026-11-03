@@ -1,0 +1,136 @@
+import configparser
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+ROOT=Path(__file__).resolve().parents[1]
+def load(name,path):
+    spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
+pack=load('package_suite',ROOT/'tools/package_suite.py')
+bootstrap=load('bootstrap',ROOT/'packaging/python/setup.py')
+mf=pack.mf
+
+
+class InstallerTests(unittest.TestCase):
+    def fixture(self,root,platform='linux'):
+        manifest=mf.read(ROOT/'suite.json');manifest['version']='v1.0.0-rc1'
+        manifest.pop('promotion',None);manifest.pop('python_dependencies',None);manifest['verification']={'upgrade_from':None}
+        for entry in manifest['components'].values():entry.pop('commit',None);entry['ref']='main'
+        lock=mf.freeze(manifest,'a'*40,lambda repo,ref:'b'*40)
+        native=root/'native';python=root/'python';payload=root/'native-tree';(payload/'bin').mkdir(parents=True)
+        (payload/'bin/plugins/platforms').mkdir(parents=True)
+        for name in ('mt5sim-cpp','mt5sim-gui','mt5-inference-cli'):
+            path=payload/'bin'/(name+('.exe' if platform=='windows' else ''));path.write_bytes(b'MZfixture' if platform=='windows' else b'#!/bin/sh\nexit 0\n');path.chmod(0o755)
+        (payload/'bin/plugins/platforms'/('qwindows.dll' if platform=='windows' else 'libqxcb.so')).write_bytes(b'plugin fixture')
+        if platform=='windows':(payload/'bin/mt5_inference.dll').write_bytes(b'same inference')
+        mf.write(payload/'suite.lock.json',lock)
+        mf.write(payload/'SHA256SUMS.json',{p.relative_to(payload).as_posix():pack.sha(p) for p in payload.rglob('*') if p.is_file()})
+        native.mkdir();runtime=native/f'marketforge-{lock["version"]}-runtime-{platform}-x64-lightgbm.zip'
+        with zipfile.ZipFile(runtime,'w') as z:
+            for p in payload.rglob('*'):
+                if p.is_file():z.write(p,p.relative_to(payload))
+        report={'version':lock['version'],'lock_digest':mf.digest(lock),'success':True}
+        mf.write(native/'summary.json',report);mf.write(native/'marketforge-versions.json',report)
+        if platform=='windows':
+            with zipfile.ZipFile(native/f'marketforge-{lock["version"]}-mt5-windows-x64-lightgbm.zip','w') as z:z.writestr('MQL5/Libraries/mt5_inference.dll',b'same inference')
+        runner=lock['build']['windows_runner' if platform=='windows' else 'linux_runner'];inventory=[]
+        for key in ('common_py','pipeline_py','research_py'):inventory.append({'metadata':{'name':'mt5-test-'+key.replace('_','-'),'version':'1.0.0rc1'}})
+        for minor in lock['python']['supported_versions']:
+            for profile in ('base','full'):
+                folder=python/f'marketforge-python-{runner}-{minor}-{profile}'
+                mf.write(folder/'summary.json',report);mf.write(folder/'marketforge-versions.json',report);mf.write(folder/'environment.json',{'installed':inventory})
+                if minor!=lock['build']['tool_python'] or profile!='full':continue
+                for key in ('common_py','pipeline_py','research_py'):
+                    module='mt5_test_'+key;name='mt5-test-'+key.replace('_','-');dist=module+'-1.0.0rc1.dist-info'
+                    info={'version':lock['version'],'component':key,'commit':'b'*40,'lock_digest':mf.digest(lock)}
+                    content={module+'.py':'import sys\ndef main():\n print("v1.0.0-rc1" if sys.argv[1:]==["--version"] else "help")\n return 0\n',
+                             dist+'/METADATA':'Metadata-Version: 2.3\nName: '+name+'\nVersion: 1.0.0rc1\nRequires-Python: >=3.12\n',
+                             dist+'/WHEEL':'Wheel-Version: 1.0\nGenerator: MarketForge test\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
+                             dist+'/entry_points.txt':'[console_scripts]\nmt5-test-'+key.replace('_','-')+' = '+module+':main\n',
+                             'marketforge_build/'+key+'.json':json.dumps(info)}
+                    content[dist+'/RECORD']=''.join(n+',,\n' for n in [*content,dist+'/RECORD'])
+                    wheels=folder/'dist';wheels.mkdir(exist_ok=True)
+                    with zipfile.ZipFile(wheels/(module+'-1.0.0rc1-py3-none-any.whl'),'w') as z:
+                        for path,value in content.items():z.writestr(path,value)
+        # Fixture wheels deliberately contain no optional third-party packages.
+        for entry in lock['components'].values():
+            if entry['kind']=='python':entry['extras']={'base':[],'full':[]};entry['windows_extras']={}
+        # Updating fixture-only extras changes the lock digest; rewrite identity.
+        report['lock_digest']=mf.digest(lock)
+        mf.write(payload/'suite.lock.json',lock)
+        mf.write(payload/'SHA256SUMS.json',{p.relative_to(payload).as_posix():pack.sha(p) for p in payload.rglob('*') if p.is_file() and p.name!='SHA256SUMS.json'})
+        with zipfile.ZipFile(runtime,'w') as z:
+            for p in payload.rglob('*'):
+                if p.is_file():z.write(p,p.relative_to(payload))
+        for file in [native/'summary.json',native/'marketforge-versions.json',*python.rglob('summary.json'),*python.rglob('marketforge-versions.json')]:mf.write(file,report)
+        for wheel in python.rglob('*.whl'):
+            with zipfile.ZipFile(wheel) as z:content={n:z.read(n) for n in z.namelist()}
+            for path in content:
+                if path.startswith('marketforge_build/'):info=json.loads(content[path]);info['lock_digest']=mf.digest(lock);content[path]=json.dumps(info).encode()
+            with zipfile.ZipFile(wheel,'w') as z:
+                for path,value in content.items():z.writestr(path,value)
+        return lock,native,python
+
+    @unittest.skipUnless(sys.platform=='linux' and shutil.which('dpkg-deb'),'Linux DEB tooling required')
+    def test_real_deb_contains_gui_wheels_and_venv_launchers(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);lock,native,python=self.fixture(root)
+            filename=pack.package(lock,native,python,root/'package','linux')
+            version=subprocess.check_output(['dpkg-deb','--field',str(filename),'Version'],text=True).strip()
+            self.assertEqual(version,'1.0.0~rc1')
+            installed=root/'package/deb-inspection'
+            self.assertTrue((installed/'usr/share/applications/marketforge.desktop').is_file())
+            self.assertFalse((root/'package/deb-root/DEBIAN/postinst').exists())
+            self.assertEqual(len(list((installed/'opt/marketforge/python/wheels').glob('*.whl'))),3)
+            self.assertTrue(mf.read(root/'package/summary.json')['success'])
+
+    @unittest.skipUnless(shutil.which('makensis') or shutil.which('makensis.exe'),'NSIS compiler required')
+    def test_real_windows_installer_compiles_and_preserves_user_data(self):
+        with tempfile.TemporaryDirectory(prefix='MarketForge ü space ') as d:
+            root=Path(d);lock,native,python=self.fixture(root,'windows')
+            filename=pack.package(lock,native,python,root/'package','windows')
+            self.assertEqual(filename.read_bytes()[:2],b'MZ')
+            uninstall=(root/'package/nsis/uninstall-files.nsh').read_text()
+            self.assertNotIn('RMDir /r',uninstall)
+            self.assertNotIn('LOCALAPPDATA',uninstall)
+            self.assertNotIn('MarketData',uninstall)
+
+    def test_mixed_python_baseline_is_rejected_before_installer(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);lock,native,python=self.fixture(root)
+            report=next(python.rglob('marketforge-versions.json'));mf.write(report,{'version':'wrong'})
+            with self.assertRaisesRegex(ValueError,'Mixed Python baselines'):pack.package(lock,native,python,root/'package','linux')
+            self.assertFalse((root/'package/summary.json').exists())
+
+    def test_real_install_in_new_user_venv_and_idempotent_reuse(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);lock,native,python=self.fixture(root)
+            payload=root/'payload';pack.native_payload(lock,native,payload,'linux');config=pack.python_payload(lock,python,payload,'linux')
+            before={p:pack.sha(p) for p in payload.rglob('*') if p.is_file()}
+            environment={'XDG_DATA_HOME':str(root/'data'),'LOCALAPPDATA':str(root/'local')}
+            with patch.dict(os.environ,environment),patch.object(bootstrap.os,'geteuid',return_value=1000,create=True):
+                config=bootstrap.configuration(payload)
+                first=bootstrap.setup(payload,config,'base');second=bootstrap.setup(payload,config,'base')
+                self.assertEqual(first,second);self.assertTrue((first/'marketforge-environment.json').is_file())
+                entry=next(iter(config['entry_points']));self.assertEqual(bootstrap.run(payload,config,entry,['--version']),0)
+                interpreter=first/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
+                subprocess.run([str(interpreter),'-I','-c','import sys,site;assert sys.prefix!=sys.base_prefix;assert not site.ENABLE_USER_SITE'],check=True)
+            self.assertEqual(before,{p:pack.sha(p) for p in payload.rglob('*') if p.is_file()})
+
+    def test_zip_traversal_is_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);archive=root/'unsafe.zip'
+            with zipfile.ZipFile(archive,'w') as z:z.writestr('../escape','bad')
+            with self.assertRaisesRegex(ValueError,'Unsafe ZIP'):pack.extract(archive,root/'out')
+            self.assertFalse((root/'escape').exists())
+
+
+if __name__=='__main__':unittest.main()
