@@ -36,7 +36,7 @@ class SuitePackagesTests(unittest.TestCase):
                 self.assertIn(f'needs.plan.outputs.{key}_{field}',workflow)
                 self.assertIn(f'steps.plan.outputs.{key}_{field}',workflow)
                 self.assertIn(f'steps.plan.outputs.{key}_{field}',action)
-            self.assertEqual(output[key+'_ref'],'b'*40)
+            self.assertEqual(output[key+'_ref'],lock['components'][key]['commit'])
         self.assertEqual(workflow.count('token: ${{ secrets.SUITE_READ_TOKEN || github.token }}'),6)
 
     def test_new_dependencies_and_python_corridor_are_suite_versioned(self):
