@@ -58,7 +58,7 @@ def expected_cells(lock):
             for minor in lock['python']['supported_versions'] for profile in ('base','full')]
 
 
-def stable_manifest(candidate,manifest_path):
+def stable_manifest(candidate,manifest_path,tooling_commit=None):
     mf.validate(candidate,locked=True)
     version=mf.versions(candidate['version'])
     if not version['prerelease']:raise ValueError('Release Suite expects an RC version in the manifest')
@@ -75,6 +75,10 @@ def stable_manifest(candidate,manifest_path):
     value['promotion']={'candidate':candidate['version'],'candidate_digest':mf.digest(candidate),
                         'source_suite_commit':candidate['suite_commit'],'manifest':manifest_path,
                         'branch':'marketforge-release/'+target}
+    if tooling_commit is not None:
+        if not mf.SHA.fullmatch(tooling_commit):raise ValueError('Tooling commit must be a full SHA')
+        value['promotion']['tooling_commit']=tooling_commit
+        value['promotion']['branch']+='-tooling-'+tooling_commit
     return mf.validate(value)
 
 
@@ -164,29 +168,89 @@ def verify_published(api,repository,release,lock):
     return release['html_url']
 
 
+def first_difference(expected,actual,path='suite.json'):
+    """Compare the entire JSON document, including unknown/future fields and types."""
+    if type(expected) is not type(actual):return path
+    if isinstance(expected,dict):
+        for key in sorted(set(expected)|set(actual)):
+            if key not in expected or key not in actual:return path+'.'+key
+            difference=first_difference(expected[key],actual[key],path+'.'+key)
+            if difference:return difference
+    elif isinstance(expected,list):
+        if len(expected)!=len(actual):return path
+        for index,(left,right) in enumerate(zip(expected,actual)):
+            difference=first_difference(left,right,path+'['+str(index)+']')
+            if difference:return difference
+    elif expected!=actual:return path
+    return None
+
+
+def verify_rc_configuration(current,original,candidate):
+    mf.validate(candidate,locked=True)
+    mf.validate(original)
+    difference=first_difference(original,current)
+    if difference:raise ValueError('Manifest differs from the successful RC: '+difference)
+    # Reconstruct the recorded lock without resolving ANY mutable source ref.
+    # Only the generated Suite tooling SHA and measured dependency inventory
+    # differ from the original user manifest; no manifest field is ignored above.
+    expected=copy.deepcopy(original);expected['suite_commit']=candidate['suite_commit']
+    if set(expected['components'])!=set(candidate['components']):
+        raise ValueError('RC lock has another component set')
+    for key,entry in expected['components'].items():
+        commit=candidate['components'][key]['commit']
+        if 'commit' in entry and entry['commit']!=commit:
+            raise ValueError('RC lock changed an explicitly pinned module SHA: '+key)
+        entry['commit']=commit;entry.pop('ref',None)
+    difference=first_difference({k:v for k,v in expected.items() if k!='python_dependencies'},
+                                {k:v for k,v in candidate.items() if k!='python_dependencies'},'RC lock')
+    if difference:raise ValueError('RC lock differs from its original manifest: '+difference)
+
+
+def promotion_info(lock,url=None):
+    promotion=lock['promotion']
+    return {'version':lock['version'],'source_commit':lock['suite_commit'],'branch':promotion['branch'],
+            'tooling_commit':promotion.get('tooling_commit',promotion['source_suite_commit']),
+            'already_published':bool(url),'url':url,'candidate':promotion['candidate'],
+            'candidate_digest':promotion['candidate_digest']}
+
+
 def prepare(api,repository,current,head,manifest_path):
     mf.validate(current)
+    if not mf.SHA.fullmatch(head):raise ValueError('Tooling commit must be a full SHA')
     if not mf.REPO.fullmatch(repository):raise ValueError('Invalid Suite repository')
     relative=Path(manifest_path)
     if relative.is_absolute() or '..' in relative.parts or not re.fullmatch(r'[A-Za-z0-9_./-]+',manifest_path):raise ValueError('Manifest must be a repository-relative JSON path')
     if not mf.versions(current['version'])['prerelease']:raise ValueError('Select the RC manifest; stable versions are derived automatically')
     candidate=contents(api,repository,'candidates/'+current['version']+'.json','marketforge-candidates',missing=True)
     if candidate is None:raise ValueError('No successful recorded RC baseline. Run Build Suite for this RC first.')
-    if candidate['suite_commit']!=head:raise ValueError('Suite/build recipe changed after the RC; build and record a new RC first')
-    # Pin without resolving mutable refs again. The exact recipe commit is the identity.
-    declared=copy.deepcopy(current)
-    declared['suite_commit']=head
-    for key,entry in declared['components'].items():
-        if entry['repository']!=candidate['components'][key]['repository']:raise ValueError('RC repository changed')
-        entry['commit']=candidate['components'][key]['commit'];entry.pop('ref',None)
-    if {k:v for k,v in declared.items() if k!='python_dependencies'}!={k:v for k,v in candidate.items() if k!='python_dependencies'}:
-        raise ValueError('Manifest configuration differs from the successful RC')
-    promoted=stable_manifest(candidate,manifest_path);version=promoted['version'];branch=promoted['promotion']['branch']
-    # Fail existing module tag conflicts/read-access errors before expensive rebuilds.
-    # This preflight is read-only; RC builds and promotion never create module tags.
+    mf.validate(candidate,locked=True)
+    original=contents(api,repository,manifest_path,candidate['suite_commit'])
+    verify_rc_configuration(current,original,candidate)
+    promoted=stable_manifest(candidate,manifest_path,head)
+    version=promoted['version'];branch=promoted['promotion']['branch']
     check_component_tags(api,repository,promoted)
-    receipt_path='releases/'+version+'.json';receipt={'version':version,'candidate':candidate}
+    receipt_path='releases/'+version+'.json'
+    receipt={'version':version,'candidate':candidate,'tooling_commit':head}
+    tag=peel_tag(api,repository,version)
+    existing=api.get(f'repos/{repository}/releases/tags/{version}',missing=True)
+    if existing and not existing['draft']:
+        # A newer caller/tooling commit must not create another branch/tag for an
+        # already published version. Verify its original immutable provenance.
+        if tag is None:raise ValueError('Published release lacks its stable tag')
+        stored=contents(api,repository,manifest_path,tag)
+        evidence=contents(api,repository,receipt_path,tag)
+        recorded_tooling=stored.get('promotion',{}).get('tooling_commit')
+        expected=stable_manifest(candidate,manifest_path,recorded_tooling)
+        expected_receipt={'version':version,'candidate':candidate}
+        if recorded_tooling is not None:expected_receipt['tooling_commit']=recorded_tooling
+        if first_difference(expected,stored) or first_difference(expected_receipt,evidence):
+            raise ValueError('Published release belongs to another RC baseline')
+        lock=mf.freeze(stored,tag,lambda *_:(_ for _ in ()).throw(ValueError('Published release must pin all module SHAs')))
+        return lock,promotion_info(lock,verify_published(api,repository,existing,lock))
     ref=api.get(f'repos/{repository}/git/ref/heads/{branch}',missing=True)
+    # Never move an existing stable tag, including a tag attached to a draft.
+    if tag is not None and (ref is None or ref['object']['sha']!=tag):
+        raise ValueError('Stable tag already points to another commit; it will not be moved')
     if ref is None:
         parent=api.get(f'repos/{repository}/git/commits/{head}')
         tree=api.post(f'repos/{repository}/git/trees',{'base_tree':parent['tree']['sha'],'tree':[
@@ -197,26 +261,18 @@ def prepare(api,repository,current,head,manifest_path):
         api.post(f'repos/{repository}/git/refs',{'ref':'refs/heads/'+branch,'sha':commit['sha']})
         sha=commit['sha']
     else:sha=ref['object']['sha']
-    if contents(api,repository,manifest_path,sha)!=promoted or contents(api,repository,receipt_path,sha)!=receipt:
+    if first_difference(contents(api,repository,manifest_path,sha),promoted) or first_difference(contents(api,repository,receipt_path,sha),receipt):
         raise ValueError('Release branch already contains another promotion; it will not be overwritten')
     comparison=api.get(f'repos/{repository}/compare/{head}...{sha}')
     if comparison['total_commits']!=1 or {x['filename'] for x in comparison['files']}!={manifest_path,receipt_path}:
         raise ValueError('Release recipe differs beyond the manifest and promotion receipt')
     lock=mf.freeze(promoted,sha,lambda *_:(_ for _ in ()).throw(ValueError('Promotion must contain only full SHAs')))
-    tag=peel_tag(api,repository,version)
-    if tag is not None and tag!=sha:raise ValueError('Stable tag already points to another commit; it will not be moved')
-    existing=api.get(f'repos/{repository}/releases/tags/{version}',missing=True)
-    url=None
-    if existing and not existing['draft']:
-        if tag!=sha:raise ValueError('Published release has another tag target')
-        url=verify_published(api,repository,existing,lock)
-    return lock,{'version':version,'source_commit':sha,'branch':branch,'already_published':bool(url),'url':url,
-                 'candidate':candidate['version'],'candidate_digest':mf.digest(candidate)}
+    return lock,promotion_info(lock)
 
 
 def verify_build(candidate,lock,bundle):
     mf.validate(lock,locked=True)
-    expected=stable_manifest(candidate,lock['promotion']['manifest'])
+    expected=stable_manifest(candidate,lock['promotion']['manifest'],lock['promotion'].get('tooling_commit'))
     if {k:v for k,v in lock.items() if k!='suite_commit'}!=expected:raise ValueError('Stable build deviated from the promoted RC')
     summary=mf.read(bundle/'summary.json')
     if not summary.get('success') or summary.get('lock_digest')!=mf.digest(lock):raise ValueError('Stable Suite build is incomplete or mixed')

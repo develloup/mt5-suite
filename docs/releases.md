@@ -11,7 +11,7 @@ die Build-Workflows nur den Manifestpfad.
 | RC 1 | `version: "v1.0.0-rc1"` und Komponentenstände im Manifest committen; **Build Suite** starten | Vollständiger RC-Build mit SHA-Lock, ZIPs, Wheels, Setup und DEB als kurzlebige Actions-Artefakte |
 | Weitere RCs | Änderungen vornehmen, Version beispielsweise auf `v1.0.0-rc2` erhöhen, committen und **Build Suite** starten | Neue unabhängige geprüfte Baseline; keine RC-Tags und keine GitHub Releases |
 | Auswahl | Beispielsweise der erfolgreiche `v1.0.0-rc6` ist der gewünschte Stand | Dessen Baseline liegt dauerhaft im Branch `marketforge-candidates` |
-| Promotion | Auf genau diesem Suite-Commit **Release Suite** manuell starten | Stable-Version `v1.0.0` wird automatisch aus dem Manifeststring abgeleitet |
+| Promotion | **Release Suite** auf dem gewünschten Tooling-Commit mit unverändertem RC-Manifest starten | Stable-Version `v1.0.0` wird automatisch aus dem Manifeststring abgeleitet |
 | Stable-Build | Bestehendes **Build Suite** wird wiederverwendet | Gleiche Komponenten-SHAs und externe Runtime-Versionen; Programme, Wheels und Installer werden mit der stabilen Version neu erzeugt |
 | Veröffentlichung | Nach grünem Gesamtbuild und vollständiger Artefaktprüfung | Annotierter Tag `v1.0.0`, GitHub Release und alle Release-Dateien |
 
@@ -27,29 +27,59 @@ ablaufen. Die Promotion benötigt diese alten Binärartefakte nicht.
 
 ## Manifest- und Git-Zustand
 
-Bei der Promotion erzeugt der Workflow den Branch
-`marketforge-release/v1.0.0` mit genau einem neuen Commit auf dem ausgewählten
-RC-Suite-Commit. Dieser Commit ändert ausschließlich:
+Bei der Promotion liest der Workflow zuerst das ursprüngliche Manifest am
+aufgezeichneten RC-Commit. Das **gesamte aktuelle JSON-Dokument** muss identisch
+sein: alle Felder, Repository-/Pfadangaben, Refs oder expliziten SHAs, Runner,
+Python-Versionen, Extras, Abhängigkeiten und zusätzliche Metadaten. JSON-Formatierung
+und die Reihenfolge von Objektschlüsseln sind unerheblich. Fehlende, zusätzliche
+oder geänderte Inhalte werden mit dem betroffenen Manifestpfad gemeldet.
 
-- das ausgewählte Manifest: Version `v1.0.0`, vollständige Komponenten-SHAs und
-  die geprüften Python-Abhängigkeitsversionen;
-- `releases/v1.0.0.json`: unveränderter ausgewählter RC-Lock als Herkunftsnachweis.
+Der RC-Lock wird zusätzlich gegen dieses ursprüngliche Manifest geprüft. Refs
+werden dabei nicht erneut aufgelöst; sämtliche Modul-SHAs kommen unverändert aus
+der erfolgreichen RC-Baseline. Explizit im ursprünglichen Manifest gepinnte SHAs
+müssen mit dem RC-Lock übereinstimmen. Die gemessenen externen Python-Versionen
+werden wie bisher für den stabilen Neubau fixiert.
 
-Die Komponenten-Repositories erhalten keine Versionscommits. Wie bisher werden
-die Versionen nach dem Checkout in deren wegwerfbaren Build-Arbeitskopien gesetzt.
-Die Build-Rezepte bleiben unverändert. Interne Python-Paketpins werden von
-`1.0.0rc6` auf `1.0.0` angepasst; externe Paketversionen bleiben dieselben.
+Der Commit des **Suite-Toolings** darf abweichen. Der Workflow erzeugt einen
+Branch `marketforge-release/v1.0.0-tooling-<vollständige Tooling-SHA>` mit genau
+einem neuen Commit auf diesem Tooling-Stand. Der neue Commit ändert ausschließlich:
 
-Der abschließende Tag zeigt auf den **stabilen Suite-Commit**, nicht auf den
-RC-Commit. GitHub Release Source-Archive enthalten dadurch das stabile Manifest.
-`main` wird nicht automatisch umgeschrieben. Die nächste Entwicklungs-/RC-Version
-kann dort separat vorbereitet werden. Release-Branch und Tag erhalten die
-reproduzierbare stabile Manifestansicht.
+- das ausgewählte Manifest: finale Version `v1.0.0`, eingefrorene Komponenten-SHAs
+  und geprüfte Python-Abhängigkeitsversionen;
+- `releases/v1.0.0.json`: unveränderter ursprünglicher RC-Lock und verwendeter
+  Tooling-Commit als Herkunftsnachweis.
 
-Hat sich seit dem erfolgreichen RC der Suite-/Build-Rezept-Commit geändert,
-verweigert die Promotion den stillen Wechsel auf einen anderen Stand. Dann erst
-einen neuen RC mit **Build Suite** prüfen. Bestehende Release-Branches, Tags und
-veröffentlichte Releases werden niemals auf einen anderen Stand verschoben.
+Das generierte Manifest und der Release-Lock dokumentieren getrennt:
+
+| Feld | Bedeutung |
+|---|---|
+| `promotion.source_suite_commit` | Ursprünglicher Tooling-/Suite-Commit des erfolgreichen RC |
+| `promotion.tooling_commit` | Für diesen stabilen Neubau ausgewählter Tooling-Commit |
+| `suite_commit` im Lock | Neuer stabiler Promotionscommit, der tatsächlich ausgecheckt wird |
+| `promotion.candidate_digest` | Unveränderter Digest der erfolgreichen RC-Baseline |
+
+Ein älterer unveröffentlichter Promotionsbranch bleibt erhalten. Bei korrigiertem
+Tooling verwendet der Workflow den neuen eindeutig benannten Branch, ohne alte
+Branches zu verschieben oder zu löschen. Ein Wiederanlauf mit demselben
+Tooling-Commit verwendet denselben Branch; widersprüchliche Inhalte dort werden
+weiterhin abgelehnt.
+
+Die Komponenten-Repositories erhalten keine Versionscommits. Die Versionen werden
+wie bisher in den Build-Arbeitskopien gesetzt. Interne Python-Paketpins wechseln
+von RC auf stabil; externe Paketversionen bleiben gleich. Der stabile Neubau samt
+Installationsprüfungen läuft weiterhin vollständig. Ein erneuter RC-Komplettbuild
+ist bei unverändertem Manifest nicht erforderlich.
+
+Der abschließende Suite-Tag zeigt auf den stabilen Promotionscommit; `main`
+wird nicht automatisch umgeschrieben. Bereits vorhandene stabile Tags werden
+niemals auf einen neuen Tooling-Stand verschoben. Eine bereits veröffentlichte
+Release wird anhand ihrer ursprünglichen Provenienz und Asset-Digests nur lesend
+geprüft, auch wenn der Aufruf von neuerem Tooling kommt. Ältere veröffentlichte
+Provenienznachweise ohne separates `tooling_commit` bleiben prüfbar.
+
+Für den aktuellen Fall bleibt **v1.0.0-rc2** unverändert: Tooling-Korrektur committen,
+pushen und direkt **Release Suite** mit `suite.json` starten. **Build Suite** muss
+für diese reine Tooling-Korrektur nicht erneut als RC laufen.
 
 ## Credentials
 

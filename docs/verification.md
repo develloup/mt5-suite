@@ -51,7 +51,7 @@ Der Wert muss eine ältere stabile Suite-Version sein. Nach dem Erstinstallation
 
 Die Zusammenstellung erwartet jetzt 18 erfolgreiche Zellen: 12 Python, zwei C++, zwei Installer, zwei Installationsprüfungen. Fehlende, falsche oder unvollständige Installationsnachweise verhindern das Speichern einer erfolgreichen RC-Baseline. Release Suite prüft diese Zellen ebenfalls und legt zusätzlich `installation-verification.json` in die stabile GitHub Release.
 
-Suite-/Manifeständerungen gehören zu einer neuen RC-Baseline. Falls unter demselben RC bereits eine erfolgreiche Baseline aufgezeichnet wurde, für diesen Patch die nächste RC-Nummer eintragen und committen. Ein vorheriger RC wird nicht nachträglich verändert.
+Änderungen am Inhalt des Manifests gehören zu einer neuen RC-Baseline. Reine Korrekturen am Suite-Tooling können über **Release Suite** mit dem bereits geprüften RC verwendet werden: Das gesamte Manifest wird gegen die ursprüngliche Datei im RC-Commit geprüft; die Modul-SHAs und die gemessenen Abhängigkeitsversionen bleiben aus dem RC-Lock eingefroren. Der neue Tooling-Commit wird separat dokumentiert. Den vorhandenen RC-Datensatz nicht überschreiben und dafür keinen erneuten Build-Suite-Lauf unter derselben RC-Version starten.
 
 ## Lokal prüfen, ohne Runner-Minuten
 

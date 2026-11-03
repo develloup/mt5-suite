@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote
 
 ROOT=Path(__file__).resolve().parents[1]
 def load(name):
@@ -31,6 +32,7 @@ class FakeGitHub:
         self.release=None;self.assets=[];self.bytes={};self.writes=[];self.uploads=[];self.fail_after=None
         self.module_repos={entry['repository'] for entry in candidate['components'].values()} if candidate else set()
         self.module_refs={};self.module_objects={};self.fail_module_after=None
+        self.rc_manifest=copy.deepcopy(manifest);self.branches={};self.snapshots={}
     def get(self,path,missing=False):
         repo='/'.join(path.split('/')[1:3])
         if repo in self.module_repos:
@@ -41,9 +43,14 @@ class FakeGitHub:
         if '/contents/candidates/' in path:return self.encode(self.candidate) if self.candidate else None
         if '/contents/' in path:
             key=path.split('/contents/',1)[1].split('?')[0]
-            if key not in self.files:raise AssertionError(path)
-            return self.encode(json.loads(self.files[key]))
-        if '/git/ref/heads/' in path:return {'object':{'sha':self.branch,'type':'commit'}} if self.branch else None
+            ref=unquote(path.split('?ref=',1)[1])
+            if self.candidate and ref==self.candidate['suite_commit']:return self.encode(self.rc_manifest)
+            files=self.snapshots.get(ref,self.files)
+            if key not in files:raise AssertionError(path)
+            return self.encode(json.loads(files[key]))
+        if '/git/ref/heads/' in path:
+            sha=self.branches.get(path.split('/git/ref/heads/',1)[1])
+            return {'object':{'sha':sha,'type':'commit'}} if sha else None
         if '/git/ref/tags/' in path:return {'object':{'sha':'d'*40,'type':'tag'}} if self.tag else None
         if '/git/tags/' in path:return {'object':{'sha':self.tag_target,'type':'commit'}}
         if '/git/commits/' in path:return {'tree':{'sha':'1'*40}}
@@ -67,9 +74,12 @@ class FakeGitHub:
             raise AssertionError(path)
         if path.endswith('/git/trees'):
             self.files={x['path']:x['content'] for x in data['tree']};return {'sha':'2'*40}
-        if path.endswith('/git/commits'):return {'sha':'c'*40}
+        if path.endswith('/git/commits'):
+            sha='c'*40 if not self.snapshots else format(len(self.snapshots)+128,'040x')
+            self.snapshots[sha]=self.files;return {'sha':sha}
         if path.endswith('/git/refs'):
-            if data['ref'].startswith('refs/heads/'):self.branch=data['sha']
+            if data['ref'].startswith('refs/heads/'):
+                self.branch=data['sha'];self.branches[data['ref'].removeprefix('refs/heads/')]=data['sha']
             else:self.tag=data['sha']
             return {'ref':data['ref']}
         if path.endswith('/git/tags'):self.tag_target=data['object'];return {'sha':'d'*40}
@@ -112,9 +122,9 @@ class ReleaseTests(unittest.TestCase):
         repeated,again=release.prepare(api,'test/suite',api.manifest,'a'*40,'suite.json')
         self.assertEqual(repeated,lock);self.assertEqual(again,info);self.assertEqual(len(api.writes),count)
 
-    def test_missing_candidate_changed_recipe_or_incomplete_inventory_fail_early(self):
+    def test_missing_candidate_changed_manifest_or_incomplete_inventory_fail_early(self):
         manifest,candidate=baseline()
-        for altered,head in [(None,'a'*40),(candidate,'f'*40),({**candidate,'python_dependencies':{}},'a'*40)]:
+        for altered,head in [(None,'a'*40),({**candidate,'python_dependencies':{}},'a'*40)]:
             api=FakeGitHub(manifest,altered)
             with self.assertRaises(ValueError):release.prepare(api,'test/suite',manifest,head,'suite.json')
             self.assertFalse(api.writes)

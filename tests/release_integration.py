@@ -14,10 +14,10 @@ import zipfile
 from test_release import baseline,release,notes,mf
 
 
-def bundle_fixture(root):
+def bundle_fixture(root,tooling_commit=None):
     _,candidate=baseline()
     for packages in candidate['python_dependencies'].values():packages.pop('numpy')
-    promoted=release.stable_manifest(candidate,'suite.json');lock=mf.freeze(promoted,'c'*40,lambda *_:'b'*40)
+    promoted=release.stable_manifest(candidate,'suite.json',tooling_commit);lock=mf.freeze(promoted,'c'*40,lambda *_:'b'*40)
     bundle=root/'bundle';bundle.mkdir()
     for cell,pins in lock['python_dependencies'].items():
         folder=bundle/cell;report={'success':True,'version':lock['version'],'lock_digest':mf.digest(lock)}
@@ -77,6 +77,18 @@ class ReleaseIntegration(unittest.TestCase):
             mf.write(bundle/'python-dependencies.json',pins)
             hashes=mf.read(bundle/'SHA256SUMS.json');hashes['python-dependencies.json']=hashlib.sha256((bundle/'python-dependencies.json').read_bytes()).hexdigest();mf.write(bundle/'SHA256SUMS.json',hashes)
             with self.assertRaisesRegex(ValueError,'dependency versions'):release.verify_build(candidate,lock,bundle)
+
+    def test_stable_bundle_uses_new_tooling_without_a_new_candidate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);candidate,lock,bundle=bundle_fixture(root,tooling_commit='f'*40)
+            release.verify_build(candidate,lock,bundle)
+            self.assertEqual(lock['promotion']['source_suite_commit'],candidate['suite_commit'])
+            self.assertEqual(lock['promotion']['tooling_commit'],'f'*40)
+            self.assertEqual(lock['components'],candidate['components'])
+            self.assertEqual(candidate['version'],'v1.0.0-rc6')
+            assets=release.stage_assets(lock,bundle,root/'assets')
+            notes.python_assets('test/suite',lock,bundle,assets,lambda names:{})
+            self.assertEqual(len(list(assets.glob('*.whl'))),len(release.OWN_PYTHON))
 
     def test_missing_platform_sdk_or_substantive_wheel_difference_fails(self):
         with tempfile.TemporaryDirectory() as d:
