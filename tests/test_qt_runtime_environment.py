@@ -70,7 +70,7 @@ class QtRuntimeEnvironmentTests(unittest.TestCase):
             root=Path(d);files=self.fixture(root)
             def ldd(args,**kwargs):
                 self.assertEqual(args[:2],['ldd','-r'])
-                self.assertEqual(kwargs['env']['LD_LIBRARY_PATH'],str(root/'lib'))
+                self.assertEqual(kwargs['env']['LD_LIBRARY_PATH'],str(root.resolve()/'lib'))
                 self.assertNotIn('LD_PRELOAD',kwargs['env'])
                 output='libxcb-icccm.so.4 => not found' if str(args[-1]).endswith('libqxcb.so') else 'resolved'
                 return subprocess.CompletedProcess(args,0,stdout=output,stderr='')

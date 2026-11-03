@@ -39,7 +39,8 @@ class NativeProbeTests(unittest.TestCase):
 
     def test_version_commit_component_and_digest_remain_enforced(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
+            # Match verify(), which resolves Windows short names/junctions.
+            root=Path(tmp).resolve()
             folder=root/('bin' if sys.platform=='win32' else 'lib')
             folder.mkdir(parents=True)
             eas=root/'bin/eas';eas.mkdir(parents=True)
@@ -113,7 +114,10 @@ class OffscreenDeploymentTests(unittest.TestCase):
 
     def test_missing_sdk_plugin_has_source_path(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(ValueError,r'Qt SDK offscreen platform plugin missing: .*sdk/plugins/platforms/qoffscreen.dll'):
-                self.deploy(Path(tmp),False)
+            root=Path(tmp)
+            with self.assertRaises(ValueError) as raised:
+                self.deploy(root,False)
+            self.assertEqual(str(raised.exception),
+                'Qt SDK offscreen platform plugin missing: '+str(root/'sdk/plugins/platforms/qoffscreen.dll'))
 
 if __name__ == '__main__':unittest.main()
