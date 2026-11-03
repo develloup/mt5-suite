@@ -251,6 +251,9 @@ def build():
         # Qt plugins live below bin/plugins, while their Qt DLLs are in bin.
         # Resolve them from the actual package before the producer prefixes.
         search_dirs = [runtime / "bin", prefix / "bin", prefix / "lib", dep_prefix / "bin", dep_prefix / "lib"]
+        if windows:
+            # Resolve extra DLL dependencies of explicitly deployed Qt plugins.
+            search_dirs.append(qt_root / "bin")
         if not windows:
             scan = output / "linux-dependency-scan"
             prepare_linux_runtime(runtime, dep_prefix / "lib", scan, run, [qt_root / "lib"])

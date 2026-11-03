@@ -98,6 +98,12 @@ def deploy(root,runtime,run):
     if windows:
         run([root/'bin/windeployqt.exe','--release','--no-translations','--no-opengl-sw','--no-compiler-runtime',
              '--dir',binary,'--plugindir',binary/'plugins',binary/'mt5sim-gui.exe'])
+        # windeployqt selects desktop plugins; our headless smoke additionally
+        # needs the offscreen plugin from this exact, pinned SDK.
+        source=root/'plugins/platforms/qoffscreen.dll'
+        if not source.is_file():raise ValueError('Qt SDK offscreen platform plugin missing: '+str(source))
+        platforms=binary/'plugins/platforms';platforms.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(source,platforms/source.name)
         redist=os.environ.get('VCToolsRedistDir')
         if not redist:raise ValueError('VCToolsRedistDir is missing; cannot package the MSVC runtime')
         crt=list((Path(redist)/'x64').glob('Microsoft.VC*.CRT/*.dll'))

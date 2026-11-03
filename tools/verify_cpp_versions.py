@@ -1,42 +1,78 @@
 """Inspect the actual relocated binaries; never infer versions from filenames."""
 import argparse
-import ctypes
 import importlib.util
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
 
 
-def verify(root, lock):
-    handles = []
-    if sys.platform == 'win32': handles.append(os.add_dll_directory(str(root / 'bin')))
-    rows = []
+# Do not import hashlib/ssl/site in this child: their system OpenSSL may have
+# the same SONAME as a different OpenSSL shipped with the native runtime.
+LIBRARY_PROBE = r"""
+import ctypes
+import os
+import sys
+
+handle = os.add_dll_directory(sys.argv[2]) if sys.platform == "win32" else None
+try:
+    library = ctypes.CDLL(sys.argv[1])
+    function = library.marketforge_build_info
+    function.argtypes = []
+    function.restype = ctypes.c_char_p
+    value = function()
+    if value is None:
+        raise RuntimeError("marketforge_build_info returned NULL")
+    sys.stdout.buffer.write(value)
+finally:
+    if handle is not None:
+        handle.close()
+"""
+
+
+def probe_library(path, root):
+    # A separate process for every library also prevents dependencies loaded by
+    # an earlier component from changing resolution for subsequent components.
+    command = [sys.executable, "-X", "utf8", "-I", "-S", "-c", LIBRARY_PROBE,
+               str(path.resolve()), str((root / "bin").resolve())]
     try:
-        for name in ('mt5sim-cpp', 'mt5sim-gui', 'mt5-inference-cli'):
-            path = root / 'bin' / (name + ('.exe' if sys.platform == 'win32' else ''))
-            result = subprocess.run([str(path), '--version'], check=True, capture_output=True, text=True, encoding='utf-8')
-            if result.stdout.strip() != lock['version']: raise ValueError('Incorrect executable Suite version: ' + str(path))
-            rows.append({'file': str(path.relative_to(root)), 'version': result.stdout.strip()})
-        folder = root / ('bin' if sys.platform == 'win32' else 'lib')
-        suffix = '*.dll' if sys.platform == 'win32' else '*.so*'
-        files = [(p, 'common_cpp') for p in folder.glob('*mt5_trading_common*') if p.is_file() and (p.suffix == '.dll' or '.so' in p.name)]
-        files += [(p, 'inference_cpp') for p in folder.glob('*mt5_inference*') if p.is_file() and (p.suffix == '.dll' or '.so' in p.name)]
-        files += [(p, 'ea_cpp') for p in (root / 'bin/eas').glob(suffix)]
-        if not {'common_cpp','inference_cpp','ea_cpp'}.issubset({key for _, key in files}):
-            raise ValueError('Missing own runtime libraries for version inspection')
-        for path, component in files:
-            library = ctypes.CDLL(str(path)); function = library.marketforge_build_info
-            function.restype = ctypes.c_char_p
-            info = json.loads(function().decode('utf-8'))
-            if info['version'] != lock['version'] or info['component'] != component or info['commit'] != lock['components'][component]['commit'] or info.get('lock_digest') != hashlib.sha256(json.dumps(lock, sort_keys=True, separators=(',', ':')).encode()).hexdigest():
-                raise ValueError('Incorrect library Suite version/source: ' + str(path))
-            rows.append({'file': str(path.relative_to(root)), **info})
-        return rows
-    finally:
-        for handle in handles: handle.close()
+        result = subprocess.run(command, capture_output=True, text=True,
+                                encoding="utf-8", timeout=30)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Native version probe timed out: {path}") from exc
+    if result.returncode:
+        raise RuntimeError(f"Native version probe failed for {path}:\n{result.stderr.strip()}")
+    try:
+        info = json.loads(result.stdout)
+        if not isinstance(info, dict):
+            raise ValueError("expected a JSON object")
+        return info
+    except ValueError as exc:
+        raise ValueError(f"Invalid native version metadata from {path}: {exc}") from exc
+
+
+def verify(root, lock):
+    root = root.resolve()
+    rows = []
+    for name in ('mt5sim-cpp', 'mt5sim-gui', 'mt5-inference-cli'):
+        path = root / 'bin' / (name + ('.exe' if sys.platform == 'win32' else ''))
+        result = subprocess.run([str(path), '--version'], check=True, capture_output=True, text=True, encoding='utf-8')
+        if result.stdout.strip() != lock['version']: raise ValueError('Incorrect executable Suite version: ' + str(path))
+        rows.append({'file': str(path.relative_to(root)), 'version': result.stdout.strip()})
+    folder = root / ('bin' if sys.platform == 'win32' else 'lib')
+    suffix = '*.dll' if sys.platform == 'win32' else '*.so*'
+    files = [(p, 'common_cpp') for p in folder.glob('*mt5_trading_common*') if p.is_file() and (p.suffix == '.dll' or '.so' in p.name)]
+    files += [(p, 'inference_cpp') for p in folder.glob('*mt5_inference*') if p.is_file() and (p.suffix == '.dll' or '.so' in p.name)]
+    files += [(p, 'ea_cpp') for p in (root / 'bin/eas').glob(suffix)]
+    if not {'common_cpp','inference_cpp','ea_cpp'}.issubset({key for _, key in files}):
+        raise ValueError('Missing own runtime libraries for version inspection')
+    for path, component in files:
+        info = probe_library(path, root)
+        if info['version'] != lock['version'] or info['component'] != component or info['commit'] != lock['components'][component]['commit'] or info.get('lock_digest') != hashlib.sha256(json.dumps(lock, sort_keys=True, separators=(',', ':')).encode()).hexdigest():
+            raise ValueError('Incorrect library Suite version/source: ' + str(path))
+        rows.append({'file': str(path.relative_to(root)), **info})
+    return rows
 
 
 if __name__ == '__main__':
