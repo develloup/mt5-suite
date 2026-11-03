@@ -26,7 +26,7 @@ def bundle_fixture(root):
         dist=folder/'dist';dist.mkdir()
         for name in sorted(release.OWN_PYTHON):
             module=name.replace('-','_');metadata=module+'-1.0.0.dist-info'
-            files={module+'.py':'VALUE="v1.0.0"\n',metadata+'/METADATA':'Metadata-Version: 2.3\nName: '+name+'\nVersion: 1.0.0\nRequires-Python: >=3.12,<3.16\n',
+            files={module+'.py':'VALUE="v1.0.0"\n',metadata+'/METADATA':'Metadata-Version: 2.3\nName: '+name+'\nVersion: 1.0.0\nRequires-Python: >=3.12,<3.15\n',
                    metadata+'/WHEEL':'Wheel-Version: 1.0\nGenerator: Fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n'}
             # Exercise harmless Windows checkout/writer newline differences.
             if lock['build']['windows_runner'] in cell:files={k:v.replace('\n','\r\n') for k,v in files.items()}

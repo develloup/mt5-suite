@@ -109,6 +109,49 @@ class CppWorkflowTests(unittest.TestCase):
             runtime.rename(relocated)
             run([relocated / "bin/check"])
 
+    @unittest.skipUnless(sys.platform == 'linux' and all(shutil.which(x) for x in ('cc','cmake','patchelf')),
+                         'Linux native packaging tools required')
+    def test_system_transitive_dependency_uses_staged_soname_after_relocation(self):
+        zlib=Path('/usr/lib/x86_64-linux-gnu/libz.so.1')
+        if not zlib.exists():self.skipTest('System zlib fixture unavailable')
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);runtime=root/'runtime';deps=root/'deps';stage=root/'scan';external=root/'system-like'
+            (runtime/'bin').mkdir(parents=True);(runtime/'lib').mkdir();deps.mkdir();external.mkdir()
+            clean=os.environ.copy();clean.pop('LD_LIBRARY_PATH',None);clean.pop('LD_PRELOAD',None)
+            def run(args):
+                result=subprocess.run(list(map(str,args)),env=clean,capture_output=True,text=True)
+                if result.returncode:self.fail(result.stdout+'\n'+result.stderr)
+                return result
+            shutil.copy2(zlib,deps/'libz.so.1')
+            source=root/'a.c';source.write_text('extern const char* zlibVersion(void); int a(void){return zlibVersion()[0]==49;}')
+            run(['cc','-shared','-fPIC',source,'-Wl,-soname,liba.so','-L'+str(deps),'-l:libz.so.1','-o',runtime/'lib/liba.so'])
+            # An unpatched system library reached by a plugin: it resolves zlib
+            # through the system, independently of the staged producer roots.
+            source=root/'b.c';source.write_text('extern const char* zlibVersion(void); int b(void){return zlibVersion()[0]==49;}')
+            run(['cc','-shared','-fPIC',source,'-Wl,-soname,libb.so',zlib,'-o',external/'libb.so'])
+            source=root/'main.c';source.write_text('extern int a(void),b(void); int main(void){return a()+b()!=2;}')
+            run(['cc',source,runtime/'lib/liba.so',external/'libb.so',deps/'libz.so.1','-o',runtime/'bin/check'])
+            driver.prepare_linux_runtime(runtime,deps,stage,run)
+            args=['cmake','-DEXECUTABLES='+str(stage/'bin/check'),'-DLIBRARIES='+str(stage/'lib/liba.so')+';'+str(external/'libb.so'),
+                  '-DSEARCH_DIRS='+str(stage/'lib')+';'+str(external),'-DDESTINATION='+str(runtime/'lib'),'-P',ROOT/'tools/package_cpp_runtime.cmake']
+            before=subprocess.run(list(map(str,args)),env=clean,capture_output=True,text=True)
+            self.assertNotEqual(before.returncode,0);self.assertIn('Multiple conflicting paths',before.stderr)
+            result=run([*args[:1],'-DPRIVATE_RUNTIME_DIR='+str(stage/'lib'),*args[1:]])
+            self.assertIn('selected staged library',result.stdout)
+            self.assertTrue((runtime/'lib/libb.so').is_file())
+            self.assertTrue((runtime/'lib/libz.so.1').is_file())
+            for path in runtime.rglob('*'):
+                if path.is_file() and path.read_bytes()[:4]==b'\x7fELF':
+                    run(['patchelf','--set-rpath','$ORIGIN:$ORIGIN/'+os.path.relpath(runtime/'lib',path.parent),path])
+            shutil.rmtree(stage);shutil.rmtree(deps);shutil.rmtree(external)
+            relocated=root/'relocated';runtime.rename(relocated);run([relocated/'bin/check'])
+            driver.check_linux_linkage(relocated/'bin/check',lambda args,**kwargs:run(args).stdout)
+            loaded=run(['ldd',relocated/'bin/check']).stdout
+            self.assertNotIn('not found',loaded)
+            for name in ('libb.so','libz.so.1'):
+                row=next(line for line in loaded.splitlines() if name+' =>' in line)
+                self.assertIn(str(relocated),row)
+
     def test_dependency_baseline_matches_checkout(self):
         config = driver.config()
         dependencies = json.loads((ROOT / "cpp/vcpkg.json").read_text())

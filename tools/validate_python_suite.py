@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import signal
+import threading
 import shutil
 import tarfile
 import tempfile
@@ -90,22 +92,64 @@ def clean_environment():
     return environment
 
 
-def execute(command, *, cwd, log, capture=False):
-    # Every child owns its temporary files; remove pip-unpack/build leftovers
-    # as soon as the child exits. Never purge a runner's shared /tmp or cache.
+def console_write(text):
+    # The Actions parent can still use cp1252 even when the child runs UTF-8.
+    # Preserve exact Unicode in the log; escape only unsupported console chars.
+    encoding=getattr(sys.stdout,'encoding',None)
+    if encoding:text=text.encode(encoding,errors='backslashreplace').decode(encoding)
+    sys.stdout.write(text);sys.stdout.flush()
+
+
+def stop_process(process):
+    """Terminate the command tree before deleting its private temporary files."""
+    if os.name == 'nt':
+        subprocess.run(['taskkill','/PID',str(process.pid),'/T','/F'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
+    else:
+        try:os.killpg(process.pid,signal.SIGKILL)
+        except ProcessLookupError:pass
+    process.wait(timeout=15)
+
+
+def execute(command, *, cwd, log, capture=False, timeout=1200):
     with tempfile.TemporaryDirectory(prefix="process-", dir=log.parent) as temporary, log.open("a", encoding="utf-8") as stream:
-        stream.write("\n$ " + repr([str(x) for x in command]) + "\n")
-        stream.flush()
+        description=repr([str(x) for x in command])
+        stream.write("\n$ " + description + "\n");stream.flush()
+        console_write("$ "+description+"\n")
         environment = clean_environment()
         environment.update(TMPDIR=temporary, TEMP=temporary, TMP=temporary)
-        result = subprocess.run([str(x) for x in command], cwd=cwd, env=environment,
-                                stdout=subprocess.PIPE if capture else stream,
-                                stderr=stream if capture else subprocess.STDOUT, text=True,
-                                encoding="utf-8", errors="strict")
-    if result.returncode:
+        options=({'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True})
+        with subprocess.Popen([str(x) for x in command],cwd=cwd,env=environment,
+                stdout=subprocess.PIPE,stderr=stream if capture else subprocess.STDOUT,
+                text=True,encoding='utf-8',errors='strict',**options) as process:
+            reader=None;failures=[]
+            try:
+                if capture:
+                    stdout,_=process.communicate(timeout=timeout)
+                else:
+                    def forward():
+                        try:
+                            for line in process.stdout:
+                                stream.write(line);stream.flush()
+                                console_write(line)
+                        except BaseException as exc:failures.append(exc)
+                    reader=threading.Thread(target=forward,daemon=True);reader.start()
+                    process.wait(timeout=timeout);reader.join(timeout=5)
+                    if reader.is_alive():raise RuntimeError('Command left an open output pipe')
+                    if failures:raise failures[0]
+                    stdout=None
+            except BaseException as exc:
+                stop_process(process)
+                if reader:reader.join(timeout=5)
+                if isinstance(exc,subprocess.TimeoutExpired):
+                    message=f'Command timed out after {timeout}s; inspect {log}: {description}'
+                    stream.write('\n'+message+'\n');stream.flush()
+                    raise RuntimeError(message) from exc
+                raise
+            returncode=process.returncode
+    if returncode:
         tail="\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:])
-        raise RuntimeError(f"Command failed (exit {result.returncode}); inspect {log}\n{tail}")
-    return result.stdout if capture else None
+        raise RuntimeError(f"Command failed (exit {returncode}); inspect {log}\n{tail}")
+    return stdout if capture else None
 
 
 def discard(output, path):
@@ -150,6 +194,8 @@ import json
 from pathlib import Path
 import site
 import subprocess
+import signal
+import threading
 import sys
 
 names=json.loads(sys.argv[1]); output=Path(sys.argv[2]); rows=[]
@@ -293,10 +339,13 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
                                       capture_output=True, text=True)
             report["sources"].append({"name": project["name"], "path": str(source),
                                       "commit": revision.stdout.strip() if not revision.returncode else None})
+            print("Resolving/installing build inputs for:", project["name"], flush=True)
             # Includes declared runtime, selected extras and backend requirements.
             # Internal requirements can resolve only to already built, pinned wheels.
             install(plan["install"][project["name"]])
+            print("Checking sdist build hooks:", project["name"], flush=True)
             hook_dependencies(source, "sdist", project["name"])
+            print("Building sdist:", project["name"], flush=True)
             destination = dist / project["name"]
             execute([python, "-X", "utf8", "-I", "-m", "build", "--no-isolation", "--sdist", "--outdir", destination, source], cwd=sandbox, log=log)
             sdists = list(destination.glob("*.tar.gz"))

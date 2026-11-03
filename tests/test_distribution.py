@@ -26,7 +26,7 @@ class DistributionContracts(unittest.TestCase):
     def test_windows_launcher_preserves_unicode_path_and_arguments(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);(root/'python').mkdir()
-            config={'version':'v1.0.0-rc1','lock_digest':'a'*64,'supported_versions':['3.12','3.13','3.14','3.15'],'entry_points':{'mt5-probe':'fixture'}}
+            config={'version':'v1.0.0-rc1','lock_digest':'a'*64,'supported_versions':['3.12','3.13','3.14'],'entry_points':{'mt5-probe':'fixture'}}
             package.launchers(root,config,'windows')
             launcher=(root/'bin/mt5-probe.cmd').read_text()
             self.assertIn('chcp 65001',launcher)

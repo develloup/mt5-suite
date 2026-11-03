@@ -68,7 +68,7 @@ try {
   $selected=Find-Python
   if (!$selected -and $InstallPython) {
     $winget=Get-Command winget.exe -ErrorAction SilentlyContinue
-    if (!$winget) { throw 'No supported Python found and winget is unavailable. Install 64-bit Python 3.12-3.15 from python.org, then restart Setup.' }
+    if (!$winget) { throw 'No supported Python found and winget is unavailable. Install 64-bit Python 3.12-3.14 from python.org, then restart Setup.' }
     & $winget.Source install --id $config.windows_python_id --exact --source winget --scope user --architecture x64 --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
     if ($LASTEXITCODE -ne 0) { throw "Python installation failed (winget exit $LASTEXITCODE)" }
     $selected=Find-Python

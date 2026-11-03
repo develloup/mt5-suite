@@ -58,7 +58,7 @@ Die Komponentenwahl bietet:
   unterstützte Installation existiert.
 
 Vor dem Kopieren der MarketForge-Dateien prüft ein PowerShell-Skript auf
-vorhandenes, standardmäßiges 64-Bit-CPython 3.12 bis 3.15 mit GIL. Es nutzt
+vorhandenes, standardmäßiges 64-Bit-CPython 3.12 bis 3.14 mit GIL. Es nutzt
 Registrierung, Launcher und PATH und verhindert automatische Installationen
 durch den Python-Launcher während der bloßen Erkennung. Free-threaded,
 32-Bit- und ARM-Interpreter werden für diese x64-Auslieferung abgewiesen.

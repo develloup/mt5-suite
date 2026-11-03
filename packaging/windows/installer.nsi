@@ -83,7 +83,7 @@ Function PreflightPython
     ExecWait '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\preflight\python\python.ps1" -Mode Probe -Root "$PLUGINSDIR\preflight" $PythonOption $BootstrapOption' $0
     ${If} $0 != 0
       SetErrorLevel 1
-      MessageBox MB_OK|MB_ICONSTOP "Kein unterstuetztes Python verfuegbar. Installieren Sie Python 3.12-3.15 x64 oder aktivieren Sie die optionale Installation ueber winget. Es wurden noch keine MarketForge-Dateien installiert." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "Kein unterstuetztes Python verfuegbar. Installieren Sie Python 3.12-3.14 x64 oder aktivieren Sie die optionale Installation ueber winget. Es wurden noch keine MarketForge-Dateien installiert." /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}

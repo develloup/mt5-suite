@@ -34,7 +34,7 @@ class MarketForgeTests(unittest.TestCase):
         value=json.loads((ROOT/'suite.json').read_text());value['version']='v1.0.0-rc1'
         value.pop('promotion',None);value.pop('python_dependencies',None);value['verification']={'upgrade_from':None}
         value['build'].update(linux_runner='ubuntu-24.04',windows_runner='windows-2022')
-        value['python']['supported_versions']=['3.12','3.13','3.14','3.15'];value['build']['tool_python']='3.14'
+        value['python']['supported_versions']=['3.12','3.13','3.14'];value['build']['tool_python']='3.14'
         for entry in value['components'].values():entry.pop('commit',None);entry['ref']='main'
         return value
     def lock(self): return mf.freeze(self.manifest(),'a'*40,lambda repo,ref:'b'*40)
@@ -62,7 +62,7 @@ class MarketForgeTests(unittest.TestCase):
             mf.render(lock,Path(d))
             python=mf.read(Path(d)/'python.json')
             self.assertEqual(python['dependency_locks'],lock['python_dependencies'])
-            self.assertEqual(len(json.loads(mf.outputs(lock)['python_matrix'])['python']),4)
+            self.assertEqual(len(json.loads(mf.outputs(lock)['python_matrix'])['python']),3)
             self.assertEqual(mf.cpp_config(lock)['sources']['common']['ref'],'b'*40)
 
     def test_source_preparation_pins_internal_prereleases_and_restores_sdist_paths(self):
@@ -81,7 +81,7 @@ class MarketForgeTests(unittest.TestCase):
             metadata=tomllib.loads((source/'pyproject.toml').read_text())
             self.assertEqual(metadata['project']['version'],'1.0.0rc1')
             self.assertEqual(metadata['project']['dependencies'],['mt5-common-py==1.0.0rc1'])
-            self.assertEqual(metadata['project']['requires-python'],'>=3.12,<3.16')
+            self.assertEqual(metadata['project']['requires-python'],'>=3.12,<3.15')
             self.assertTrue(metadata['project']['scripts']['probe'].startswith('_marketforge_'))
             versioning.prepare(lock,root)  # Same baseline is idempotent.
             other=copy.deepcopy(lock);other['version']='v1.0.0-rc2'
@@ -94,7 +94,7 @@ class MarketForgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Missing/failed'):mf.collect(lock,artifacts,root/'output')
             self.assertFalse((root/'output').exists())
 
-    def test_collection_requires_one_baseline_for_all_22_cells(self):
+    def test_collection_requires_one_baseline_for_all_18_cells(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);artifacts=root/'artifacts';lock=self.lock()
             names=['marketforge-cpp-'+os_name for os_name in ('ubuntu-24.04','windows-2022')]
@@ -117,8 +117,8 @@ class MarketForgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Wrong version/baseline'):mf.collect(lock,artifacts,root/'rejected')
             self.assertFalse((root/'rejected').exists())
             mf.write(wrong,report);mf.collect(lock,artifacts,root/'complete')
-            self.assertEqual(len(mf.read(root/'complete/summary.json')['cells']),22)
-            self.assertEqual(len(mf.read(root/'complete/python-dependencies.json')),16)
+            self.assertEqual(len(mf.read(root/'complete/summary.json')['cells']),18)
+            self.assertEqual(len(mf.read(root/'complete/python-dependencies.json')),12)
             self.assertEqual(next(iter(mf.read(root/'complete/python-dependencies.json').values())),{'numpy':'2.0'})
             self.assertIn('suite.lock.json',mf.read(root/'complete/SHA256SUMS.json'))
 

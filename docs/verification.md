@@ -10,7 +10,7 @@ GitHub-Dokumentation: https://docs.github.com/en/actions/reference/workflows-and
 
 ## Was Build Suite zusätzlich prüft
 
-Nach den zwei Verpackungsjobs starten zwei neue, frische Runner. Es werden nur die fertigen Installer heruntergeladen; C++ und Python werden dort nicht neu gebaut. Der Prüfer benutzt `build.tool_python` und das Profil `base`. Der vollständige Python-Korridor und beide Profile bleiben durch die 16 bestehenden Python-Zellen abgedeckt; die neue Installationsprüfung dupliziert diese Matrix nicht.
+Nach den zwei Verpackungsjobs starten zwei neue, frische Runner. Es werden nur die fertigen Installer heruntergeladen; C++ und Python werden dort nicht neu gebaut. Der Prüfer benutzt `build.tool_python` und das Profil `base`. Der vollständige Python-Korridor und beide Profile bleiben durch die 12 bestehenden Python-Zellen abgedeckt; die neue Installationsprüfung dupliziert diese Matrix nicht.
 
 | Prüfung | Windows | Ubuntu |
 |---|---|---|
@@ -49,7 +49,7 @@ Der Wert muss eine ältere stabile Suite-Version sein. Nach dem Erstinstallation
 
 `marketforge-validation-<Runner>` enthält insbesondere `installation.json`, `commands.log`, gegebenenfalls Python-Setup-Logs, die installierten Binärversionen und den Replay-Bericht. `summary.json` bleibt bei Fehlern `success: false`.
 
-Die Zusammenstellung erwartet jetzt 22 erfolgreiche Zellen: 16 Python, zwei C++, zwei Installer, zwei Installationsprüfungen. Fehlende, falsche oder unvollständige Installationsnachweise verhindern das Speichern einer erfolgreichen RC-Baseline. Release Suite prüft diese Zellen ebenfalls und legt zusätzlich `installation-verification.json` in die stabile GitHub Release.
+Die Zusammenstellung erwartet jetzt 18 erfolgreiche Zellen: 12 Python, zwei C++, zwei Installer, zwei Installationsprüfungen. Fehlende, falsche oder unvollständige Installationsnachweise verhindern das Speichern einer erfolgreichen RC-Baseline. Release Suite prüft diese Zellen ebenfalls und legt zusätzlich `installation-verification.json` in die stabile GitHub Release.
 
 Suite-/Manifeständerungen gehören zu einer neuen RC-Baseline. Falls unter demselben RC bereits eine erfolgreiche Baseline aufgezeichnet wurde, für diesen Patch die nächste RC-Nummer eintragen und committen. Ein vorheriger RC wird nicht nachträglich verändert.
 

@@ -139,6 +139,15 @@ def outputs(lock):
     return result
 
 
+def source_path(source,directory,path_module=os.path):
+    """Use a portable relative path when possible, absolute across Windows drives."""
+    try:return path_module.relpath(source,directory)
+    except ValueError:
+        if path_module.splitdrive(source)[0].lower()!=path_module.splitdrive(directory)[0].lower():
+            return path_module.abspath(source)
+        raise
+
+
 def render(lock, directory):
     directory = Path(directory).resolve()
     py = {k: v for k, v in lock['python'].items() if k not in {'supported_versions', 'profiles'}}
@@ -150,7 +159,7 @@ def render(lock, directory):
     py['projects'] = []
     for key in ('common_py', 'pipeline_py', 'research_py'):
         entry = lock['components'][key]
-        py['projects'].append({k: v for k, v in entry.items() if k in {'extras', 'windows_extras'}} | {'path': os.path.relpath(ROOT / entry['path'], directory)})
+        py['projects'].append({k: v for k, v in entry.items() if k in {'extras', 'windows_extras'}} | {'path': source_path(ROOT / entry['path'], directory)})
     write(directory / 'python.json', py)
     write(directory / 'cpp.json', cpp_config(lock))
 

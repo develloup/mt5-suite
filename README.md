@@ -50,14 +50,14 @@ Nach dem Build werden tatsächlich installierte Python-Distributionen und CLI-Au
 
 | Bereich | Matrix / Verhalten |
 |---|---|
-| Python | Ubuntu 24.04 und Windows 2022; jeweils 3.12, 3.13, 3.14, 3.15 und Profile base/full: 16 Jobs |
+| Python | Ubuntu 24.04 und Windows 2022; jeweils 3.12, 3.13, 3.14 und Profile base/full: 12 Jobs |
 | C++ | Ubuntu 24.04 und Windows 2022: 2 Jobs; Qt-GUI, LightGBM, Common als Shared Library, getrennte Komponentenbuilds |
 | Installationstest | 2 zusätzliche frische Runner, manifestgesteuert; native Programme und Python base mit `build.tool_python`, ohne Neubau |
 | Installer | 2 kurze Verpackungsjobs nach den Builds; Windows-Setup und Linux-DEB aus denselben Artefakten, ohne Komponenten-Neubau |
 | Python-Installation | Neue kumulative Build-venv, sdist → Wheel, sofortige Installation vor abhängigen Builds, anschließend Offlineinstallation in neue Runtime-venv |
 | Native Prüfung | Vorhandene CTest-Verträge, SDK-Consumer, verschobene Runtime, DLL/EA-Laden und Handelsreplay; zusätzlich Versionskontrolle |
 
-Der Python-Korridor wird in die eigenen Paketmetadaten als `>=3.12,<3.16` übernommen. Ein fehlendes Drittanbieter-Wheel bleibt ein Fehler; der Workflow wechselt weder still die Python-Version noch zu einem Quellbuild. Die Erweiterung des Korridors ist durch die Matrix zu bestätigen. `full` nutzt die expliziten Extras aus dem Manifest, unter Windows zusätzlich `mt5`. Die CPU-Torch-Regel bleibt erhalten.
+Der Python-Korridor wird in die eigenen Paketmetadaten als `>=3.12,<3.15` übernommen. Ein fehlendes Drittanbieter-Wheel bleibt ein Fehler; der Workflow wechselt weder still die Python-Version noch zu einem Quellbuild. Die Erweiterung des Korridors ist durch die Matrix zu bestätigen. `full` nutzt die expliziten Extras aus dem Manifest, unter Windows zusätzlich `mt5`. Die CPU-Torch-Regel bleibt erhalten.
 
 Jeder Job bewahrt eigene Wheels/Quellarchive beziehungsweise native ZIPs und Diagnoseberichte auf. `summary.json`, `commands.log`, `cli-smoke.json`, `environment.json` und `marketforge-versions.json` liegen je nach erreichter Buildstufe im entsprechenden Actions-Artefakt. Drittanbieter-Wheelhouses und venvs werden weiterhin nicht hochgeladen. Die gemeinsame Sammlung enthält zusätzlich `suite.lock.json`, `python-dependencies.json` und `SHA256SUMS.json`.
 
@@ -104,3 +104,5 @@ Schritt 3 ist ebenfalls enthalten: **Release Suite** übernimmt RC-Promotion, St
 Schritt 4 ergänzt die tatsächliche Installations-, Reinstallations- und Deinstallationsprüfung auf zwei frischen Runnern. Ein optionaler Versionswechsel wird über `verification.upgrade_from` im Manifest festgelegt; ohne Vorgängerversion wird kein erfolgreicher Upgrade-Test behauptet. Ablauf und lokale Vorprüfungen: [docs/verification.md](docs/verification.md).
 
 Nur der ausdrücklich manuell gestartete **Release Suite** veröffentlicht eine stabile Release. Die Build-Workflows allein erzeugen weiterhin Actions-Artefakte; Push-/PR-Trigger bleiben deaktiviert. MQL5-EAs bleiben außerhalb der Suite. Die Inference-DLL wird weiterhin nur einmal gebaut.
+
+Python 3.15 ist vorerst zurückgestellt. Die Wiederaufnahme erfolgt erst nach einer separaten Kompatibilitätsprüfung.

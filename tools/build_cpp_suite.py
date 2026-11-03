@@ -37,6 +37,14 @@ def prepare_linux_runtime(runtime, dependency_lib, stage, run, extra_dependency_
                 run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/" + os.path.relpath(stage / "lib", path.parent), path])
 
 
+def check_linux_linkage(path, run):
+    """Check ELF symbol resolution with the packaged search paths, not build paths."""
+    clean=os.environ.copy();clean.pop('LD_LIBRARY_PATH',None);clean.pop('LD_PRELOAD',None)
+    output=run(['ldd','-r',path],capture=True,env=clean)
+    if 'undefined symbol:' in output or 'not found' in output:
+        raise ValueError(f'Packaged runtime has unresolved symbols/dependencies: {path}\n{output}')
+
+
 def config():
     import importlib.util
     spec = importlib.util.spec_from_file_location("marketforge", Path(__file__).with_name("marketforge.py"))
@@ -206,7 +214,7 @@ def build():
         compile_and_test("simulator", sources["simulator"], ["-DMT5SIM_USE_LOCAL_TRADING_COMMON=OFF",
             "-DMT5SIM_BUILD_GUI=ON",
             "-DMT5SIM_ENABLE_OPENCL=OFF", "-DMT5SIM_ENABLE_ONNX=OFF"],
-            ["mt5sim-cpp", "mt5sim-gui", *sim_tests], r"^mt5sim\.(indexed_tick_cursor_contract|copy_rates_closed_contract|profit_factor_text_contract|path_input_validation|sdk_portability|network_contract)$")
+            ["mt5sim-cpp", "mt5sim-gui", "mt5sim_qt_ulong_contract_test", *sim_tests], r"^mt5sim\.(indexed_tick_cursor_contract|copy_rates_closed_contract|profit_factor_text_contract|path_input_validation|sdk_portability|network_contract|qt_ulong_contract)$")
         compile_and_test("ea", sources["ea"], [f"-DMT5_INFERENCE_INCLUDE_DIR={prefix / 'include'}"])
         compile_and_test("sdk-consumer", ROOT / "cpp/sdk-consumer")
         # Packaging uses a copy. Source/build/install directories are not added
@@ -227,17 +235,23 @@ def build():
         qt_module = importlib.util.module_from_spec(qt_spec); qt_spec.loader.exec_module(qt_module)
         qt_module.deploy(qt_root, runtime, run)
         modules = sorted((runtime / "bin/eas").glob("*.dll" if windows else "*.so"))
-        libraries = ([*sorted((runtime / "bin").glob("*.dll"))] if windows else [*sorted((runtime / "lib").glob("*.so*"))]) + modules + sorted((runtime / "bin/plugins").rglob("*.dll" if windows else "*.so"))
+        libraries = sorted((runtime / ("bin" if windows else "lib")).glob("*.dll" if windows else "*.so*"))
+        loadable = modules + sorted((runtime / "bin/plugins").rglob("*.dll" if windows else "*.so"))
         scan = runtime
-        search_dirs = [prefix / "bin", prefix / "lib", dep_prefix / "bin", dep_prefix / "lib"]
+        # Qt plugins live below bin/plugins, while their Qt DLLs are in bin.
+        # Resolve them from the actual package before the producer prefixes.
+        search_dirs = [runtime / "bin", prefix / "bin", prefix / "lib", dep_prefix / "bin", dep_prefix / "lib"]
         if not windows:
             scan = output / "linux-dependency-scan"
             prepare_linux_runtime(runtime, dep_prefix / "lib", scan, run, [qt_root / "lib"])
             libraries = [scan / p.relative_to(runtime) for p in libraries]
+            loadable = [scan / p.relative_to(runtime) for p in loadable]
             search_dirs = [scan / "lib"]
         run(["cmake", f"-DEXECUTABLES={scan / 'bin' / ('mt5sim-cpp' + exe_suffix)};{scan / 'bin' / ('mt5-inference-cli' + exe_suffix)};{scan / 'bin' / ('mt5sim-gui' + exe_suffix)}",
              "-DLIBRARIES=" + ";".join(str(p) for p in libraries),
+             "-DMODULES=" + ";".join(str(p) for p in loadable),
              "-DSEARCH_DIRS=" + ";".join(map(str, search_dirs)),
+             "-DPRIVATE_RUNTIME_DIR=" + (str(scan / "lib") if not windows else ""),
              f"-DDESTINATION={runtime / ('bin' if windows else 'lib')}",
              "-P", ROOT / "tools/package_cpp_runtime.cmake"])
         if not windows:
@@ -249,6 +263,12 @@ def build():
                 if elf:
                     run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/" + os.path.relpath(runtime / "lib", path.parent), path])
             shutil.rmtree(scan)
+            # SONAME selection is only valid if the complete ELF closure still
+            # resolves. This checks system-to-private dependency edges too.
+            for binary in [runtime/'bin'/name for name in ('mt5sim-cpp','mt5-inference-cli','mt5sim-gui')]:
+                check_linux_linkage(binary, run)
+            for plugin in sorted((runtime/'bin/plugins').rglob('*.so')):
+                check_linux_linkage(plugin, run)
         # Retain third-party redistribution notices next to the binaries.
         for notice in (dep_prefix / "share").glob("*/copyright"):
             destination = runtime / "licenses" / notice.parent.name

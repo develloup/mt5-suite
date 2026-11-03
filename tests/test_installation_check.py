@@ -80,7 +80,7 @@ class RunnerAndInstallationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ValueError):check.installer_file(Path(d),'v1.0.0',True)
             file=Path(d)/'marketforge-v1.0.0-windows-x64-setup.exe';file.write_bytes(b'fixture')
-            self.assertEqual(check.installer_file(Path(d),'v1.0.0',True),file)
+            self.assertTrue(check.installer_file(Path(d),'v1.0.0',True).samefile(file))
         with self.assertRaises(ValueError):check.installed_version('v1.0.0-rc1','v1.0.0')
 
     def test_installation_evidence_is_required_for_assembly(self):
