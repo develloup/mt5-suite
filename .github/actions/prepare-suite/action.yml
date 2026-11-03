@@ -71,6 +71,24 @@ outputs:
   research_py_path:
     description: Manifest-derived research_py_path
     value: ${{ steps.plan.outputs.research_py_path }}
+  models_py_repository:
+    description: Manifest-derived models_py_repository
+    value: ${{ steps.plan.outputs.models_py_repository }}
+  models_py_ref:
+    description: Manifest-derived models_py_ref
+    value: ${{ steps.plan.outputs.models_py_ref }}
+  models_py_path:
+    description: Manifest-derived models_py_path
+    value: ${{ steps.plan.outputs.models_py_path }}
+  orchestrator_py_repository:
+    description: Manifest-derived orchestrator_py_repository
+    value: ${{ steps.plan.outputs.orchestrator_py_repository }}
+  orchestrator_py_ref:
+    description: Manifest-derived orchestrator_py_ref
+    value: ${{ steps.plan.outputs.orchestrator_py_ref }}
+  orchestrator_py_path:
+    description: Manifest-derived orchestrator_py_path
+    value: ${{ steps.plan.outputs.orchestrator_py_path }}
   common_cpp_repository:
     description: Manifest-derived common_cpp_repository
     value: ${{ steps.plan.outputs.common_cpp_repository }}

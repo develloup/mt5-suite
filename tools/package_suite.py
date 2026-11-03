@@ -105,7 +105,7 @@ def python_payload(lock,artifacts,destination,platform):
         extras={profile:sorted(set(expected.get('extras',{}).get(profile,[])+(expected.get('windows_extras',{}).get(profile,[]) if platform=='windows' else []))) for profile in ('base','full')}
         records.append({'file':wheel.name,'name':metadata['Name'],'sha256':sha(wheel),'component':component,'extras':extras})
         shutil.copy2(wheel,wheel_dir/wheel.name)
-    if {x['component'] for x in records}!={'common_py','pipeline_py','research_py'} or len(records)!=3:raise ValueError('Missing/duplicate own Python wheels')
+    if {x['component'] for x in records}!=set(mf.PYTHON_COMPONENTS) or len(records)!=len(mf.PYTHON_COMPONENTS):raise ValueError('Missing/duplicate own Python wheels')
     config={'version':lock['version'],'python_version':mf.versions(lock['version'])['python'],'lock_digest':mf.digest(lock),
             'supported_versions':lock['python']['supported_versions'],'runner':runner,'torch':lock['python']['torch'],
             'windows_python_id':'Python.Python.'+lock['build']['tool_python'],'wheels':records,'entry_points':entry_points,'dependency_locks':inventories}

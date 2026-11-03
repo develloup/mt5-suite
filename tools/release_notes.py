@@ -117,7 +117,7 @@ def wheel_contents(file):
 def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
     canonical=bundle/f'marketforge-python-{lock["build"]["linux_runner"]}-{lock["build"]["tool_python"]}-base'
     wheels=sorted(canonical.rglob('*.whl'))
-    if len(wheels)!=3:raise ValueError('Canonical release Python cell must contain three own wheels')
+    if len(wheels)!=len(mf.PYTHON_COMPONENTS):raise ValueError('Canonical release Python cell must contain all own wheels')
     by_name={};reference={}
     for wheel in wheels:
         if not wheel.name.endswith('-py3-none-any.whl'):raise ValueError('Own release wheel is not universal')
@@ -127,7 +127,7 @@ def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
         if message['Version']!=mf.versions(lock['version'])['python']:raise ValueError('Own wheel still has an RC version')
         name=message['Name'];by_name[name]=wheel;reference[wheel.name]=content
         shutil.copy2(wheel,output/wheel.name)
-    if set(by_name)!={'mt5-trading-common','mt5-trading-pipeline','mt5-trading-research'}:raise ValueError('Unexpected own Python distributions')
+    if set(by_name)!=set(mf.PYTHON_COMPONENTS.values()):raise ValueError('Unexpected own Python distributions')
     inventory=mf.read(bundle/'python-dependencies.json');torch={};needed=set();torch_hashes={}
     for runner in (lock['build']['linux_runner'],lock['build']['windows_runner']):
         for minor in lock['python']['supported_versions']:
@@ -169,10 +169,8 @@ def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
                 cell=f'marketforge-python-{runner}-{minor}-{profile}'
                 marker=f'python_version == "{minor}" and sys_platform == "'+('win32' if windows else 'linux')+'"'
                 marker+=' and (platform_machine == "AMD64" or platform_machine == "x86_64") and implementation_name == "cpython"'
-                for key in ('common_py','pipeline_py','research_py'):
+                for key,name in mf.PYTHON_COMPONENTS.items():
                     entry=lock['components'][key]
-                    # Current Suite distribution names match repository names without -py.
-                    name={'common_py':'mt5-trading-common','pipeline_py':'mt5-trading-pipeline','research_py':'mt5-trading-research'}[key]
                     extras=sorted(set(entry.get('extras',{}).get(profile,[])+(entry.get('windows_extras',{}).get(profile,[]) if windows else [])))
                     if not extras:continue
                     requirement=name+'['+','.join(extras)+']'

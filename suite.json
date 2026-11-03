@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "product": "MarketForge Suite",
-  "version": "v1.0.0-rc1",
+  "version": "v1.0.0-rc2",
   "python": {
     "supported_versions": [
       "3.12",
@@ -49,6 +49,16 @@
         ]
       }
     },
+    "models_py": {
+      "kind": "python",
+      "repository": "develloup/mt5-trading-models-py",
+      "ref": "main",
+      "path": "sources/mt5-trading-models-py",
+      "extras": {
+        "base": [],
+        "full": []
+      }
+    },
     "pipeline_py": {
       "kind": "python",
       "repository": "develloup/mt5-trading-pipeline-py",
@@ -64,6 +74,16 @@
       "repository": "develloup/mt5-trading-research-py",
       "ref": "main",
       "path": "sources/mt5-trading-research-py",
+      "extras": {
+        "base": [],
+        "full": []
+      }
+    },
+    "orchestrator_py": {
+      "kind": "python",
+      "repository": "develloup/mt5-trading-orchestrator-py",
+      "ref": "main",
+      "path": "sources/mt5-trading-orchestrator-py",
       "extras": {
         "base": [],
         "full": []

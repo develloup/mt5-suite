@@ -56,7 +56,7 @@ class ReleaseIntegration(unittest.TestCase):
             release.verify_build(candidate,lock,bundle)
             assets=release.stage_assets(lock,bundle,root/'assets')
             notes.python_assets('test/suite',lock,bundle,assets,lambda names:{} if not names else self.fail('No external fixture dependencies'))
-            self.assertEqual(len(list(assets.glob('*.whl'))),3)
+            self.assertEqual(len(list(assets.glob('*.whl'))),5)
             remote=(assets/'marketforge-python-base.txt').read_text()
             self.assertIn('https://github.com/test/suite/releases/download/v1.0.0/',remote)
             self.assertIn('#sha256=',remote)
@@ -64,7 +64,7 @@ class ReleaseIntegration(unittest.TestCase):
             python=root/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
             subprocess.run([str(python),'-X','utf8','-I','-m','pip','--isolated','--disable-pip-version-check','install',
                             '--no-index','-r','marketforge-python-base-local.txt'],cwd=assets,check=True,stdout=subprocess.DEVNULL)
-            subprocess.run([str(python),'-I','-c','import importlib.metadata as m; assert all(m.version(n)=="1.0.0" for n in ["mt5-trading-common","mt5-trading-pipeline","mt5-trading-research"])'],check=True)
+            subprocess.run([str(python),'-I','-c','import importlib.metadata as m; assert all(m.version(n)=="1.0.0" for n in ["mt5-trading-common","mt5-trading-models","mt5-trading-pipeline","mt5-trading-research","mt5-trading-orchestrator"])'],check=True)
 
     def test_modified_bundle_or_dependency_drift_is_rejected(self):
         with tempfile.TemporaryDirectory() as d:

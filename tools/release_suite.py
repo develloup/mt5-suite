@@ -17,7 +17,7 @@ from urllib.parse import quote
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('marketforge',ROOT/'tools/marketforge.py')
 mf=importlib.util.module_from_spec(spec);spec.loader.exec_module(mf)
-OWN_PYTHON={'mt5-trading-common','mt5-trading-pipeline','mt5-trading-research'}
+OWN_PYTHON=set(mf.PYTHON_COMPONENTS.values())
 
 
 class GitHub:

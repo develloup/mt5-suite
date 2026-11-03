@@ -42,13 +42,13 @@ class InstallerTests(unittest.TestCase):
         if platform=='windows':
             with zipfile.ZipFile(native/f'marketforge-{lock["version"]}-mt5-windows-x64-lightgbm.zip','w') as z:z.writestr('MQL5/Libraries/mt5_inference.dll',b'same inference')
         runner=lock['build']['windows_runner' if platform=='windows' else 'linux_runner'];inventory=[]
-        for key in ('common_py','pipeline_py','research_py'):inventory.append({'metadata':{'name':'mt5-test-'+key.replace('_','-'),'version':'1.0.0rc1'}})
+        for key in mf.PYTHON_COMPONENTS:inventory.append({'metadata':{'name':'mt5-test-'+key.replace('_','-'),'version':'1.0.0rc1'}})
         for minor in lock['python']['supported_versions']:
             for profile in ('base','full'):
                 folder=python/f'marketforge-python-{runner}-{minor}-{profile}'
                 mf.write(folder/'summary.json',report);mf.write(folder/'marketforge-versions.json',report);mf.write(folder/'environment.json',{'installed':inventory})
                 if minor!=lock['build']['tool_python'] or profile!='full':continue
-                for key in ('common_py','pipeline_py','research_py'):
+                for key in mf.PYTHON_COMPONENTS:
                     module='mt5_test_'+key;name='mt5-test-'+key.replace('_','-');dist=module+'-1.0.0rc1.dist-info'
                     info={'version':lock['version'],'component':key,'commit':'b'*40,'lock_digest':mf.digest(lock)}
                     content={module+'.py':'import sys\ndef main():\n print("v1.0.0-rc1" if sys.argv[1:]==["--version"] else "help")\n return 0\n',
@@ -91,7 +91,7 @@ class InstallerTests(unittest.TestCase):
             installed=root/'package/deb-inspection'
             self.assertTrue((installed/'usr/share/applications/marketforge.desktop').is_file())
             self.assertFalse((root/'package/deb-root/DEBIAN/postinst').exists())
-            self.assertEqual(len(list((installed/'opt/marketforge/python/wheels').glob('*.whl'))),3)
+            self.assertEqual(len(list((installed/'opt/marketforge/python/wheels').glob('*.whl'))),5)
             self.assertTrue(mf.read(root/'package/summary.json')['success'])
 
     @unittest.skipUnless(shutil.which('makensis') or shutil.which('makensis.exe'),'NSIS compiler required')

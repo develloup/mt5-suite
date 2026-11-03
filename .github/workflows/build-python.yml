@@ -50,6 +50,12 @@ jobs:
       research_py_repository: ${{ steps.plan.outputs.research_py_repository }}
       research_py_ref: ${{ steps.plan.outputs.research_py_ref }}
       research_py_path: ${{ steps.plan.outputs.research_py_path }}
+      models_py_repository: ${{ steps.plan.outputs.models_py_repository }}
+      models_py_ref: ${{ steps.plan.outputs.models_py_ref }}
+      models_py_path: ${{ steps.plan.outputs.models_py_path }}
+      orchestrator_py_repository: ${{ steps.plan.outputs.orchestrator_py_repository }}
+      orchestrator_py_ref: ${{ steps.plan.outputs.orchestrator_py_ref }}
+      orchestrator_py_path: ${{ steps.plan.outputs.orchestrator_py_path }}
       common_cpp_repository: ${{ steps.plan.outputs.common_cpp_repository }}
       common_cpp_ref: ${{ steps.plan.outputs.common_cpp_ref }}
       common_cpp_path: ${{ steps.plan.outputs.common_cpp_path }}
@@ -126,6 +132,20 @@ jobs:
           repository: ${{ needs.plan.outputs.research_py_repository }}
           ref: ${{ needs.plan.outputs.research_py_ref }}
           path: ${{ needs.plan.outputs.research_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ needs.plan.outputs.models_py_repository }}
+          ref: ${{ needs.plan.outputs.models_py_ref }}
+          path: ${{ needs.plan.outputs.models_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ needs.plan.outputs.orchestrator_py_repository }}
+          ref: ${{ needs.plan.outputs.orchestrator_py_ref }}
+          path: ${{ needs.plan.outputs.orchestrator_py_path }}
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
           persist-credentials: false
       - name: Prepare own package versions

@@ -1,10 +1,10 @@
 # MarketForge Suite
 
-MarketForge fasst Common, Pipeline, Research, Simulator, Inference und C++ EAs unter einer gemeinsamen Auslieferungsversion zusammen. Der Repositoryname `mt5-suite` und die vorhandenen Programmnamen bleiben bestehen.
+MarketForge fasst Common, Models, Pipeline, Research, Orchestrator, Simulator, Inference und C++ EAs unter einer gemeinsamen Auslieferungsversion zusammen. Der Repositoryname `mt5-suite` und die vorhandenen Programmnamen bleiben bestehen.
 
 ## Manifest und Workflows
 
-`suite.json` ist die einzige gepflegte Konfiguration: Suite-Version als String, sieben Quellrepositories mit Ref oder vollständiger Commit-SHA, native Abhängigkeiten, Python-Korridor, Profile und Runner. Die bisherigen `suite-python.json` und `suite-cpp.json` entfallen. `.marketforge/python.json` und `.marketforge/cpp.json` sind ausschließlich generierte Arbeitsdateien.
+`suite.json` ist die einzige gepflegte Konfiguration: Suite-Version als String, neun Quellrepositories mit Ref oder vollständiger Commit-SHA, native Abhängigkeiten, Python-Korridor, Profile und Runner. Die bisherigen `suite-python.json` und `suite-cpp.json` entfallen. `.marketforge/python.json` und `.marketforge/cpp.json` sind ausschließlich generierte Arbeitsdateien.
 
 | Actions-Name | Datei | Einsatz |
 |---|---|---|
@@ -17,7 +17,7 @@ Der interne Workflow **Read Suite Configuration** liest zuerst das ausgewählte 
 
 Alle vier öffentlich startbaren Workflows haben ausschließlich `workflow_dispatch` und `workflow_call`. Ein Push startet keinen kostenpflichtigen Build. In Actions wird nur der Manifestpfad ausgewählt; Versionen und Repository-Refs werden im Manifest gepflegt. Das interne `lock_artifact` der beiden wiederverwendbaren Workflows verbindet sie mit dem Controller und ist kein Versionsparameter.
 
-Vor dem ersten Lauf die sieben Repositorynamen in `suite.json` prüfen. `SUITE_READ_TOKEN` bleibt das vorhandene Secret mit Contents-Lesezugriff auf diese privaten Repositories. Die früheren `MT5_*_REPOSITORY`-Variablen werden nicht mehr ausgewertet. Der gemeinsame Workflow schreibt mit dem normalen `GITHUB_TOKEN` eine erfolgreiche Baseline in dieses Suite-Repository; sein Abschlussjob hat dafür `contents: write`.
+Vor dem ersten Lauf die neun Repositorynamen in `suite.json` prüfen. `SUITE_READ_TOKEN` bleibt das vorhandene Secret mit Contents-Lesezugriff auf diese privaten Repositories. Die früheren `MT5_*_REPOSITORY`-Variablen werden nicht mehr ausgewertet. Der gemeinsame Workflow schreibt mit dem normalen `GITHUB_TOKEN` eine erfolgreiche Baseline in dieses Suite-Repository; sein Abschlussjob hat dafür `contents: write`.
 
 ## Ein gemeinsamer RC-Stand
 
@@ -106,3 +106,5 @@ Schritt 4 ergänzt die tatsächliche Installations-, Reinstallations- und Deinst
 Nur der ausdrücklich manuell gestartete **Release Suite** veröffentlicht eine stabile Release. Die Build-Workflows allein erzeugen weiterhin Actions-Artefakte; Push-/PR-Trigger bleiben deaktiviert. MQL5-EAs bleiben außerhalb der Suite. Die Inference-DLL wird weiterhin nur einmal gebaut.
 
 Python 3.15 ist vorerst zurückgestellt. Die Wiederaufnahme erfolgt erst nach einer separaten Kompatibilitätsprüfung.
+
+Die Python-Auslieferung umfasst fünf Pakete einschließlich Models-Laufzeit und Orchestrator. Abgrenzung, Abhängigkeiten und RC2-Umstellung: [docs/python-packages.md](docs/python-packages.md).

@@ -84,7 +84,9 @@ def wheel_contract(root,config):
         if data['Name']!=record['name'] or data['Version']!=config['python_version']:
             raise ValueError('Wheel name/version mismatch: '+path.name)
         result.append((path,record))
-    if len(result)!=3:raise ValueError('The distribution must contain all three own Python wheels')
+    expected={key for key,entry in read(root/'suite.lock.json')['components'].items() if entry['kind']=='python'}
+    if {record['component'] for _,record in result}!=expected or len(result)!=len(expected):
+        raise ValueError('The distribution must contain every own Python wheel exactly once')
     return result
 
 

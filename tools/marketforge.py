@@ -18,7 +18,14 @@ import sys
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPONENTS = {'common_py', 'pipeline_py', 'research_py', 'common_cpp', 'inference_cpp', 'simulator_cpp', 'ea_cpp'}
+PYTHON_COMPONENTS = {
+    'common_py': 'mt5-trading-common',
+    'models_py': 'mt5-trading-models',
+    'pipeline_py': 'mt5-trading-pipeline',
+    'research_py': 'mt5-trading-research',
+    'orchestrator_py': 'mt5-trading-orchestrator',
+}
+COMPONENTS = set(PYTHON_COMPONENTS) | {'common_cpp', 'inference_cpp', 'simulator_cpp', 'ea_cpp'}
 SHA = re.compile(r'[0-9a-f]{40}')
 REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 VERSION = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc([1-9][0-9]*))?')
@@ -53,7 +60,7 @@ def validate(value, locked=False):
         raise ValueError('Expected MarketForge Suite manifest schema 1')
     versions(value.get('version', ''))
     if set(value.get('components', {})) != COMPONENTS:
-        raise ValueError('Manifest must contain exactly the seven Python/C++ components')
+        raise ValueError('Manifest must contain all nine Python/C++ components')
     paths = set()
     for key, entry in value['components'].items():
         if entry.get('kind') != ('python' if key.endswith('_py') else 'cpp') or not REPO.fullmatch(entry.get('repository', '')):
@@ -157,7 +164,7 @@ def render(lock, directory):
     py['dependency_locks'] = lock.get('python_dependencies', {})
     py['runners'] = {'linux': lock['build']['linux_runner'], 'win32': lock['build']['windows_runner']}
     py['projects'] = []
-    for key in ('common_py', 'pipeline_py', 'research_py'):
+    for key in PYTHON_COMPONENTS:
         entry = lock['components'][key]
         py['projects'].append({k: v for k, v in entry.items() if k in {'extras', 'windows_extras'}} | {'path': source_path(ROOT / entry['path'], directory)})
     write(directory / 'python.json', py)

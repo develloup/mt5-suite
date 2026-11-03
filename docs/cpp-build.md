@@ -7,7 +7,7 @@ for this build. Inference is always compiled with the LIGHTGBM backend.
 
 ## Source and dependency configuration
 
-`suite.json` contains all seven Python/C++ sources and the common Suite version.
+`suite.json` contains all nine Python/C++ sources and the common Suite version.
 `Build Suite` resolves component refs once to a shared SHA lock; `Build C++` can
 also run manually and is reusable through `workflow_call`. Only the manifest
 path is a user input. Full repository names and refs/commits belong in that

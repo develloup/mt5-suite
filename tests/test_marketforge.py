@@ -42,7 +42,7 @@ class MarketForgeTests(unittest.TestCase):
     def test_manifest_freezes_every_source_once_and_retains_version_string(self):
         calls=[]
         value=mf.freeze(self.manifest(),'a'*40,lambda repo,ref:(calls.append((repo,ref)) or 'b'*40))
-        self.assertEqual(len(calls),7);self.assertEqual(value['version'],'v1.0.0-rc1')
+        self.assertEqual(len(calls),9);self.assertEqual(value['version'],'v1.0.0-rc1')
         self.assertTrue(all('ref' not in x and x['commit']=='b'*40 for x in value['components'].values()))
         self.assertEqual(mf.versions(value['version'])['python'],'1.0.0rc1')
         self.assertEqual(mf.versions('v1.0.0')['display'],'v1.0.0')

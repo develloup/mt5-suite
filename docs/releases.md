@@ -53,7 +53,7 @@ veröffentlichte Releases werden niemals auf einen anderen Stand verschoben.
 
 ## Credentials
 
-`SUITE_READ_TOKEN` bleibt unverändert: lesender Contents-Zugriff auf die sieben
+`SUITE_READ_TOKEN` bleibt unverändert: lesender Contents-Zugriff auf die neun
 privaten Quellrepositories. Er wird zum Checkout und zur Ermittlung ihrer
 Commit-Historien verwendet.
 
@@ -116,7 +116,7 @@ gebaute MT5-Inference-DLL-Auslieferung, Windows-Setup, Ubuntu-DEB und zusätzlic
 | `marketforge-python-base-local.txt`, `marketforge-python-full-local.txt` | Installation zuvor heruntergeladener Wheels, auch bei privaten Repositories |
 | `suite.lock.json` | Vollständige stabile Quell-/Build-Baseline mit RC-Herkunft |
 | `python-dependencies.json` | Tatsächlich installierte Versionen aller geprüften Python-Matrixzellen |
-| `CHANGELOG.md`, `release-changes.json` | Vollständige Commits und Autoren über Suite und sieben eigene Quellrepos |
+| `CHANGELOG.md`, `release-changes.json` | Vollständige Commits und Autoren über Suite und neun eigene Quellrepos |
 | `GITHUB_NOTES.md`, `RELEASE_NOTES.md` | GitHub-generierte PR-Notes und kombinierter Release-Text |
 | `INSTALL.md` | Passende Pip-/Download-Aufrufe für diese Version |
 | `SHA256SUMS.txt`, `release-assets.json` | Datei-Prüfsummen und Größen für den geprüften Upload |
