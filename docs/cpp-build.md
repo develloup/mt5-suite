@@ -34,6 +34,26 @@ selection to all four C++ repositories, with Contents read access. No write
 permissions are needed. `GITHUB_TOKEN` is sufficient only when it can actually
 read the configured repositories.
 
+## Qt runtime prerequisites
+
+The Linux runner and generated DEB share the explicit runtime package list in
+`cpp/qt-linux-runtime-packages.json`. This includes the XCB ICCCM, keysyms and
+shape libraries needed by the deployed desktop platform plugin. Development
+tools remain separate from that runtime list.
+
+After restoring/installing the pinned Qt SDK, the Linux job checks Qt Core,
+Gui, Widgets and the deployed plugin subset using `ldd -r`. Missing libraries
+or undefined symbols stop the job before compiling the components. This
+preflight uses the SDK library directory, without the producer build paths.
+
+Windows build and CTest subprocesses receive the pinned Qt `bin` directory in
+PATH, after the own component/vcpkg directories and before the inherited PATH.
+The SDK import libraries are enough to link a test but not to start it; its Qt
+DLLs must also be discoverable. The later relocated runtime smoke tests still
+use their clean package-only PATH.
+
+Qt source: https://doc.qt.io/qt-6.8/linux-requirements.html
+
 ## Independent build boundaries
 
 The build uses separate CMake build directories and an install prefix:
@@ -51,9 +71,9 @@ The build uses separate CMake build directories and an install prefix:
    verifies that Common is an imported shared-library target and calls its API.
 
 Release-build contract tests retain assertions (`-UNDEBUG` or `/UNDEBUG`). Common,
-inference and EA CTest tests are run in full. The simulator runs six
+inference and EA CTest tests are run in full. The simulator runs seven
 selected contracts: indexed cursor, closed CopyRates, profit-factor output,
-path validation, SDK portability and networking. The large remaining simulator test catalog is not part of
+path validation, SDK portability, networking and the Qt/MQL ulong type boundary. The large remaining simulator test catalog is not part of
 this first native workflow; a green run must not be interpreted as full test
 coverage of every simulator subsystem.
 

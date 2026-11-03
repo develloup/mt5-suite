@@ -86,6 +86,8 @@ class InstallerTests(unittest.TestCase):
             filename=pack.package(lock,native,python,root/'package','linux')
             version=subprocess.check_output(['dpkg-deb','--field',str(filename),'Version'],text=True).strip()
             self.assertEqual(version,'1.0.0~rc1')
+            dependencies=subprocess.check_output(['dpkg-deb','--field',str(filename),'Depends'],text=True)
+            for name in pack.qt.linux_runtime_packages():self.assertIn(name,dependencies)
             installed=root/'package/deb-inspection'
             self.assertTrue((installed/'usr/share/applications/marketforge.desktop').is_file())
             self.assertFalse((root/'package/deb-root/DEBIAN/postinst').exists())

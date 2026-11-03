@@ -18,6 +18,8 @@ import zipfile
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('marketforge',ROOT/'tools/marketforge.py')
 mf=importlib.util.module_from_spec(spec);spec.loader.exec_module(mf)
+qt_spec=importlib.util.spec_from_file_location('marketforge_qt',ROOT/'tools/qt_runtime.py')
+qt=importlib.util.module_from_spec(qt_spec);qt_spec.loader.exec_module(qt)
 
 
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -145,7 +147,7 @@ def build_deb(lock,payload,output,config):
     control=staging/'DEBIAN';control.mkdir()
     version=lock['version'][1:].replace('-rc','~rc')
     highest=int(lock['python']['supported_versions'][-1].split('.')[1])+1
-    depends=f'python3 (>= {lock["python"]["supported_versions"][0]}), python3 (<< 3.{highest}), python3-venv, libc6 (>= 2.39), libstdc++6, libgl1, libegl1, libxcb-cursor0, libxkbcommon-x11-0, libx11-xcb1, libfontconfig1, libdbus-1-3'
+    depends=f'python3 (>= {lock["python"]["supported_versions"][0]}), python3 (<< 3.{highest}), python3-venv, libc6 (>= 2.39), libstdc++6, '+', '.join(qt.linux_runtime_packages())
     size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())//1024
     (control/'control').write_text(f'Package: marketforge-suite\nVersion: {version}\nArchitecture: amd64\nMaintainer: MarketForge contributors\nSection: science\nPriority: optional\nDepends: {depends}\nInstalled-Size: {size}\nHomepage: https://github.com/develloup/mt5-suite\nDescription: MarketForge trading research and simulation suite\n Includes simulator GUI/CLI, inference and own Python wheels.\n Run marketforge-python-setup as your normal user after installation.\n',encoding='utf-8')
     filename=output/'dist'/f'marketforge-suite_{version}_amd64.deb'

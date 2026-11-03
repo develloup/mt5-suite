@@ -80,6 +80,18 @@ def resolve():
         stream.write("\n".join(rows) + "\n")
 
 
+def native_environment(prefix,dependency_prefix,qt_root,windows,base=None):
+    """Build/CTest environment only; deployment smoke tests use a clean env."""
+    environment=dict(os.environ if base is None else base)
+    separator=';' if windows else os.pathsep
+    folders=[prefix/'bin',prefix/'lib',dependency_prefix/'bin',dependency_prefix/'lib']
+    if windows and qt_root is not None:folders.append(qt_root/'bin')
+    environment['PATH']=separator.join([*map(str,folders),environment.get('PATH','')])
+    environment['VCPKG_MAX_CONCURRENCY']='2'
+    if not windows:environment['LD_LIBRARY_PATH']=os.pathsep.join(map(str,[prefix/'lib',dependency_prefix/'lib']))
+    return environment
+
+
 def build():
     value = config()
     output = ROOT / "cpp-validation"
@@ -101,12 +113,8 @@ def build():
     prefix = output / "install"
     installed = output / "vcpkg-installed"
     dep_prefix = installed / triplet
-    environment = os.environ.copy()
-    environment["PATH"] = os.pathsep.join(map(str, [prefix / "bin", prefix / "lib",
-        dep_prefix / "bin", dep_prefix / "lib"])) + os.pathsep + environment["PATH"]
-    environment["VCPKG_MAX_CONCURRENCY"] = "2"
-    if not windows:
-        environment["LD_LIBRARY_PATH"] = os.pathsep.join(map(str, [prefix / "lib", dep_prefix / "lib"]))
+    qt_hint=os.environ.get('MARKETFORGE_QT_ROOT')
+    environment=native_environment(prefix,dep_prefix,Path(qt_hint) if qt_hint else None,windows)
 
 
     def run(command, cwd=ROOT, capture=False, env=None):
@@ -180,6 +188,8 @@ def build():
         qt_root = Path(os.environ.get("MARKETFORGE_QT_ROOT", ""))
         if not (qt_root / "lib/cmake/Qt6/Qt6Config.cmake").is_file():
             raise ValueError("Qt SDK missing: run tools/qt_runtime.py install --cache <directory> first")
+        if windows and not (qt_root/'bin/Qt6Core.dll').is_file():
+            raise ValueError('Qt SDK incomplete: missing '+str(qt_root/'bin/Qt6Core.dll'))
         if windows:
             run(["cmd", "/c", str(vcpkg / "bootstrap-vcpkg.bat"), "-disableMetrics"])
         else:

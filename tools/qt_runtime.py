@@ -21,6 +21,43 @@ def sdk_root(lock,cache):
     return cache/qt['version']/('msvc2022_64' if sys.platform=='win32' else 'gcc_64')
 
 
+def linux_runtime_packages():
+    packages=json.loads((ROOT/'cpp/qt-linux-runtime-packages.json').read_text(encoding='utf-8'))
+    if not isinstance(packages,list) or not packages or len(set(packages))!=len(packages) or any(
+            not isinstance(name,str) or not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*',name) for name in packages):
+        raise ValueError('Invalid Qt Linux runtime package list')
+    return packages
+
+
+def install_linux_runtime():
+    if sys.platform!='linux':raise ValueError('Linux runtime installation requires Linux')
+    subprocess.run(['sudo','apt-get','install','-y','--no-install-recommends',*linux_runtime_packages()],check=True)
+
+
+def check_linux_runtime(root):
+    """Check the actual deployed plugin subset before expensive native builds."""
+    if sys.platform!='linux':raise ValueError('Qt Linux preflight requires Linux')
+    root=Path(root).resolve()
+    files=[root/'lib'/('libQt6'+name+'.so.6') for name in ('Core','Gui','Widgets')]
+    files += [root/'plugins/platforms'/name for name in ('libqxcb.so','libqoffscreen.so','libqminimal.so')]
+    for group in ('imageformats','xcbglintegrations'):files+=sorted((root/'plugins'/group).glob('*.so'))
+    missing=[str(file) for file in files if not file.is_file()]
+    if missing:raise ValueError('Qt SDK runtime files missing: '+', '.join(missing))
+    environment=os.environ.copy();environment.pop('LD_PRELOAD',None)
+    environment['LD_LIBRARY_PATH']=str(root/'lib')
+    problems=[]
+    for file in files:
+        result=subprocess.run(['ldd','-r',str(file)],env=environment,capture_output=True,text=True,
+                              encoding='utf-8',errors='replace',timeout=30)
+        output=result.stdout+result.stderr
+        if result.returncode or 'not found' in output or 'undefined symbol:' in output:
+            problems.append(str(file)+'\n'+output)
+        else:print('Qt runtime preflight OK:',file.name,flush=True)
+    if problems:
+        raise RuntimeError('Qt runtime preflight failed before component builds. Check Linux prerequisites:\n'+'\n'.join(problems))
+    return files
+
+
 def install(lock,cache):
     qt=settings(lock);root=sdk_root(lock,cache)
     if not (root/'lib/cmake/Qt6/Qt6Config.cmake').is_file() or (sys.platform!='win32' and not list((root/'lib').glob('libicui18n.so.*'))):
@@ -84,6 +121,14 @@ def deploy(root,runtime,run):
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('command',choices=('install',));parser.add_argument('--cache',type=Path,required=True)
-    parser.add_argument('--lock',type=Path,default=ROOT/'.marketforge/lock.json');args=parser.parse_args()
-    install(json.loads(args.lock.read_text(encoding='utf-8')),args.cache.resolve())
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command',choices=('install','install-linux-runtime','check-linux'))
+    parser.add_argument('--cache',type=Path)
+    parser.add_argument('--lock',type=Path,default=ROOT/'.marketforge/lock.json')
+    args=parser.parse_args()
+    if args.command=='install-linux-runtime':install_linux_runtime()
+    else:
+        if args.cache is None:parser.error('--cache is required for '+args.command)
+        lock=json.loads(args.lock.read_text(encoding='utf-8'));cache=args.cache.resolve()
+        if args.command=='install':install(lock,cache)
+        else:check_linux_runtime(sdk_root(lock,cache))
