@@ -29,7 +29,15 @@ class FakeGitHub:
     def __init__(self,manifest,candidate):
         self.manifest=manifest;self.candidate=candidate;self.files={};self.branch=None;self.tag=None;self.tag_target='c'*40
         self.release=None;self.assets=[];self.bytes={};self.writes=[];self.uploads=[];self.fail_after=None
+        self.module_repos={entry['repository'] for entry in candidate['components'].values()} if candidate else set()
+        self.module_refs={};self.module_objects={};self.fail_module_after=None
     def get(self,path,missing=False):
+        repo='/'.join(path.split('/')[1:3])
+        if repo in self.module_repos:
+            if '/git/commits/' in path:return {'sha':path.rsplit('/',1)[1]}
+            if '/git/ref/tags/' in path:return self.module_refs.get((repo,path.rsplit('/',1)[1]))
+            if '/git/tags/' in path:return {'object':{'sha':self.module_objects[(repo,path.rsplit('/',1)[1])],'type':'commit'}}
+            raise AssertionError(path)
         if '/contents/candidates/' in path:return self.encode(self.candidate) if self.candidate else None
         if '/contents/' in path:
             key=path.split('/contents/',1)[1].split('?')[0]
@@ -47,7 +55,16 @@ class FakeGitHub:
     @staticmethod
     def encode(value):return {'content':base64.b64encode(json.dumps(value).encode()).decode()}
     def post(self,path,data):
+        repo='/'.join(path.split('/')[1:3])
+        if repo in self.module_repos and path.endswith('/git/refs') and self.fail_module_after is not None and len(self.module_refs)>=self.fail_module_after:
+            self.fail_module_after=None;raise RuntimeError('simulated interrupted component tagging')
         self.writes.append(('POST',path,copy.deepcopy(data)))
+        if repo in self.module_repos:
+            if path.endswith('/git/tags'):
+                sha=format(len(self.module_objects)+1,'040x');self.module_objects[(repo,sha)]=data['object'];return {'sha':sha}
+            if path.endswith('/git/refs'):
+                self.module_refs[(repo,data['ref'].removeprefix('refs/tags/'))]={'object':{'sha':data['sha'],'type':'tag'}};return {'ref':data['ref']}
+            raise AssertionError(path)
         if path.endswith('/git/trees'):
             self.files={x['path']:x['content'] for x in data['tree']};return {'sha':'2'*40}
         if path.endswith('/git/commits'):return {'sha':'c'*40}

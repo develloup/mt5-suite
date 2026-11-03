@@ -89,6 +89,58 @@ def peel_tag(api,repository,version):
     raise ValueError('Release tag chain is too deep')
 
 
+def component_tag_targets(lock, repository):
+    """Own source repositories only; never tag vcpkg, LightGBM or other dependencies."""
+    if mf.versions(lock['version'])['prerelease']:
+        raise ValueError('Component tagging is only allowed for a stable release')
+    targets={}
+    for key,entry in lock['components'].items():
+        repo=entry['repository'];commit=entry.get('commit','')
+        if not mf.REPO.fullmatch(repo) or not mf.SHA.fullmatch(commit):
+            raise ValueError('Component tag requires repository/full locked SHA: '+key)
+        if repo.casefold()==repository.casefold():
+            raise ValueError('A component repository cannot also be the Suite repository')
+        identity=repo.casefold()
+        if identity in targets and targets[identity]['commit']!=commit:
+            raise ValueError('One repository has conflicting component tag targets: '+repo)
+        target=targets.setdefault(identity,{'repository':repo,'commit':commit,'components':[]})
+        target['components'].append(key)
+    return list(targets.values())
+
+
+def check_component_tags(api, repository, lock, require_all=False):
+    """Read-only preflight of ALL targets before any component tag is created."""
+    targets=component_tag_targets(lock,repository)
+    for target in targets:
+        repo=target['repository'];commit=target['commit']
+        source=api.get(f'repos/{repo}/git/commits/{commit}')
+        if source.get('sha')!=commit:
+            raise ValueError('Locked component commit is unavailable: '+repo+'@'+commit)
+        existing=peel_tag(api,repo,lock['version'])
+        if existing is not None and existing!=commit:
+            raise ValueError('Existing component tag points to another commit; it will not be moved: '+repo+' '+lock['version'])
+        if require_all and existing is None:
+            raise ValueError('Published release is missing component tag: '+repo+' '+lock['version'])
+        target['exists']=existing is not None
+    return targets
+
+
+def tag_components(api, repository, lock):
+    # Cross-repository refs cannot be committed atomically. Keep successful tags
+    # on failure; the Suite stays a draft and a retry creates only missing refs.
+    targets=check_component_tags(api,repository,lock)
+    for target in targets:
+        repo=target['repository'];commit=target['commit']
+        if not target['exists']:
+            message=('MarketForge Suite '+lock['version']+'\nSuite: '+repository+'@'+lock['suite_commit']+
+                     '\nComponents: '+', '.join(target['components'])+'\nSource: '+commit+
+                     '\nLock SHA256: '+mf.digest(lock))
+            annotated=api.post(f'repos/{repo}/git/tags',{'tag':lock['version'],'message':message,'object':commit,'type':'commit'})
+            api.post(f'repos/{repo}/git/refs',{'ref':'refs/tags/'+lock['version'],'sha':annotated['sha']})
+        print('Component tag '+lock['version']+': '+repo+' -> '+commit,flush=True)
+    check_component_tags(api,repository,lock,require_all=True)
+
+
 def release_assets(api,repository,id):
     result=[];page=1
     while True:
@@ -108,6 +160,7 @@ def verify_published(api,repository,release,lock):
     for name,expected in plan['assets'].items():
         if by_name[name].get('state')!='uploaded' or by_name[name].get('digest')!='sha256:'+expected['sha256'] or by_name[name].get('size')!=expected['size']:
             raise ValueError('Published release asset digest/size mismatch: '+name)
+    check_component_tags(api,repository,lock,require_all=True)
     return release['html_url']
 
 
@@ -129,6 +182,9 @@ def prepare(api,repository,current,head,manifest_path):
     if {k:v for k,v in declared.items() if k!='python_dependencies'}!={k:v for k,v in candidate.items() if k!='python_dependencies'}:
         raise ValueError('Manifest configuration differs from the successful RC')
     promoted=stable_manifest(candidate,manifest_path);version=promoted['version'];branch=promoted['promotion']['branch']
+    # Fail existing module tag conflicts/read-access errors before expensive rebuilds.
+    # This preflight is read-only; RC builds and promotion never create module tags.
+    check_component_tags(api,repository,promoted)
     receipt_path='releases/'+version+'.json';receipt={'version':version,'candidate':candidate}
     ref=api.get(f'repos/{repository}/git/ref/heads/{branch}',missing=True)
     if ref is None:
@@ -220,6 +276,7 @@ def publish(api,repository,lock,output,body):
     previous=api.get(f'repos/{repository}/releases/tags/{version}',missing=True)
     if previous and not previous['draft']:return verify_published(api,repository,previous,lock)
     if previous and tag!=lock['suite_commit']:raise ValueError('Existing draft lacks the matching stable tag')
+    check_component_tags(api,repository,lock)
     if tag is None:
         annotated=api.post(f'repos/{repository}/git/tags',{'tag':version,'message':'MarketForge Suite '+version,
                                                          'object':lock['suite_commit'],'type':'commit'})
@@ -245,6 +302,8 @@ def publish(api,repository,lock,output,body):
         if asset.get('state')!='uploaded' or asset.get('digest')!='sha256:'+hashlib.sha256(file.read_bytes()).hexdigest() or asset.get('size')!=file.stat().st_size:
             raise ValueError('Uploaded asset failed digest/size verification; draft retained')
     if peel_tag(api,repository,version)!=lock['suite_commit']:raise ValueError('Tag target changed during upload; draft retained')
+    tag_components(api,repository,lock)
+    if peel_tag(api,repository,version)!=lock['suite_commit']:raise ValueError('Suite tag changed during component tagging; draft retained')
     result=api.patch(f'repos/{repository}/releases/{previous["id"]}',{'draft':False,'prerelease':False,'make_latest':'legacy'})
     return result['html_url']
 
@@ -255,7 +314,7 @@ def main():
     parser.add_argument('--bundle',type=Path,default=ROOT/'release-input');parser.add_argument('--output',type=Path,default=ROOT/'release-assets')
     args=parser.parse_args();repository=os.environ['GITHUB_REPOSITORY'];api=GitHub()
     if args.command=='prepare':
-        if not os.environ.get('GH_TOKEN'):raise ValueError('Set SUITE_RELEASE_TOKEN for the Suite repository (Contents + Workflows read/write) before starting Release Suite')
+        if not os.environ.get('GH_TOKEN'):raise ValueError('Set SUITE_RELEASE_TOKEN with Contents write access to the Suite and all component repositories before starting Release Suite')
         head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
         lock,info=prepare(api,repository,mf.read(ROOT/args.manifest),head,args.manifest.as_posix())
         mf.write(args.lock,lock);mf.write(args.lock.parent/'promotion.json',info)

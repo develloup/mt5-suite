@@ -42,10 +42,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Require the Suite-only release credential before any build
+      - name: Require the Suite and module release credential before any build
         env:
           SUITE_RELEASE_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
-        run: python -I -c "import os; assert os.environ.get('SUITE_RELEASE_TOKEN'), 'Configure SUITE_RELEASE_TOKEN for this Suite repository (Contents and Workflows read/write)'"
+        run: python -I -c "import os; assert os.environ.get('SUITE_RELEASE_TOKEN'), 'Configure SUITE_RELEASE_TOKEN with Contents read/write for the Suite and all component repositories'"
       - name: Check release contracts before expensive builds
         run: |
           python -I -m unittest discover -s tests -v
@@ -118,7 +118,7 @@ jobs:
         with:
           name: marketforge-release-assets-${{ needs.prepare.outputs.version }}
           path: release-assets
-      - name: Create annotated tag, upload and verify draft assets, publish
+      - name: Verify draft assets, tag Suite and locked modules, publish
         env:
           GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
         run: python -I tools/release_suite.py publish --lock release-assets/suite.lock.json --output release-assets

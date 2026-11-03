@@ -58,11 +58,12 @@ privaten Quellrepositories. Er wird zum Checkout und zur Ermittlung ihrer
 Commit-Historien verwendet.
 
 Für **Release Suite** wird zusätzlich das Secret `SUITE_RELEASE_TOKEN` benötigt.
-Dafür ein Fine-grained PAT ausschließlich für das **Suite-Repository** anlegen:
+Das Fine-grained PAT muss das **Suite-Repository und alle im Manifest enthaltenen
+eigenen Modul-Repositories** abdecken:
 
 | Recht | Einstellung |
 |---|---|
-| Repository-Auswahl | Nur `mt5-suite` |
+| Repository-Auswahl | `mt5-suite` und alle Repositories aus `components` |
 | Contents | Read and write |
 | Workflows | Read and write |
 | Metadata | Automatisches Read-Recht |
@@ -71,8 +72,9 @@ Dafür ein Fine-grained PAT ausschließlich für das **Suite-Repository** anlege
 Der Token erzeugt den Promotion-Commit/Branch, Tag und Release und lädt die
 Release-Dateien hoch. Für die Git-Referenz-Operationen verwendet diese Implementierung die von GitHub
 dokumentierte Berechtigungskombination aus Contents und Workflows write.
-Das zusätzliche Recht ist auf das Suite-Repository begrenzt. Alternativ kann ein geeigneter GitHub-App-
-Installationstoken mit denselben Rechten als Secret bereitgestellt werden.
+Der Release-Zugang erhält außerdem Contents-Schreibzugriff auf die eigenen Module,
+um dort die Release-Tags anzulegen. Die bereits eingerichteten Workflows-Rechte
+können unverändert bleiben. Alternativ ist ein geeigneter GitHub-App-Installationstoken möglich.
 
 Dieser schreibende Token wird **nicht** an die wiederverwendeten Komponenten-
 Builds weitergegeben. Dort bleibt nur der lesende Quelltoken verfügbar. Fehlt
@@ -184,3 +186,39 @@ Technische Referenzen:
 - https://docs.github.com/en/rest/git/trees
 - https://docs.github.com/en/rest/releases/releases
 - https://cli.github.com/manual/gh_release_upload
+
+
+## Gleicher Release-Tag in allen beteiligten Modulen
+
+Nur bei der **stabilen Release** erhalten alle Repositories aus `components`
+denselben Tag wie die Suite, beispielsweise `v1.0.0`. Der Modultag zeigt auf die
+jeweilige vollständige Commit-SHA aus dem geprüften Release-Lock. Externe
+Abhängigkeiten wie vcpkg und LightGBM werden nicht getaggt. RC-Builds und die
+Promotion erzeugen keine Modultags.
+
+Vor dem stabilen Neubau liest der Release-Workflow alle erwarteten Tags und
+Quellcommits mit `SUITE_RELEASE_TOKEN`. Bereits vorhandene Tags mit abweichender
+Ziel-SHA führen früh zum Abbruch. Diese Vorprüfung legt keine Tags an und kann
+Schreibrechte oder Tag-Regeln nicht ohne einen Schreibversuch garantieren.
+
+Erst nach erfolgreichem stabilem Build und vollständiger Prüfung der hochgeladenen
+Entwurfsdateien werden fehlende Modultags als annotierte Tags angelegt. Die
+Annotation enthält Suite-Repository und Suite-Commit, Komponentenkennung,
+Quell-SHA und Lock-Digest. Das Actions-Log zeigt ebenfalls Repository, Tag und
+vollständige Quell-SHA. Danach werden alle Modultags erneut geprüft; erst dann
+wird der GitHub-Release-Entwurf veröffentlicht.
+
+Passende vorhandene Tags werden übernommen. Tags werden niemals verschoben oder
+gelöscht. Die Versionspatches bleiben wie bisher Änderungen der Build-Arbeitskopie;
+der Modultag markiert den ursprünglichen Quellcommit und enthält keinen neuen
+Versionscommit.
+
+Mehrere Repositories können nicht atomar getaggt werden. Scheitert ein späteres
+Tagging etwa an einem Token-Recht oder einer Tag-Regel, bleiben bereits erstellte
+Tags bestehen und die Suite bleibt ein Entwurf. Ein erneuter Release-Suite-Lauf
+akzeptiert die passenden Tags und ergänzt nur die fehlenden. Eine bereits
+veröffentlichte Release wird nur lesend geprüft; fehlen dort Tags oder wurden sie
+verändert, wird dies als Fehler gemeldet und nicht still repariert.
+
+Manifestformat, Paketliste, RC2-Version und die Build-Python-/Build-C++-Workflows
+bleiben durch diese Ergänzung unverändert.
