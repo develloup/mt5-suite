@@ -1,7 +1,7 @@
 """Generate authentic P30 DSL ZIPs for release-contract tests."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from test_package_dsl_release_p30 import pkg, stage_fixture
+from test_dsl_release_packaging import pkg, stage_fixture
 
 
 def write_dsl_zip(path: Path) -> str:

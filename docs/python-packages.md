@@ -1,33 +1,15 @@
-# Python-Pakete der MarketForge Suite
+# Python Distributions
 
-Die Suite liefert fünf eigene Python-Distributionen in beiden Profilen (`base`, `full`) aus:
+MarketForge Suite builds and distributes five first-party Python packages: `mt5-trading-common`, `mt5-trading-models`, `mt5-trading-pipeline`, `mt5-trading-research`, and `mt5-trading-orchestrator`. The `base` and `full` profiles include the first-party packages; the `full` profile enables the explicitly declared optional dependencies.
 
-| Manifest-Komponente | Quellrepository | Python-Distribution | Aufgabe |
-|---|---|---|---|
-| `common_py` | `mt5-trading-common-py` | `mt5-trading-common` | Gemeinsame Daten- und ML-Funktionen |
-| `models_py` | `mt5-trading-models-py` | `mt5-trading-models` | Modelldefinitionen laden, JSON-Schema und Semantik prüfen; `mt5-model-check` |
-| `pipeline_py` | `mt5-trading-pipeline-py` | `mt5-trading-pipeline` | Pipeline-Ausführung |
-| `research_py` | `mt5-trading-research-py` | `mt5-trading-research` | Research-Werkzeuge |
-| `orchestrator_py` | `mt5-trading-orchestrator-py` | `mt5-trading-orchestrator` | Experiment-, Modell- und Simulatorläufe koordinieren; `mt5-orchestrate` |
+## Build contract
 
-## Models ist eine Laufzeitbibliothek
+The source repositories and their pinned commits come from `suite.json` and the generated Suite lock. `tools/python_build_plan.py` inspects real project metadata to determine an install/build order satisfying first-party dependencies. The Suite prepares version-compatible metadata for supported Python versions 3.12–3.14; internal requirements are pinned to the matching Suite version. All packages use the existing first-party build configuration and published CLI entry points.
 
-`mt5-trading-models-py` ist nicht das Repository persönlicher trainierter Modelle. Es enthält Python-Code, typisierte Modelldefinitionen, Loader und Validierungsschemas. Der Orchestrator deklariert `mt5-trading-models` und `mt5-trading-pipeline` als verpflichtende Abhängigkeiten; das Models-Paket gehört deshalb in die Suite.
+Models is a separate **runtime library**, not merely an offline collection of YAML files. Model definitions and orchestration configuration sources also live in `mt5-models` and `mt5-orchestrations`, which are pinned separately for the DSL release.
 
-Das Models-Wheel enthält den Python-Code und die Schemas, insbesondere das kanonische `model-2.0.schema.json`. Die Verzeichnisse `models/examples` und `models/migrated` außerhalb von `src` werden nicht in die installierte Laufzeit kopiert. Sie können als Quellbeispiele im Source-Archiv enthalten sein. Trainierte Modellartefakte, Markt-/Trainingsdaten sowie separate `mt5-models`- und `mt5-orchestrations`-Repositories bleiben externe Benutzerdaten.
+## Verification
 
-## Durchgehender Build- und Auslieferungsvertrag
+`tools/validate_python_suite.py` builds distribution artifacts, installs dependencies in order and checks fresh-runtime/offline installation, entry points, package metadata and version reports. Runtime dependency resolution and provenance are recorded; a missing required wheel is a build failure. The Linux base wheelhouse also feeds the offline DSL compiler build; see [DSL runtime and provenance](dsl-runtime-and-provenance.md).
 
-- `suite.json` enthält jetzt neun eigene Quellrepositories: fünf Python, vier C++.
-- Der gemeinsame SHA-Lock umfasst alle neun Quellen. Die neuen Checkouts verwenden denselben `SUITE_READ_TOKEN` und die gelockten Commit-SHAs.
-- Der Python-Buildplan berechnet die Reihenfolge anhand der tatsächlichen Abhängigkeiten. Models und Pipeline werden vor dem Orchestrator gebaut und installiert.
-- Die vorhandene Checkout-Vorbereitung setzt auch für beide neuen Pakete die gemeinsame Suite-Version, den Python-Korridor und exakt passende interne Abhängigkeiten. Für `v1.0.0-rc2` gilt beispielsweise `mt5-trading-models==1.0.0rc2`.
-- Der unterstützte Korridor bleibt Python 3.12, 3.13 und 3.14. Die ursprünglich mit `>=3.14` angelieferten Projektmetadaten werden ausschließlich im vorbereiteten Suite-Checkout auf `>=3.12,<3.15` gesetzt. Die Quellrepositories werden nicht umgeschrieben.
-- CLI-Smokes und Versionsnachweise, Installer/DEB, die frische Benutzer-venv, Release-Wheels, Requirements-Dateien und RC-Promotion umfassen alle fünf Distributionen. Fehlende oder doppelte Wheels bleiben ein Fehler.
-- Zusätzliche Runner oder Matrixzellen sind nicht erforderlich.
-
-## Nächster Kandidat
-
-Der bereits grüne Kandidat `v1.0.0-rc1` beschreibt den alten Umfang. Die Erweiterung wird deshalb als `v1.0.0-rc2` gebaut. Die aufgezeichnete RC1-Baseline wird weder gelöscht noch verändert. RC2 muss vor einer stabilen Release einmal vollständig grün durch **Build Suite** laufen. Ein alleiniger Build-Python-Lauf zeichnet keine vollständige neue Suite-Baseline auf.
-
-Vor dem Lauf das vorhandene Fine-grained-Token `SUITE_READ_TOKEN` um lesenden Contents-Zugriff auf **beide neuen privaten Repositories** ergänzen, sofern sie noch nicht ausgewählt sind. Zusätzliche Schreibrechte sind hierfür nicht notwendig.
+Use `python -I -m unittest discover -s tests -v` to run the Suite's contract tests locally. These tests do not replace a full cross-platform CI build.
