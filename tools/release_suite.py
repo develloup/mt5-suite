@@ -201,6 +201,14 @@ def verify_rc_configuration(current,original,candidate):
         if 'commit' in entry and entry['commit']!=commit:
             raise ValueError('RC lock changed an explicitly pinned module SHA: '+key)
         entry['commit']=commit;entry.pop('ref',None)
+    # DSL sources are immutable release inputs as well, not version-tagged
+    # runtime components. Validate their pins against the original manifest.
+    for key, entry in expected.get('dsl_sources', {}).items():
+        commit = candidate['dsl_sources'][key]['commit']
+        if 'commit' in entry and entry['commit'] != commit:
+            raise ValueError('RC lock changed an explicitly pinned DSL source SHA: '+key)
+        entry['commit'] = commit
+        entry.pop('ref', None)
     difference=first_difference({k:v for k,v in expected.items() if k!='python_dependencies'},
                                 {k:v for k,v in candidate.items() if k!='python_dependencies'},'RC lock')
     if difference:raise ValueError('RC lock differs from its original manifest: '+difference)
@@ -308,6 +316,27 @@ def stage_assets(lock,bundle,output):
         matches=list(installer.rglob(name))
         if len(matches)!=1:raise ValueError('Missing/ambiguous installer: '+name)
         wanted.append(matches[0])
+    dsl = bundle / 'marketforge-dsl'
+    dsl_summary = mf.read(dsl / 'summary.json')
+    dsl_identity = mf.read(dsl / 'marketforge-versions.json')
+    if (not dsl_summary.get('success') or dsl_identity.get('version') != version or
+            dsl_identity.get('lock_digest') != mf.digest(lock)):
+        raise ValueError('Missing/invalid DSL release gate')
+    dsl_archive = dsl / f'marketforge-{version}-dsl-configurations.zip'
+    if not dsl_archive.is_file() or hashlib.sha256(dsl_archive.read_bytes()).hexdigest() != dsl_summary.get('sha256'):
+        raise ValueError('DSL release archive checksum mismatch')
+    mf.verify_dsl_archive(dsl_archive)
+    mf.verify_dsl_attestation(lock, dsl)
+    wanted.append(dsl_archive)
+    # Make the independently verifiable provenance available to consumers of
+    # the public release, not only to the temporary CI assembly workspace.
+    for suffix, source in (('dsl-build-attestation.json', dsl / 'dsl-build-attestation.json'),
+                           ('dsl-python-runtime.json', dsl / 'dsl-python-runtime.json')):
+        target = output / f'marketforge-{version}-{suffix}'
+        if target.exists():
+            raise ValueError('Duplicate DSL attestation release asset')
+        shutil.copy2(source, target)
+
     for source in wanted:
         if version not in source.name and version[1:].replace('-rc','~rc') not in source.name:raise ValueError('Unversioned release asset: '+source.name)
         if (output/source.name).exists():raise ValueError('Duplicate release asset name')

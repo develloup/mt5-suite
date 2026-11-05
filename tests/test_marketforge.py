@@ -1,3 +1,4 @@
+from dsl_release_fixture import write_dsl_zip, write_dsl_attestation
 import copy
 import ctypes
 import importlib.util
@@ -42,7 +43,7 @@ class MarketForgeTests(unittest.TestCase):
     def test_manifest_freezes_every_source_once_and_retains_version_string(self):
         calls=[]
         value=mf.freeze(self.manifest(),'a'*40,lambda repo,ref:(calls.append((repo,ref)) or 'b'*40))
-        self.assertEqual(len(calls),9);self.assertEqual(value['version'],'v1.0.0-rc1')
+        self.assertEqual(len(calls),11);self.assertEqual(value['version'],'v1.0.0-rc1')
         self.assertTrue(all('ref' not in x and x['commit']=='b'*40 for x in value['components'].values()))
         self.assertEqual(mf.versions(value['version'])['python'],'1.0.0rc1')
         self.assertEqual(mf.versions('v1.0.0')['display'],'v1.0.0')
@@ -101,12 +102,19 @@ class MarketForgeTests(unittest.TestCase):
             names += ['marketforge-python-'+os_name+'-'+py+'-'+profile
                       for os_name in ('ubuntu-24.04','windows-2022')
                       for py in lock['python']['supported_versions'] for profile in ('base','full')]
+            names += ['marketforge-dsl']
             names += [prefix+os_name for prefix in ('marketforge-installers-','marketforge-validation-') for os_name in ('ubuntu-24.04','windows-2022')]
             report={'version':lock['version'],'lock_digest':mf.digest(lock)}
             for name in names:
                 folder=artifacts/name
                 mf.write(folder/'summary.json',{'success':True})
                 mf.write(folder/'marketforge-versions.json',report)
+                if name == 'marketforge-dsl':
+                    import hashlib
+                    archive=folder/f"marketforge-{lock['version']}-dsl-configurations.zip"
+                    write_dsl_zip(archive)
+                    write_dsl_attestation(folder, lock)
+                    mf.write(folder/'summary.json',{**report, 'success': True, 'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(), 'configuration_count':32})
                 if name.startswith('marketforge-validation-'):
                     mf.write(folder/'installation.json',{'version':lock['version'],'lock_digest':mf.digest(lock),'upgrade_from':None,'checks':{k:True for k in ('fresh_install','native','python','reinstall','uninstall','data_preserved')}})
                 if name.startswith('marketforge-python'):
@@ -117,7 +125,7 @@ class MarketForgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Wrong version/baseline'):mf.collect(lock,artifacts,root/'rejected')
             self.assertFalse((root/'rejected').exists())
             mf.write(wrong,report);mf.collect(lock,artifacts,root/'complete')
-            self.assertEqual(len(mf.read(root/'complete/summary.json')['cells']),18)
+            self.assertEqual(len(mf.read(root/'complete/summary.json')['cells']),19)
             self.assertEqual(len(mf.read(root/'complete/python-dependencies.json')),12)
             self.assertEqual(next(iter(mf.read(root/'complete/python-dependencies.json').values())),{'numpy':'2.0'})
             self.assertIn('suite.lock.json',mf.read(root/'complete/SHA256SUMS.json'))

@@ -20,6 +20,9 @@ on:
     secrets:
       SUITE_READ_TOKEN:
         required: false
+    secrets:
+      SUITE_READ_TOKEN:
+        required: false
 permissions:
   contents: read
   actions: read
@@ -41,6 +44,21 @@ jobs:
       source_commit: ${{ steps.plan.outputs.suite_commit }}
       tool_python: ${{ steps.plan.outputs.tool_python }}
       package_matrix: ${{ steps.plan.outputs.package_matrix }}
+      dsl_models_repository: ${{ steps.plan.outputs.dsl_models_repository }}
+      dsl_models_ref: ${{ steps.plan.outputs.dsl_models_ref }}
+      dsl_models_path: ${{ steps.plan.outputs.dsl_models_path }}
+      dsl_orchestrations_repository: ${{ steps.plan.outputs.dsl_orchestrations_repository }}
+      dsl_orchestrations_ref: ${{ steps.plan.outputs.dsl_orchestrations_ref }}
+      dsl_orchestrations_path: ${{ steps.plan.outputs.dsl_orchestrations_path }}
+      common_py_repository: ${{ steps.plan.outputs.common_py_repository }}
+      common_py_ref: ${{ steps.plan.outputs.common_py_ref }}
+      common_py_path: ${{ steps.plan.outputs.common_py_path }}
+      pipeline_py_repository: ${{ steps.plan.outputs.pipeline_py_repository }}
+      pipeline_py_ref: ${{ steps.plan.outputs.pipeline_py_ref }}
+      pipeline_py_path: ${{ steps.plan.outputs.pipeline_py_path }}
+      orchestrator_py_repository: ${{ steps.plan.outputs.orchestrator_py_repository }}
+      orchestrator_py_ref: ${{ steps.plan.outputs.orchestrator_py_ref }}
+      orchestrator_py_path: ${{ steps.plan.outputs.orchestrator_py_path }}
       linux_runner: ${{ steps.plan.outputs.linux_runner }}
     steps:
       - uses: actions/checkout@v7
@@ -79,6 +97,68 @@ jobs:
       lock_artifact: marketforge-suite-lock
       source_commit: ${{ needs.baseline.outputs.source_commit }}
     secrets: inherit
+  dsl:
+    needs: [baseline, python]
+    runs-on: ${{ needs.baseline.outputs.linux_runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.baseline.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.baseline.outputs.tool_python }}
+          architecture: x64
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-suite-lock
+          path: .marketforge
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-python-${{ needs.baseline.outputs.linux_runner }}-${{ needs.baseline.outputs.tool_python }}-base
+          path: dsl-python
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ needs.baseline.outputs.dsl_models_repository }}
+          ref: ${{ needs.baseline.outputs.dsl_models_ref }}
+          path: ${{ needs.baseline.outputs.dsl_models_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ needs.baseline.outputs.dsl_orchestrations_repository }}
+          ref: ${{ needs.baseline.outputs.dsl_orchestrations_ref }}
+          path: ${{ needs.baseline.outputs.dsl_orchestrations_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Install DSL compilers in a fresh offline runtime
+        shell: bash
+        run: |
+          python -I tools/install_dsl_runtime.py \
+            --artifact dsl-python \
+            --venv dsl-venv \
+            --provenance dsl-python-runtime.json \
+            --require-selection
+      - name: Validate locked DSL sources, build YAML and package release archive
+        run: dsl-venv/bin/python -I tools/run_dsl_release.py --lock .marketforge/lock.json --output-dir dsl-release --runtime-provenance dsl-python-runtime.json
+      - name: Preserve DSL release configurations and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-dsl
+          retention-days: ${{ needs.baseline.outputs.retention }}
+          if-no-files-found: error
+          path: dsl-release/*
+      - name: Preserve validated compiler runtime provenance
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-dsl-runtime
+          retention-days: ${{ needs.baseline.outputs.retention }}
+          if-no-files-found: warn
+          path: dsl-python-runtime.json
+
   packages:
     needs: [baseline, python, cpp]
     strategy:
@@ -159,7 +239,7 @@ jobs:
           retention-days: ${{ needs.baseline.outputs.retention }}
           if-no-files-found: error
   assemble:
-    needs: [baseline, python, cpp, packages, verify]
+    needs: [baseline, python, cpp, dsl, packages, verify]
     runs-on: ${{ needs.baseline.outputs.linux_runner }}
     permissions:
       contents: write
@@ -189,6 +269,10 @@ jobs:
         with:
           pattern: marketforge-validation-*
           path: suite-artifacts
+      - uses: actions/download-artifact@v7
+        with:
+          name: marketforge-dsl
+          path: suite-artifacts/marketforge-dsl
       - name: Verify completeness, version identity and combine packages
         run: python -I tools/marketforge.py collect --artifacts suite-artifacts --output suite-validation
       - name: Retain successful RC baseline in Git

@@ -1,3 +1,4 @@
+from dsl_release_fixture import write_dsl_zip, write_dsl_attestation
 import importlib.util
 import json
 import os
@@ -44,7 +45,7 @@ class RunnerAndInstallationTests(unittest.TestCase):
             self.assertIn('uses: ./.github/workflows/read-suite.yml',text)
             self.assertIn('needs.config.outputs.linux_runner',text)
         suite=(ROOT/'.github/workflows/build-suite.yml').read_text()
-        self.assertIn('needs: [baseline, python, cpp, packages, verify]',suite)
+        self.assertIn('needs: [baseline, python, cpp, dsl, packages, verify]',suite)
         self.assertNotIn('pull_request:',suite)
 
     def test_upgrade_contract_rejects_rc_same_and_future_versions(self):
@@ -89,10 +90,17 @@ class RunnerAndInstallationTests(unittest.TestCase):
             lock=self.lock();artifacts=Path(d)/'cells'
             systems=(lock['build']['linux_runner'],lock['build']['windows_runner'])
             names=['marketforge-cpp-'+x for x in systems]+['marketforge-installers-'+x for x in systems]+['marketforge-validation-'+x for x in systems]
+            names += ['marketforge-dsl']
             names += ['marketforge-python-'+x+'-'+v+'-'+p for x in systems for v in lock['python']['supported_versions'] for p in ('base','full')]
             report={'success':True,'version':lock['version'],'lock_digest':mf.digest(lock)}
             for name in names:
                 mf.write(artifacts/name/'summary.json',report);mf.write(artifacts/name/'marketforge-versions.json',report)
+                if name=='marketforge-dsl':
+                    import hashlib
+                    archive=artifacts/name/f"marketforge-{lock['version']}-dsl-configurations.zip"
+                    write_dsl_zip(archive)
+                    write_dsl_attestation(artifacts/name, lock)
+                    mf.write(artifacts/name/'summary.json',{**report,'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(), 'configuration_count':32})
                 if name.startswith('marketforge-python'):mf.write(artifacts/name/'environment.json',{'installed':[]})
                 if name.startswith('marketforge-validation'):
                     mf.write(artifacts/name/'installation.json',{**report,'upgrade_from':None,'checks':dict.fromkeys(check.REQUIRED,True)})

@@ -126,5 +126,17 @@
   },
   "verification": {
     "upgrade_from": null
+  },
+  "dsl_sources": {
+    "models": {
+      "repository": "develloup/mt5-models",
+      "ref": "main",
+      "path": "dsl-sources/mt5-models"
+    },
+    "orchestrations": {
+      "repository": "develloup/mt5-orchestrations",
+      "ref": "main",
+      "path": "dsl-sources/mt5-orchestrations"
+    }
   }
 }

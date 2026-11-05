@@ -44,6 +44,24 @@ outputs:
   cpp_matrix:
     description: Manifest-derived cpp_matrix
     value: ${{ steps.plan.outputs.cpp_matrix }}
+  dsl_models_repository:
+    description: Locked DSL models repository
+    value: ${{ steps.plan.outputs.dsl_models_repository }}
+  dsl_models_ref:
+    description: Locked DSL models ref
+    value: ${{ steps.plan.outputs.dsl_models_ref }}
+  dsl_models_path:
+    description: Locked DSL models path
+    value: ${{ steps.plan.outputs.dsl_models_path }}
+  dsl_orchestrations_repository:
+    description: Locked DSL orchestrations repository
+    value: ${{ steps.plan.outputs.dsl_orchestrations_repository }}
+  dsl_orchestrations_ref:
+    description: Locked DSL orchestrations ref
+    value: ${{ steps.plan.outputs.dsl_orchestrations_ref }}
+  dsl_orchestrations_path:
+    description: Locked DSL orchestrations path
+    value: ${{ steps.plan.outputs.dsl_orchestrations_path }}
   common_py_repository:
     description: Manifest-derived common_py_repository
     value: ${{ steps.plan.outputs.common_py_repository }}

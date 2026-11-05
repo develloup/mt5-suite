@@ -1,4 +1,5 @@
 """Local release integration: complete fixture bundle and real offline pip install."""
+from dsl_release_fixture import write_dsl_zip, write_dsl_attestation
 import copy
 import hashlib
 import json
@@ -43,6 +44,13 @@ def bundle_fixture(root,tooling_commit=None):
             (native/f'marketforge-v1.0.0-{kind}-{platform}-x64-lightgbm.zip').write_bytes(b'fixture native archive')
         installer=bundle/('marketforge-installers-'+runner)
         (installer/('marketforge-v1.0.0-windows-x64-setup.exe' if platform=='windows' else 'marketforge-suite_1.0.0_amd64.deb')).write_bytes(b'fixture installer')
+    dsl=bundle/'marketforge-dsl';dsl.mkdir()
+    dsl_archive=dsl/f"marketforge-{lock['version']}-dsl-configurations.zip"
+    write_dsl_zip(dsl_archive)
+    write_dsl_attestation(dsl, lock)
+    dsl_report={'success':True,'version':lock['version'],'lock_digest':mf.digest(lock)}
+    mf.write(dsl/'summary.json',{**dsl_report,'sha256':hashlib.sha256(dsl_archive.read_bytes()).hexdigest(), 'configuration_count':32})
+    mf.write(dsl/'marketforge-versions.json',dsl_report)
     mf.write(bundle/'suite.lock.json',lock);mf.write(bundle/'python-dependencies.json',lock['python_dependencies'])
     mf.write(bundle/'summary.json',{'success':True,'version':lock['version'],'lock_digest':mf.digest(lock)})
     mf.write(bundle/'SHA256SUMS.json',{p.relative_to(bundle).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in bundle.rglob('*') if p.is_file()})
@@ -55,6 +63,8 @@ class ReleaseIntegration(unittest.TestCase):
             root=Path(d);candidate,lock,bundle=bundle_fixture(root)
             release.verify_build(candidate,lock,bundle)
             assets=release.stage_assets(lock,bundle,root/'assets')
+            self.assertTrue((assets/f"marketforge-{lock['version']}-dsl-build-attestation.json").is_file())
+            self.assertTrue((assets/f"marketforge-{lock['version']}-dsl-python-runtime.json").is_file())
             notes.python_assets('test/suite',lock,bundle,assets,lambda names:{} if not names else self.fail('No external fixture dependencies'))
             self.assertEqual(len(list(assets.glob('*.whl'))),5)
             remote=(assets/'marketforge-python-base.txt').read_text()

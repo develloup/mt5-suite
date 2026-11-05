@@ -101,6 +101,8 @@ class ToolingBaselineTests(unittest.TestCase):
         manifest,_,_=self.setup_case()
         for index,entry in enumerate(manifest['components'].values()):
             entry.pop('ref',None);entry['commit']=format(index+64,'040x')
+        for index, entry in enumerate(manifest['dsl_sources'].values()):
+            entry.pop('ref', None); entry['commit']=format(index+80,'040x')
         candidate=mf.freeze(manifest,'a'*40,lambda *_:self.fail('Explicit pins must not be resolved'))
         candidate['python_dependencies']=fixtures.baseline()[1]['python_dependencies']
         api=fixtures.FakeGitHub(manifest,candidate)

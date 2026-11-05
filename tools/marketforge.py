@@ -8,6 +8,7 @@ import argparse
 import base64
 import copy
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -77,6 +78,27 @@ def validate(value, locked=False):
                 raise ValueError('Missing full commit SHA: ' + key)
         elif not isinstance(entry.get('ref'), str) or not entry['ref'].strip() or any(c in entry['ref'] for c in '\r\n'):
             raise ValueError('Missing ref/commit: ' + key)
+    dsl = value.get('dsl_sources')
+    if not isinstance(dsl, dict) or set(dsl) != {'models', 'orchestrations'}:
+        raise ValueError('Manifest must declare both DSL source repositories')
+    for name, entry in dsl.items():
+        if not isinstance(entry, dict) or set(entry) != ({'repository', 'path', 'commit'} if locked else
+                ({'repository', 'path', 'commit'} if 'commit' in entry else {'repository', 'path', 'ref'})):
+            raise ValueError('Invalid DSL source definition: ' + name)
+        if not REPO.fullmatch(entry['repository']):
+            raise ValueError('Invalid DSL repository: ' + name)
+        path = entry['path']
+        if not isinstance(path, str) or not re.fullmatch(r'[A-Za-z0-9_./-]+', path) or path.startswith('.') or Path(path).is_absolute() or '..' in Path(path).parts or path in paths:
+            raise ValueError('Invalid/duplicate DSL checkout path: ' + name)
+        for previous in paths:
+            if Path(path).is_relative_to(previous) or Path(previous).is_relative_to(path):
+                raise ValueError('Overlapping DSL checkout paths')
+        paths.add(path)
+        if locked or 'commit' in entry:
+            if not SHA.fullmatch(entry.get('commit', '')):
+                raise ValueError('Invalid DSL source SHA: ' + name)
+        elif not isinstance(entry.get('ref'), str) or not entry['ref'].strip() or any(c in entry['ref'] for c in '\r\n'):
+            raise ValueError('Missing DSL source ref: ' + name)
     if set(value.get('dependencies', {})) != {'vcpkg', 'lightgbm'}:
         raise ValueError('Missing native dependency baseline')
     for name, entry in value['dependencies'].items():
@@ -119,7 +141,7 @@ def freeze(value, suite_commit, resolver):
     if not SHA.fullmatch(suite_commit):
         raise ValueError('Suite commit must be a full SHA')
     lock['suite_commit'] = suite_commit
-    for entry in lock['components'].values():
+    for entry in [*lock['components'].values(), *lock['dsl_sources'].values()]:
         commit = entry.get('commit') or resolver(entry['repository'], entry['ref'])
         if not SHA.fullmatch(commit):
             raise ValueError('Resolver did not return a full SHA')
@@ -136,6 +158,10 @@ def outputs(lock):
     result['python_matrix'] = json.dumps({'os': systems, 'python': lock['python']['supported_versions'], 'profile': lock['python']['profiles']})
     result['cpp_matrix'] = json.dumps({'os': systems})
     result['package_matrix'] = json.dumps({'include':[{'os':systems[0],'platform':'linux'},{'os':systems[1],'platform':'windows'}]})
+    for key, entry in lock['dsl_sources'].items():
+        result['dsl_' + key + '_repository'] = entry['repository']
+        result['dsl_' + key + '_ref'] = entry['commit']
+        result['dsl_' + key + '_path'] = entry['path']
     for key, entry in lock['components'].items():
         result[key + '_repository'] = entry['repository']; result[key + '_ref'] = entry['commit']; result[key + '_path'] = entry['path']
     for key, entry in lock['dependencies'].items():
@@ -183,6 +209,28 @@ def gh_json(arguments):
     return json.loads(subprocess.check_output(['gh', 'api', *arguments], text=True, encoding='utf-8'))
 
 
+
+def verify_dsl_archive(path):
+    """Load the sibling stdlib-only verifier under isolated Python (-I)."""
+    spec = importlib.util.spec_from_file_location('marketforge_dsl_packaging', ROOT / 'tools' / 'package_dsl_release.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        return module.verify_archive(path)
+    except module.PackagingError as exc:
+        raise ValueError(f'Invalid DSL release archive content: {exc}') from exc
+
+
+def verify_dsl_attestation(lock, folder):
+    """Recheck P34 lock/compiler/runtime/source identity at the assembly boundary."""
+    spec = importlib.util.spec_from_file_location('marketforge_dsl_attestation', ROOT / 'tools' / 'dsl_build_attestation.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    archive = Path(folder) / f"marketforge-{lock['version']}-dsl-configurations.zip"
+    return module.verify(lock, digest(lock), archive, Path(folder) / 'dsl-python-runtime.json',
+                         Path(folder) / 'dsl-build-attestation.json')
+
+
 def collect(lock, artifacts, destination):
     """Require every success cell and version report before assembling a Suite."""
     artifacts, destination = Path(artifacts), Path(destination)
@@ -191,6 +239,7 @@ def collect(lock, artifacts, destination):
     expected += ['marketforge-python-' + os_name + '-' + py + '-' + profile
                  for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])
                  for py in lock['python']['supported_versions'] for profile in lock['python']['profiles']]
+    expected += ['marketforge-dsl']
     expected += ['marketforge-installers-' + os_name for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])]
     expected += ['marketforge-validation-' + os_name for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])]
     inventories = {}
@@ -210,6 +259,16 @@ def collect(lock, artifacts, destination):
             previous=lock.get('verification',{}).get('upgrade_from')
             if evidence.get('upgrade_from')!=previous or (previous and evidence.get('checks',{}).get('upgrade') is not True):
                 raise ValueError('Missing required upgrade verification: '+name)
+        if name == 'marketforge-dsl':
+            dsl_archive = folder / f"marketforge-{lock['version']}-dsl-configurations.zip"
+            report = read(folder / 'summary.json')
+            if (report.get('version') != lock['version'] or report.get('lock_digest') != digest(lock)
+                    or report.get('configuration_count') != 32 or not dsl_archive.is_file()):
+                raise ValueError('Missing/invalid DSL release identity')
+            verified = verify_dsl_archive(dsl_archive)
+            verify_dsl_attestation(lock, folder)
+            if verified['sha256'] != report.get('sha256'):
+                raise ValueError('Missing/invalid DSL release archive checksum')
         if name.startswith('marketforge-python'):
             environment = list(folder.rglob('environment.json'))
             if len(environment) != 1: raise ValueError('Missing dependency inventory: ' + name)

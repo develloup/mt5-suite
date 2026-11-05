@@ -151,7 +151,25 @@ jobs:
       - name: Prepare own package versions
         run: python -I tools/marketforge.py prepare --scope python
       - name: Build and validate in NEW environments
-        run: python -I tools/validate_python_suite.py --manifest .marketforge/python.json --profile ${{ matrix.profile }} --output validation/run
+        shell: bash
+        run: |
+          args=()
+          # Only the Linux tool-Python base profile feeds the P32 DSL job.
+          # Keep its *validated* offline wheelhouse; other matrix cells retain
+          # the existing disk-cleanup behavior.
+          if [[ "${{ matrix.os }}" == "${{ needs.plan.outputs.linux_runner }}" && \
+                "${{ matrix.python }}" == "${{ needs.plan.outputs.tool_python }}" && \
+                "${{ matrix.profile }}" == "base" ]]; then
+            args+=(--keep-wheelhouse)
+          fi
+          python -I tools/validate_python_suite.py --manifest .marketforge/python.json --profile "${{ matrix.profile }}" --output validation/run "${args[@]}"
+          # Only after the entire Python base validation succeeds, reduce the
+          # retained wheelhouse by an offline pip dependency-resolution dry run.
+          if [[ "${{ matrix.os }}" == "${{ needs.plan.outputs.linux_runner }}" && \
+                "${{ matrix.python }}" == "${{ needs.plan.outputs.tool_python }}" && \
+                "${{ matrix.profile }}" == "base" ]]; then
+            python -I tools/minimize_dsl_wheelhouse.py --artifact validation
+          fi
       - name: Keep packages and diagnostics
         if: always()
         uses: actions/upload-artifact@v7
@@ -165,3 +183,4 @@ jobs:
             validation/run/*.log
             validation/run/dist/**/*.whl
             validation/run/dist/**/*.tar.gz
+            validation/run/wheelhouse/*.whl

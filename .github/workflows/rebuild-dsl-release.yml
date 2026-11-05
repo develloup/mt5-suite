@@ -1,0 +1,175 @@
+name: Rebuild Published DSL Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published stable Suite tag (for example v1.0.0)
+        required: true
+        type: string
+      build_run_id:
+        description: Successful Suite build run containing the validated Linux base Wheelhouse
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: marketforge-dsl-rebuild-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  config:
+    uses: ./.github/workflows/read-suite.yml
+    with:
+      source_commit: ${{ inputs.release_tag }}
+  rebuild:
+    needs: config
+    runs-on: ${{ needs.config.outputs.linux_runner }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out the published Suite recipe
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag }}
+          persist-credentials: false
+      - name: Set up the pinned tool Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.config.outputs.tool_python }}
+          architecture: x64
+      - name: Download immutable published release inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BUILD_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo 'build_run_id must be a positive decimal Actions run ID' >&2
+            exit 1
+          fi
+          mkdir -p published
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir published \
+            --pattern 'suite.lock.json' \
+            --pattern "marketforge-${RELEASE_TAG}-dsl-configurations.zip" \
+            --pattern "marketforge-${RELEASE_TAG}-dsl-python-runtime.json" \
+            --pattern "marketforge-${RELEASE_TAG}-dsl-build-attestation.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" > published/build-run.json
+      - name: Validate the published lock and plan pinned checkouts
+        id: plan
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          python -I tools/verify_dsl_rebuild_ci.py \
+            --lock published/suite.lock.json --release-dir published \
+            --release-tag "$RELEASE_TAG" --checkout-sha "$(git rev-parse HEAD)" \
+            --run-metadata published/build-run.json --repository "$GITHUB_REPOSITORY" \
+            --github-output "$GITHUB_OUTPUT"
+          python -I - <<'PY'
+          import json, pathlib, sys
+          lock=json.loads(pathlib.Path('published/suite.lock.json').read_text())
+          if f'{sys.version_info.major}.{sys.version_info.minor}' != lock['build']['tool_python']:
+              raise SystemExit('Tool Python differs from release lock')
+          PY
+      - name: Download the original validated Python base artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          WHEEL_ARTIFACT: ${{ steps.plan.outputs.wheelhouse_artifact }}
+        run: |
+          set -euo pipefail
+          gh run download "$BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "$WHEEL_ARTIFACT" --dir dsl-python
+      - name: Verify every retained Wheel against published runtime provenance
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          python -I tools/verify_dsl_rebuild_ci.py \
+            --lock published/suite.lock.json --release-dir published \
+            --release-tag "$RELEASE_TAG" --checkout-sha "$(git rev-parse HEAD)" \
+            --run-metadata published/build-run.json --repository "$GITHUB_REPOSITORY" \
+            --wheelhouse dsl-python
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.plan.outputs.common_py_repository }}
+          ref: ${{ steps.plan.outputs.common_py_ref }}
+          path: ${{ steps.plan.outputs.common_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.plan.outputs.models_py_repository }}
+          ref: ${{ steps.plan.outputs.models_py_ref }}
+          path: ${{ steps.plan.outputs.models_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.plan.outputs.pipeline_py_repository }}
+          ref: ${{ steps.plan.outputs.pipeline_py_ref }}
+          path: ${{ steps.plan.outputs.pipeline_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.plan.outputs.research_py_repository }}
+          ref: ${{ steps.plan.outputs.research_py_ref }}
+          path: ${{ steps.plan.outputs.research_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.plan.outputs.orchestrator_py_repository }}
+          ref: ${{ steps.plan.outputs.orchestrator_py_ref }}
+          path: ${{ steps.plan.outputs.orchestrator_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.plan.outputs.dsl_models_repository }}
+          ref: ${{ steps.plan.outputs.dsl_models_ref }}
+          path: ${{ steps.plan.outputs.dsl_models_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ steps.plan.outputs.dsl_orchestrations_repository }}
+          ref: ${{ steps.plan.outputs.dsl_orchestrations_ref }}
+          path: ${{ steps.plan.outputs.dsl_orchestrations_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Recreate the published DSL runtime exclusively from validated Wheels
+        shell: bash
+        run: |
+          python -I tools/install_dsl_runtime.py \
+            --artifact dsl-python --venv dsl-venv \
+            --provenance rebuilt-python-runtime.json --require-selection
+      - name: Rebuild published PISL and ORSL configurations and compare bytes
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          dsl-venv/bin/python -I tools/rebuild_dsl_release.py \
+            --lock published/suite.lock.json \
+            --published-archive "published/marketforge-${RELEASE_TAG}-dsl-configurations.zip" \
+            --published-runtime "published/marketforge-${RELEASE_TAG}-dsl-python-runtime.json" \
+            --published-attestation "published/marketforge-${RELEASE_TAG}-dsl-build-attestation.json" \
+            --checkout-root . --output-dir rebuilt-dsl
+      - name: Preserve independent rebuild evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-dsl-rebuild-${{ inputs.release_tag }}-${{ github.run_id }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            rebuilt-python-runtime.json
+            rebuilt-dsl/**

@@ -21,3 +21,8 @@ __pycache__/
 /installer-input/
 /installation-validation/
 /installation-local/
+
+# P30 checked-out, lock-pinned DSL repositories and artifacts
+/dsl-sources/
+/dsl-python/
+/dsl-release/
