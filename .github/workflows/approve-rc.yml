@@ -1,0 +1,46 @@
+name: Approve RC
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Published RC release ID
+        required: true
+        type: string
+      evidence_digest:
+        description: SHA-256 digest of the manually accepted marketforge-suite-evidence.zip (sha256:...)
+        required: true
+        type: string
+      accepted:
+        description: I have manually accepted the installers and GUI of this exact RC
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: marketforge-suite
+  cancel-in-progress: false
+jobs:
+  config:
+    uses: ./.github/workflows/read-suite.yml
+  approve:
+    needs: config
+    runs-on: ${{ needs.config.outputs.linux_runner }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.config.outputs.tool_python }}
+          architecture: x64
+      - name: Record accepted RC
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_EVIDENCE_DIGEST: ${{ inputs.evidence_digest }}
+          MF_ACCEPTED: ${{ inputs.accepted }}
+        run: python3 -I tools/approve_rc.py

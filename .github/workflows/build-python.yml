@@ -18,12 +18,18 @@ on:
       source_commit:
         type: string
         default: ''
+      release_id:
+        type: string
+        default: ''
+      release_version:
+        type: string
+        default: ''
+      lock_asset_digest:
+        type: string
+        default: ''
     secrets:
       SUITE_READ_TOKEN:
         required: false
-permissions:
-  contents: read
-  actions: read
 
 jobs:
   config:
@@ -78,13 +84,24 @@ jobs:
         with:
           ref: ${{ inputs.source_commit || github.sha }}
           persist-credentials: false
+      - name: Fetch release baseline
+        if: inputs.release_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ inputs.lock_asset_digest }}
+        run: python -I tools/release_lock.py get
       - id: plan
         uses: ./.github/actions/prepare-suite
         with:
           manifest: ${{ inputs.manifest || 'suite.json' }}
           lock-artifact: ${{ inputs.lock_artifact || '' }}
+          local-lock: ${{ inputs.release_id != '' }}
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
       - uses: actions/upload-artifact@v7
+        if: inputs.release_id == ''
         with:
           name: marketforge-python-lock
           path: .marketforge/lock.json
@@ -107,14 +124,35 @@ jobs:
           python-version: ${{ matrix.python }}
           architecture: x64
       - uses: actions/download-artifact@v7
+        if: inputs.release_id == ''
         with:
           name: marketforge-python-lock
           path: .marketforge
+      - name: Fetch release baseline
+        if: inputs.release_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ inputs.lock_asset_digest }}
+        run: python -I tools/release_lock.py get
       - name: Render locked build configuration
         run: python -I tools/marketforge.py plan
       - name: Test Suite and validation tools
         run: python -I -m unittest discover -s tests -v
+      - name: Check existing Python release cell
+        id: reuse
+        if: inputs.release_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_ASSET_NAME: marketforge-python-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.profile }}.zip
+        run: python -I tools/python_release_bundle.py --check-reuse
       - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
         with:
           repository: ${{ needs.plan.outputs.common_py_repository }}
           ref: ${{ needs.plan.outputs.common_py_ref }}
@@ -122,6 +160,7 @@ jobs:
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
           persist-credentials: false
       - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
         with:
           repository: ${{ needs.plan.outputs.pipeline_py_repository }}
           ref: ${{ needs.plan.outputs.pipeline_py_ref }}
@@ -129,6 +168,7 @@ jobs:
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
           persist-credentials: false
       - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
         with:
           repository: ${{ needs.plan.outputs.research_py_repository }}
           ref: ${{ needs.plan.outputs.research_py_ref }}
@@ -136,6 +176,7 @@ jobs:
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
           persist-credentials: false
       - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
         with:
           repository: ${{ needs.plan.outputs.models_py_repository }}
           ref: ${{ needs.plan.outputs.models_py_ref }}
@@ -143,6 +184,7 @@ jobs:
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
           persist-credentials: false
       - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
         with:
           repository: ${{ needs.plan.outputs.orchestrator_py_repository }}
           ref: ${{ needs.plan.outputs.orchestrator_py_ref }}
@@ -150,8 +192,10 @@ jobs:
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
           persist-credentials: false
       - name: Prepare own package versions
+        if: steps.reuse.outputs.reused != 'true'
         run: python -I tools/marketforge.py prepare --scope python
       - name: Build and validate in NEW environments
+        if: steps.reuse.outputs.reused != 'true'
         shell: bash
         run: |
           args=()
@@ -172,7 +216,7 @@ jobs:
             python -I tools/minimize_dsl_wheelhouse.py --artifact validation
           fi
       - name: Keep packages and diagnostics
-        if: always()
+        if: always() && inputs.release_id == ''
         uses: actions/upload-artifact@v7
         with:
           name: marketforge-python-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.profile }}
@@ -185,3 +229,12 @@ jobs:
             validation/run/dist/**/*.whl
             validation/run/dist/**/*.tar.gz
             validation/run/wheelhouse/*.whl
+      - name: Store validated Python packages in draft
+        if: success() && inputs.release_id != '' && steps.reuse.outputs.reused != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_ASSET_NAME: marketforge-python-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.profile }}.zip
+        run: python -I tools/python_release_bundle.py

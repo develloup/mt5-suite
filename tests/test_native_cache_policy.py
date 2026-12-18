@@ -117,7 +117,20 @@ class NativeCachePolicyTests(unittest.TestCase):
     def test_workflow_uses_guard_and_save_is_gated(self):
         workflow = (ROOT / ".github/workflows/build-cpp.yml").read_text(encoding="utf-8")
         self.assertIn("uses: ./.github/actions/restore-native-cache", workflow)
-        self.assertIn("actions: read", workflow)
+        # Reusable workflows inherit the caller's permissions. The release
+        # caller also needs contents: write, unlike the standalone build.
+        standalone = (ROOT / ".github/workflows/build-cpp-standalone.yml").read_text(encoding="utf-8")
+        suite = (ROOT / ".github/workflows/build-suite.yml").read_text(encoding="utf-8")
+        self.assertIn("permissions:\n  contents: read\n  actions: read", standalone)
+        self.assertIn("uses: ./.github/workflows/build-cpp.yml", standalone)
+        self.assertNotIn("workflow_dispatch:", workflow)
+        self.assertIn("permissions:\n  contents: read\n  actions: read", suite)
+        legacy = suite.split("\n  cpp:\n", 1)[1].split("\n  cpp-release:\n", 1)[0]
+        release = suite.split("\n  cpp-release:\n", 1)[1].split("\n  dsl:\n", 1)[0]
+        self.assertIn("uses: ./.github/workflows/build-cpp.yml", legacy)
+        self.assertNotIn("permissions:", legacy)
+        self.assertIn("permissions:\n      contents: write\n      actions: read", release)
+        self.assertIn("uses: ./.github/workflows/build-cpp.yml", release)
         self.assertIn("steps.native-cache.outputs.ready == 'true'", workflow)
         action = (ROOT / ".github/actions/restore-native-cache/action.yml").read_text(encoding="utf-8")
         self.assertEqual(action.count("uses: actions/cache/restore@v6"), 3)

@@ -1,12 +1,6 @@
 name: Build C++
 
 on:
-  workflow_dispatch:
-    inputs:
-      manifest:
-        description: MarketForge manifest path
-        default: suite.json
-        type: string
   workflow_call:
     inputs:
       manifest:
@@ -18,12 +12,18 @@ on:
       source_commit:
         type: string
         default: ''
+      release_id:
+        type: string
+        default: ''
+      release_version:
+        type: string
+        default: ''
+      lock_asset_digest:
+        type: string
+        default: ''
     secrets:
       SUITE_READ_TOKEN:
         required: false
-permissions:
-  contents: read
-  actions: read
 
 jobs:
   config:
@@ -75,13 +75,24 @@ jobs:
         with:
           ref: ${{ inputs.source_commit || github.sha }}
           persist-credentials: false
+      - name: Fetch release baseline
+        if: inputs.release_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ inputs.lock_asset_digest }}
+        run: python -I tools/release_lock.py get
       - id: plan
         uses: ./.github/actions/prepare-suite
         with:
           manifest: ${{ inputs.manifest || 'suite.json' }}
           lock-artifact: ${{ inputs.lock_artifact || '' }}
+          local-lock: ${{ inputs.release_id != '' }}
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
       - uses: actions/upload-artifact@v7
+        if: inputs.release_id == ''
         with:
           name: marketforge-cpp-lock
           path: .marketforge/lock.json
@@ -109,9 +120,19 @@ jobs:
           python-version: ${{ needs.plan.outputs.tool_python }}
           architecture: x64
       - uses: actions/download-artifact@v7
+        if: inputs.release_id == ''
         with:
           name: marketforge-cpp-lock
           path: .marketforge
+      - name: Fetch release baseline
+        if: inputs.release_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ inputs.lock_asset_digest }}
+        run: python -I tools/release_lock.py get
       - name: Render locked build configuration
         run: python -I tools/marketforge.py plan
       - name: Test C++ workflow tools
@@ -124,70 +145,11 @@ jobs:
         run: python -I -m unittest discover -s tests -p test_cpp_sdk_preflight.py -v
       - name: Test native cache failure policy
         run: python -I -m unittest discover -s tests -p test_native_cache_policy.py -v
-      - name: Resolve configured repositories and refs
-        id: sources
-        env:
-          SUITE_OWNER: ${{ github.repository_owner }}
-        run: python -I tools/build_cpp_suite.py resolve
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ steps.sources.outputs.common_repository }}
-          ref: ${{ steps.sources.outputs.common_ref }}
-          path: ${{ needs.plan.outputs.common_cpp_path }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ steps.sources.outputs.inference_repository }}
-          ref: ${{ steps.sources.outputs.inference_ref }}
-          path: ${{ needs.plan.outputs.inference_cpp_path }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ steps.sources.outputs.simulator_repository }}
-          ref: ${{ steps.sources.outputs.simulator_ref }}
-          path: ${{ needs.plan.outputs.simulator_cpp_path }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ steps.sources.outputs.ea_repository }}
-          ref: ${{ steps.sources.outputs.ea_ref }}
-          path: ${{ needs.plan.outputs.ea_cpp_path }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ steps.sources.outputs.indicator_repository }}
-          ref: ${{ steps.sources.outputs.indicator_ref }}
-          path: ${{ needs.plan.outputs.indicator_cpp_path }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: microsoft/vcpkg
-          ref: ${{ steps.sources.outputs.vcpkg_ref }}
-          path: cpp-deps/vcpkg
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: lightgbm-org/LightGBM
-          ref: ${{ steps.sources.outputs.lightgbm_ref }}
-          submodules: recursive
-          path: cpp-deps/lightgbm
-          persist-credentials: false
       - name: MSVC x64 environment
         if: runner.os == 'Windows'
         uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9 # v4.1.0, Node.js 24
         with:
           arch: x64
-      - name: Prepare own component versions
-        run: python -I tools/marketforge.py prepare --scope cpp
-      - name: Check Windows SDK headers before building dependencies
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: cl /nologo /std:c++latest /EHsc /Zs /I${{ needs.plan.outputs.simulator_cpp_path }}/include cpp/fixtures/sdk_headers.cpp
       - name: Linux build prerequisites
         if: runner.os == 'Linux'
         run: |
@@ -208,7 +170,86 @@ jobs:
           python -I tools/qt_runtime.py install-linux-runtime
       - name: Build tools
         run: python -m pip install --disable-pip-version-check cmake==3.31.6 ninja==1.11.1.3
+      - name: Check existing native release cell
+        id: reuse
+        if: inputs.release_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_ASSET_NAME: marketforge-cpp-${{ matrix.os }}.zip
+        run: python -I tools/cpp_release_bundle.py --check-reuse
+      - name: Resolve configured repositories and refs
+        if: steps.reuse.outputs.reused != 'true'
+        id: sources
+        env:
+          SUITE_OWNER: ${{ github.repository_owner }}
+        run: python -I tools/build_cpp_suite.py resolve
+      - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          repository: ${{ steps.sources.outputs.common_repository }}
+          ref: ${{ steps.sources.outputs.common_ref }}
+          path: ${{ needs.plan.outputs.common_cpp_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          repository: ${{ steps.sources.outputs.inference_repository }}
+          ref: ${{ steps.sources.outputs.inference_ref }}
+          path: ${{ needs.plan.outputs.inference_cpp_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          repository: ${{ steps.sources.outputs.simulator_repository }}
+          ref: ${{ steps.sources.outputs.simulator_ref }}
+          path: ${{ needs.plan.outputs.simulator_cpp_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          repository: ${{ steps.sources.outputs.ea_repository }}
+          ref: ${{ steps.sources.outputs.ea_ref }}
+          path: ${{ needs.plan.outputs.ea_cpp_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          repository: ${{ steps.sources.outputs.indicator_repository }}
+          ref: ${{ steps.sources.outputs.indicator_ref }}
+          path: ${{ needs.plan.outputs.indicator_cpp_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ steps.sources.outputs.vcpkg_ref }}
+          path: cpp-deps/vcpkg
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          repository: lightgbm-org/LightGBM
+          ref: ${{ steps.sources.outputs.lightgbm_ref }}
+          submodules: recursive
+          path: cpp-deps/lightgbm
+          persist-credentials: false
+      - name: Prepare own component versions
+        if: steps.reuse.outputs.reused != 'true'
+        run: python -I tools/marketforge.py prepare --scope cpp
+      - name: Check Windows SDK headers before building dependencies
+        if: steps.reuse.outputs.reused != 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: cl /nologo /std:c++latest /EHsc /Zs /I${{ needs.plan.outputs.simulator_cpp_path }}/include cpp/fixtures/sdk_headers.cpp
       - name: Restore pinned Qt SDK
+        if: steps.reuse.outputs.reused != 'true'
         id: qt-cache
         uses: ./.github/actions/restore-native-cache
         with:
@@ -217,14 +258,16 @@ jobs:
           key: marketforge-qt-v1-${{ runner.os }}-${{ needs.plan.outputs.qt_version }}-qtbase-icu
           restore-keys: marketforge-qt-v1-${{ runner.os }}-${{ needs.plan.outputs.qt_version }}-qtbase-icu
       - name: Install Qt SDK or reuse restored SDK
+        if: steps.reuse.outputs.reused != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           MF_QT_CACHE: ${{ runner.temp }}/marketforge-qt
         run: python -I tools/qt_runtime.py install --cache "${{ runner.temp }}/marketforge-qt"
       - name: Check Qt runtime before component builds
-        if: runner.os == 'Linux'
+        if: steps.reuse.outputs.reused != 'true' && runner.os == 'Linux'
         run: python -I tools/qt_runtime.py check-linux --cache "${{ runner.temp }}/marketforge-qt"
       - name: Cache native dependency binaries
+        if: steps.reuse.outputs.reused != 'true'
         id: native-cache
         uses: ./.github/actions/restore-native-cache
         with:
@@ -235,6 +278,7 @@ jobs:
             mt5-native-v3-${{ runner.os }}-${{ hashFiles('cpp/vcpkg.json', 'cpp/triplets/**', 'suite.json') }}-
             mt5-native-v3-${{ runner.os }}-
       - name: Build, test, install separately and package
+        if: steps.reuse.outputs.reused != 'true'
         env:
           VCPKG_BINARY_SOURCES: 'clear;files,${{ runner.temp }}/mt5-vcpkg-cache,readwrite'
         run: python -I tools/build_cpp_suite.py build
@@ -251,7 +295,7 @@ jobs:
           path: ${{ runner.temp }}/marketforge-qt
           key: ${{ steps.qt-cache.outputs.cache-primary-key }}
       - name: Keep native packages and diagnostics
-        if: always()
+        if: always() && inputs.release_id == ''
         uses: actions/upload-artifact@v7
         with:
           name: marketforge-cpp-${{ matrix.os }}
@@ -261,3 +305,12 @@ jobs:
             cpp-validation/reports/**
             cpp-validation/packages/*
             cpp-deps/vcpkg/buildtrees/**/*.log
+      - name: Store validated native packages in draft
+        if: steps.reuse.outputs.reused != 'true' && success() && inputs.release_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_ASSET_NAME: marketforge-cpp-${{ matrix.os }}.zip
+        run: python -I tools/cpp_release_bundle.py

@@ -7,6 +7,9 @@ inputs:
   lock-artifact:
     default: ''
     description: Existing lock artifact from the same workflow run
+  local-lock:
+    default: 'false'
+    description: Use an already verified local lock
   token:
     required: true
     description: Read token for private source repositories
@@ -168,7 +171,7 @@ runs:
   using: composite
   steps:
     - uses: actions/download-artifact@v7
-      if: inputs.lock-artifact != ''
+      if: inputs.lock-artifact != '' && inputs.local-lock != 'true'
       with:
         name: ${{ inputs.lock-artifact }}
         path: .marketforge
@@ -178,9 +181,10 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
         MF_SUITE_TOKEN: ${{ github.token }}
         MF_MANIFEST: ${{ inputs.manifest }}
+        MF_LOCAL_LOCK: ${{ inputs.local-lock }}
         MF_LOCK_ARTIFACT: ${{ inputs.lock-artifact }}
       run: |
-        if [ -z "$MF_LOCK_ARTIFACT" ]; then
+        if [ "$MF_LOCAL_LOCK" != true ] && [ -z "$MF_LOCK_ARTIFACT" ]; then
           python -I tools/marketforge.py freeze --manifest "$MF_MANIFEST"
         else
           python -I tools/marketforge.py plan

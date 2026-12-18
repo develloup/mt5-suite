@@ -129,13 +129,21 @@ class MarketForgeTests(unittest.TestCase):
             self.assertEqual(len(mf.read(root/'complete/python-dependencies.json')),12)
             self.assertEqual(next(iter(mf.read(root/'complete/python-dependencies.json').values())),{'numpy':'2.0'})
             self.assertIn('suite.lock.json',mf.read(root/'complete/SHA256SUMS.json'))
+            mf.collect(lock, artifacts, root/'compact', copy_cells=False)
+            self.assertEqual(mf.read(root/'compact/summary.json'), mf.read(root/'complete/summary.json'))
+            self.assertEqual(mf.read(root/'compact/python-dependencies.json'), mf.read(root/'complete/python-dependencies.json'))
+            self.assertFalse((root/'compact'/names[0]).exists())
+            self.assertIn('suite.lock.json', mf.read(root/'compact/SHA256SUMS.json'))
+
 
     def test_no_automatic_runner_expense_and_reusable_children(self):
         workflows=ROOT/'.github/workflows'
         self.assertFalse((workflows/'cpp-build.yml').exists())
         for name in ['build-python.yml','build-cpp.yml','build-suite.yml']:
             text=(workflows/name).read_text()
-            self.assertIn('workflow_call:',text);self.assertIn('workflow_dispatch:',text)
+            self.assertIn('workflow_call:',text)
+            dispatch = (workflows/'build-cpp-standalone.yml').read_text() if name == 'build-cpp.yml' else text
+            self.assertIn('workflow_dispatch:',dispatch)
             self.assertNotIn('\n  push:',text);self.assertNotIn('\n  pull_request:',text)
             self.assertNotIn('common_ref:',text)
         self.assertIn('marketforge-candidates',(ROOT/'tools/marketforge.py').read_text())

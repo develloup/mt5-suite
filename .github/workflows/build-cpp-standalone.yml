@@ -1,0 +1,17 @@
+name: Build C++ (standalone)
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: MarketForge manifest path
+        default: suite.json
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    uses: ./.github/workflows/build-cpp.yml
+    with:
+      manifest: ${{ inputs.manifest }}
+    secrets: inherit

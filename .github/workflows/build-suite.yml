@@ -6,6 +6,17 @@ on:
         description: MarketForge manifest path
         default: suite.json
         type: string
+      artifact_backend:
+        description: Storage backend (github-release publishes a validated RC pre-release)
+        type: choice
+        options:
+          - github-actions
+          - github-release
+        default: github-actions
+      resume_release_id:
+        description: Existing draft ID (verified cell recovery)
+        type: string
+        default: ''
       record_candidate:
         description: Record immutable RC baseline after successful qualification
         type: boolean
@@ -22,6 +33,18 @@ on:
       source_commit:
         type: string
         default: ''
+      artifact_backend:
+        type: string
+        default: github-actions
+      stable_release_id:
+        type: string
+        default: ''
+      stable_version:
+        type: string
+        default: ''
+      stable_lock_digest:
+        type: string
+        default: ''
       lock_artifact:
         type: string
         default: ''
@@ -31,6 +54,9 @@ on:
       approved_run_id:
         type: string
         default: ''
+    outputs:
+      evidence_digest:
+        value: ${{ jobs.assemble-release.outputs.evidence_digest }}
     secrets:
       SUITE_READ_TOKEN:
         required: false
@@ -46,8 +72,94 @@ jobs:
     with:
       manifest: ${{ inputs.manifest || 'suite.json' }}
       source_commit: ${{ inputs.source_commit || github.sha }}
-  baseline:
+  preflight:
     needs: config
+    runs-on: ${{ needs.config.outputs.linux_runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+          persist-credentials: false
+      - name: Diagnose selected storage backend
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_ARTIFACT_BACKEND: ${{ inputs.artifact_backend || 'github-actions' }}
+        run: python -I tools/build_preflight.py
+  draft:
+    if: inputs.artifact_backend == 'github-release'
+    needs: [config, preflight]
+    runs-on: ${{ needs.config.outputs.linux_runner }}
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ inputs.stable_release_id || steps.create.outputs.release_id }}
+      lock_asset_digest: ${{ steps.store_lock.outputs.lock_asset_digest }}
+      version: ${{ steps.release_plan.outputs.version }}
+      source_commit: ${{ steps.release_plan.outputs.suite_commit }}
+      linux_runner: ${{ steps.release_plan.outputs.linux_runner }}
+      tool_python: ${{ steps.release_plan.outputs.tool_python }}
+      package_matrix: ${{ steps.release_plan.outputs.package_matrix }}
+      dsl_models_repository: ${{ steps.release_plan.outputs.dsl_models_repository }}
+      dsl_models_ref: ${{ steps.release_plan.outputs.dsl_models_ref }}
+      dsl_models_path: ${{ steps.release_plan.outputs.dsl_models_path }}
+      dsl_orchestrations_repository: ${{ steps.release_plan.outputs.dsl_orchestrations_repository }}
+      dsl_orchestrations_ref: ${{ steps.release_plan.outputs.dsl_orchestrations_ref }}
+      dsl_orchestrations_path: ${{ steps.release_plan.outputs.dsl_orchestrations_path }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.config.outputs.tool_python }}
+          architecture: x64
+      - id: create
+        if: inputs.stable_release_id == ''
+        name: Prepare RC draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_MANIFEST: ${{ inputs.manifest || 'suite.json' }}
+          MF_RECORD_CANDIDATE: ${{ inputs.record_candidate }}
+          MF_RESUME_RELEASE_ID: ${{ inputs.resume_release_id }}
+          MF_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python -I tools/prepare_rc_draft.py
+      - id: stable_lock
+        if: inputs.stable_release_id != ''
+        name: Fetch pinned stable promotion lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.stable_release_id }}
+          MF_VERSION: ${{ inputs.stable_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ inputs.stable_lock_digest }}
+        run: python -I tools/release_lock.py get
+      - id: restore_lock
+        if: inputs.stable_release_id == ''
+        name: Restore existing frozen baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.stable_release_id || steps.create.outputs.release_id }}
+          MF_VERSION: ${{ steps.create.outputs.version }}
+          MF_COMMIT: ${{ github.sha }}
+        run: python -I tools/release_lock.py restore
+      - id: release_plan
+        uses: ./.github/actions/prepare-suite
+        with:
+          manifest: ${{ inputs.manifest || 'suite.json' }}
+          local-lock: ${{ inputs.stable_release_id != '' || steps.restore_lock.outputs.restored == 'true' }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+      - id: store_lock
+        name: Store frozen baseline in draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.stable_release_id || steps.create.outputs.release_id }}
+          MF_VERSION: ${{ steps.release_plan.outputs.version }}
+          MF_COMMIT: ${{ steps.release_plan.outputs.suite_commit }}
+        run: python -I tools/release_lock.py put
+  baseline:
+    if: inputs.artifact_backend != 'github-release'
+    needs: [config, preflight]
     runs-on: ${{ needs.config.outputs.linux_runner }}
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -121,6 +233,20 @@ jobs:
       lock_artifact: marketforge-suite-lock
       source_commit: ${{ needs.baseline.outputs.source_commit }}
     secrets: inherit
+  python-release:
+    needs: draft
+    if: inputs.artifact_backend == 'github-release'
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/build-python.yml
+    with:
+      manifest: ${{ inputs.manifest || 'suite.json' }}
+      source_commit: ${{ needs.draft.outputs.source_commit }}
+      release_id: ${{ needs.draft.outputs.release_id }}
+      release_version: ${{ needs.draft.outputs.version }}
+      lock_asset_digest: ${{ needs.draft.outputs.lock_asset_digest }}
+    secrets: inherit
   cpp:
     needs: baseline
     uses: ./.github/workflows/build-cpp.yml
@@ -128,6 +254,20 @@ jobs:
       manifest: ${{ inputs.manifest || 'suite.json' }}
       lock_artifact: marketforge-suite-lock
       source_commit: ${{ needs.baseline.outputs.source_commit }}
+    secrets: inherit
+  cpp-release:
+    needs: draft
+    if: inputs.artifact_backend == 'github-release'
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/build-cpp.yml
+    with:
+      manifest: ${{ inputs.manifest || 'suite.json' }}
+      source_commit: ${{ needs.draft.outputs.source_commit }}
+      release_id: ${{ needs.draft.outputs.release_id }}
+      release_version: ${{ needs.draft.outputs.version }}
+      lock_asset_digest: ${{ needs.draft.outputs.lock_asset_digest }}
     secrets: inherit
   dsl:
     needs: [baseline, python]
@@ -191,6 +331,71 @@ jobs:
           if-no-files-found: warn
           path: dsl-python-runtime.json
 
+  dsl-release:
+    needs: [draft, python-release]
+    permissions:
+      contents: write
+    runs-on: ${{ needs.draft.outputs.linux_runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.draft.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.draft.outputs.tool_python }}
+          architecture: x64
+      - name: Retrieve locked release inputs
+        id: resume
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
+          MF_RUNNER: ${{ needs.draft.outputs.linux_runner }}
+        run: |
+          python -I tools/release_lock.py get
+          python -I tools/release_package_bundle.py fetch dsl
+      - uses: actions/checkout@v7
+        if: steps.resume.outputs.reused != 'true'
+        with:
+          repository: ${{ needs.draft.outputs.dsl_models_repository }}
+          ref: ${{ needs.draft.outputs.dsl_models_ref }}
+          path: ${{ needs.draft.outputs.dsl_models_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.resume.outputs.reused != 'true'
+        with:
+          repository: ${{ needs.draft.outputs.dsl_orchestrations_repository }}
+          ref: ${{ needs.draft.outputs.dsl_orchestrations_ref }}
+          path: ${{ needs.draft.outputs.dsl_orchestrations_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Install DSL compilers in a fresh offline runtime
+        if: steps.resume.outputs.reused != 'true'
+        shell: bash
+        run: |
+          python -I tools/install_dsl_runtime.py \
+            --artifact dsl-python \
+            --venv dsl-venv \
+            --provenance dsl-python-runtime.json \
+            --require-selection
+      - name: Validate locked DSL sources, build YAML and package release archive
+        if: steps.resume.outputs.reused != 'true'
+        run: dsl-venv/bin/python -I tools/run_dsl_release.py --lock .marketforge/lock.json --output-dir dsl-release --runtime-provenance dsl-python-runtime.json
+      - name: Store successful release outputs
+        if: steps.resume.outputs.reused != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
+          MF_RUNNER: ${{ needs.draft.outputs.linux_runner }}
+        run: python -I tools/release_package_bundle.py publish dsl
   packages:
     needs: [baseline, python, cpp]
     strategy:
@@ -234,6 +439,52 @@ jobs:
           path: |
             suite-packaging/dist/*
             suite-packaging/*.json
+  packages-release:
+    needs: [draft, python-release, cpp-release]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.draft.outputs.package_matrix) }}
+    permissions:
+      contents: write
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.draft.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.draft.outputs.tool_python }}
+          architecture: x64
+      - name: Retrieve locked release inputs
+        id: resume
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
+          MF_RUNNER: ${{ matrix.os }}
+        run: |
+          python -I tools/release_lock.py get
+          python -I tools/release_package_bundle.py fetch installer
+      - name: Check Windows installer and Python environment contracts
+        if: steps.resume.outputs.reused != 'true' && runner.os == 'Windows'
+        run: python -I -m unittest discover -s tests -p installer_integration.py -v
+      - name: Build installer from validated artifacts (no component rebuild)
+        if: steps.resume.outputs.reused != 'true'
+        run: python -I tools/package_suite.py --native package-input/native --python package-input/python --platform ${{ matrix.platform }} --output suite-packaging
+      - name: Store successful release outputs
+        if: steps.resume.outputs.reused != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
+          MF_RUNNER: ${{ matrix.os }}
+        run: python -I tools/release_package_bundle.py publish installer
   verify:
     needs: [baseline, packages]
     strategy:
@@ -273,6 +524,54 @@ jobs:
           path: installation-validation/**
           retention-days: ${{ needs.baseline.outputs.retention }}
           if-no-files-found: error
+  verify-release:
+    needs: [draft, packages-release]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.draft.outputs.package_matrix) }}
+    permissions:
+      contents: write
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.draft.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.draft.outputs.tool_python }}
+          architecture: x64
+      - name: Retrieve locked installer
+        id: resume
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
+          MF_RUNNER: ${{ matrix.os }}
+        run: |
+          python -I tools/release_lock.py get
+          python -I tools/release_assembly.py fetch
+      - name: Provide a disposable X11 desktop for installed GUI qualification
+        if: steps.resume.outputs.reused != 'true' && runner.os == 'Linux'
+        run: sudo -n apt-get install -y xvfb xauth
+      - name: Install, run, reinstall and uninstall the delivered package
+        if: steps.resume.outputs.reused != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -X utf8 -I tools/check_installation.py --execute --installers installer-input --output installation-validation
+      - name: Store successful installation evidence
+        if: steps.resume.outputs.reused != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
+          MF_RUNNER: ${{ matrix.os }}
+        run: python -I tools/release_assembly.py publish
   assemble:
     needs: [baseline, python, cpp, dsl, packages, verify]
     runs-on: ${{ needs.baseline.outputs.linux_runner }}
@@ -346,3 +645,56 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -I tools/artifact_storage.py --bundle suite-validation
+  assemble-release:
+    needs: [draft, python-release, cpp-release, dsl-release, packages-release, verify-release]
+    runs-on: ${{ needs.draft.outputs.linux_runner }}
+    permissions:
+      contents: write
+    outputs:
+      evidence_digest: ${{ steps.evidence.outputs.evidence_digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.draft.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.draft.outputs.tool_python }}
+          architecture: x64
+      - id: evidence
+        name: Validate release cells and store compact evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
+        run: |
+          python -I tools/release_lock.py get
+          python -I tools/release_assembly.py assemble
+  finalize-release:
+    needs: [draft, python-release, cpp-release, dsl-release, packages-release, verify-release, assemble-release]
+    if: ${{ success() && inputs.artifact_backend == 'github-release' && inputs.stable_release_id == '' }}
+    runs-on: ${{ needs.draft.outputs.linux_runner }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.draft.outputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.draft.outputs.tool_python }}
+          architecture: x64
+      - name: Publish complete RC pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
+          MF_EVIDENCE_DIGEST: ${{ needs.assemble-release.outputs.evidence_digest }}
+        run: |
+          python -I tools/release_lock.py get
+          python -I tools/finalize_rc.py

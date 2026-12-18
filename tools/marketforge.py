@@ -454,10 +454,7 @@ def verify_dsl_attestation(lock, folder):
                          Path(folder) / 'dsl-build-attestation.json')
 
 
-def collect(lock, artifacts, destination):
-    """Require every success cell and version report before assembling a Suite."""
-    artifacts, destination = Path(artifacts), Path(destination)
-    if destination.exists(): raise ValueError('Use a new Suite output directory')
+def expected_cells(lock):
     expected = ['marketforge-cpp-' + os_name for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])]
     expected += ['marketforge-python-' + os_name + '-' + py + '-' + profile
                  for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])
@@ -465,6 +462,14 @@ def collect(lock, artifacts, destination):
     expected += ['marketforge-dsl']
     expected += ['marketforge-installers-' + os_name for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])]
     expected += ['marketforge-validation-' + os_name for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])]
+    return expected
+
+
+def collect(lock, artifacts, destination, *, copy_cells=True):
+    """Validate all cells; optionally retain only compact evidence."""
+    artifacts, destination = Path(artifacts), Path(destination)
+    if destination.exists(): raise ValueError("Use a new Suite output directory")
+    expected = expected_cells(lock)
     inventories = {}
     native_provenance = {}
     for name in expected:
@@ -520,7 +525,8 @@ def collect(lock, artifacts, destination):
     destination.mkdir(parents=True)
     if "inference_backends" in lock:
         write(destination / "native-backend-provenance.json", native_provenance)
-    for name in expected: shutil.copytree(artifacts / name, destination / name)
+    if copy_cells:
+        for name in expected: shutil.copytree(artifacts / name, destination / name)
     write(destination / 'suite.lock.json', lock)
     write(destination / 'python-dependencies.json', inventories)
     write(destination / 'summary.json', {'success': True, 'version': lock['version'], 'lock_digest': digest(lock), 'cells': expected})

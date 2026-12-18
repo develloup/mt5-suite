@@ -350,7 +350,7 @@ def stage_assets(lock,bundle,output):
     return output
 
 
-def publish(api,repository,lock,output,body):
+def publish(api,repository,lock,output,body, *, build_store=None, build_snapshot=None):
     mf.validate(lock,locked=True)
     if mf.versions(lock['version'])['prerelease'] or not lock.get('promotion'):raise ValueError('Only a promoted stable baseline can be published')
     plan=mf.read(output/'release-assets.json')
@@ -364,7 +364,13 @@ def publish(api,repository,lock,output,body):
     if tag is not None and tag!=lock['suite_commit']:raise ValueError('Existing tag points to another commit')
     previous=api.get(f'repos/{repository}/releases/tags/{version}',missing=True)
     if previous and not previous['draft']:return verify_published(api,repository,previous,lock)
-    if previous and tag!=lock['suite_commit']:raise ValueError('Existing draft lacks the matching stable tag')
+    if build_store is not None:
+        build_store.check_release(write=True)
+        if previous and previous['id'] != build_store.release_id:raise ValueError('Different stable draft')
+        previous = build_store.check_release(write=True)
+        from finalize_rc import snapshot
+        if snapshot(build_store, build_snapshot) != build_snapshot:raise ValueError('Build assets changed')
+    if previous and build_store is None and tag!=lock['suite_commit']:raise ValueError('Existing draft lacks the matching stable tag')
     check_component_tags(api,repository,lock)
     if tag is None:
         annotated=api.post(f'repos/{repository}/git/tags',{'tag':version,'message':'MarketForge Suite '+version,
@@ -373,9 +379,9 @@ def publish(api,repository,lock,output,body):
     if previous is None:
         previous=api.post(f'repos/{repository}/releases',{'tag_name':version,'target_commitish':lock['suite_commit'],
                     'name':'MarketForge Suite '+version,'body':body,'draft':True,'prerelease':False})
-    else:api.patch(f'repos/{repository}/releases/{previous["id"]}',{'body':body,'name':'MarketForge Suite '+version})
+    elif build_store is None:api.patch(f'repos/{repository}/releases/{previous["id"]}',{'body':body,'name':'MarketForge Suite '+version})
     remote=release_assets(api,repository,previous['id']);remote_by_name={x['name']:x for x in remote}
-    if set(remote_by_name)-actual:raise ValueError('Existing draft has unexpected assets; review it before retrying')
+    if set(remote_by_name)-actual-set(build_snapshot or {}):raise ValueError('Existing draft has unexpected assets; review it before retrying')
     # A retry never destroys a different uploaded file. Missing files may be added.
     files={p.name:p for p in output.iterdir() if p.is_file()}
     for name,file in sorted(files.items()):
@@ -385,6 +391,19 @@ def publish(api,repository,lock,output,body):
                 raise ValueError('Draft asset differs from this build; it will not be overwritten: '+name)
         else:api.upload(repository,version,file)
     uploaded=release_assets(api,repository,previous['id'])
+    if build_store is not None:
+        rows = {x['name']: x for x in uploaded}
+        if set(rows) != actual | set(build_snapshot):raise ValueError('Unexpected staged assets')
+        for name, file in files.items():
+            row = rows[name]
+            if row.get('state') != 'uploaded' or row.get('digest') != 'sha256:'+mf.file_sha256(file) or row.get('size') != file.stat().st_size:
+                raise ValueError('Staged asset failed verification: '+name)
+        build_store.check_release(write=True)
+        for name, identity in build_snapshot.items():
+            row = rows[name]
+            if (row['id'], row['size'], row['digest']) != identity:raise ValueError('Build asset changed: '+name)
+        for identity in build_snapshot.values():api.delete_asset(repository,identity[0])
+        uploaded=release_assets(api,repository,previous['id'])
     if {x['name'] for x in uploaded}!=actual:raise ValueError('Release upload is incomplete; draft retained')
     for asset in uploaded:
         file=files[asset['name']]
@@ -393,7 +412,7 @@ def publish(api,repository,lock,output,body):
     if peel_tag(api,repository,version)!=lock['suite_commit']:raise ValueError('Tag target changed during upload; draft retained')
     tag_components(api,repository,lock)
     if peel_tag(api,repository,version)!=lock['suite_commit']:raise ValueError('Suite tag changed during component tagging; draft retained')
-    result=api.patch(f'repos/{repository}/releases/{previous["id"]}',{'draft':False,'prerelease':False,'make_latest':'legacy'})
+    result=api.patch(f'repos/{repository}/releases/{previous["id"]}',{'draft':False,'prerelease':False,'make_latest':'legacy', **({'body':body,'name':'MarketForge Suite '+version} if build_store is not None else {})})
     return result['html_url']
 
 
