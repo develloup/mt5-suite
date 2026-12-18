@@ -42,6 +42,7 @@ class CppWorkflowTests(unittest.TestCase):
             shutil.copy2(ROOT / "cpp/vcpkg.json", root / "cpp/vcpkg.json")
             driver.mf.write(root / ".marketforge/lock.json", driver.mf.freeze(driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40))
             with patch.object(driver, "ROOT", root), patch.object(driver, "config", return_value=value), \
+                    patch.object(driver.shutil, "which", side_effect=lambda name: str(root / name)), \
                     patch.object(driver.subprocess, "run", side_effect=execute):
                 with self.assertRaisesRegex(RuntimeError, "Command failed [(]42[)]"):
                     driver.build()
@@ -49,6 +50,22 @@ class CppWorkflowTests(unittest.TestCase):
             self.assertEqual(len(timings), len(driver.KEYS) + 3)
             self.assertEqual(timings[-1]["returncode"], 42)
             self.assertTrue(all(row["seconds"] >= 0 for row in timings))
+
+    def test_missing_compiler_retains_failure_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            driver.mf.write(root / ".marketforge/lock.json", driver.mf.freeze(
+                driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40))
+            with patch.object(driver, "ROOT", root), patch.object(driver, "config", return_value=driver.config()), \
+                    patch.object(driver.shutil, "which", side_effect=["/mock/cc", None]), \
+                    patch.object(driver.subprocess, "run") as run, \
+                    patch.dict(os.environ, {"MF_USE_CCACHE": "0"}):
+                with self.assertRaisesRegex(ValueError, "Production compiler pair unavailable"):
+                    driver.build()
+                run.assert_not_called()
+            summary = json.loads((root / "cpp-validation/reports/summary.json").read_text())
+            self.assertFalse(summary["success"])
+            self.assertIn("Production compiler pair unavailable", summary["error"])
 
     @unittest.skipUnless(sys.platform == "linux" and all(shutil.which(tool) for tool in
                          ("cc", "cmake", "patchelf")), "Linux native packaging tools required")

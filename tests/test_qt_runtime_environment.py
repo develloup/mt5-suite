@@ -46,7 +46,7 @@ class QtRuntimeEnvironmentTests(unittest.TestCase):
                 name=Path(kwargs['cwd']).name
                 sha=value['dependencies'].get(name,value['sources'].get(name,{}).get('ref'))
                 return subprocess.CompletedProcess(args,0,stdout=sha+'\n')
-            with patch.object(driver,'ROOT',root),patch.object(driver,'config',return_value=value),patch.object(driver.sys,'platform','win32'),patch.dict(os.environ,{'MARKETFORGE_QT_ROOT':str(qt_root)}),patch.object(driver.subprocess,'run',side_effect=command):
+            with patch.object(driver,'ROOT',root),patch.object(driver,'config',return_value=value),patch.object(driver.sys,'platform','win32'),patch.dict(os.environ,{'MARKETFORGE_QT_ROOT':str(qt_root)}),patch.object(driver.shutil,'which',return_value=str(root/'cl.exe')),patch.object(driver.subprocess,'run',side_effect=command):
                 with self.assertRaisesRegex(RuntimeError,'Command failed [(]42[)]'):driver.build()
 
     def test_linux_policy_is_shared_by_runner_and_deb(self):

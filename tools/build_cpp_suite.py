@@ -167,7 +167,7 @@ def compiler_cache_options(windows):
 
 
 def configure_command(name, source, directory, prefix, dep_prefix, installed,
-                      vcpkg, qt_root, windows, options=()):
+                      vcpkg, qt_root, windows, options=(), compiler_pair=None):
     flags = "/O2 /UNDEBUG" if windows else "-O2 -UNDEBUG"
     triplet = "mt5-x64-windows" if windows else "mt5-x64-linux"
     preset = production_preset(windows)
@@ -183,7 +183,8 @@ def configure_command(name, source, directory, prefix, dep_prefix, installed,
             "-DVCPKG_MANIFEST_MODE=OFF", "-DBUILD_TESTING=ON",
             "-DCMAKE_INSTALL_RPATH=$ORIGIN;$ORIGIN/../lib",
             "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF", "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF",
-            *([] if windows else [f"-DCMAKE_C_COMPILER={os.environ.get('CC', 'gcc-14')}", f"-DCMAKE_CXX_COMPILER={os.environ.get('CXX', 'g++-14')}"]),
+            *([f"-DCMAKE_C_COMPILER={compiler_pair[0]}", f"-DCMAKE_CXX_COMPILER={compiler_pair[1]}"] if compiler_pair else
+              ([] if windows else [f"-DCMAKE_C_COMPILER={os.environ.get('CC', 'gcc-14')}", f"-DCMAKE_CXX_COMPILER={os.environ.get('CXX', 'g++-14')}"])),
             *([f"-DCMAKE_PROJECT_INCLUDE={ROOT / 'tools/cmake/MarketForgeVersion.cmake'}",
                f"-DMARKETFORGE_BUILD_INFO={source / '.marketforge/build-info.json'}",
                "-DMARKETFORGE_SDK_SYMBOLS=ON"]
@@ -269,10 +270,6 @@ def build():
     qt_hint=os.environ.get('MARKETFORGE_QT_ROOT')
     environment=native_environment(prefix,dep_prefix,Path(qt_hint) if qt_hint else None,windows)
     environment["MT5_SDK_ROOT"] = str(output)
-    if not windows:
-        environment.update(CC=os.environ.get("CC", "gcc-14"), CXX=os.environ.get("CXX", "g++-14"))
-
-
     def run(command, cwd=ROOT, capture=False, env=None, timeout=None):
         command = [str(item) for item in command]
         started = time.monotonic()
@@ -293,6 +290,14 @@ def build():
                 (reports / "command-timings.json").write_text(json.dumps(timings, indent=2), encoding="utf-8")
                 stream.write(f"\nElapsed: {seconds:.3f} seconds\n")
         if result.returncode:
+            if any(str(item).endswith("check_cpp_sdk.py") for item in command):
+                for row in json.loads((reports / "sdk-preflight/sdk-preflight.json").read_text(encoding="utf-8")) if (reports / "sdk-preflight/sdk-preflight.json").is_file() else []:
+                    if row["ok"]:
+                        continue
+                    probe = reports / "sdk-preflight" / row["log"]
+                    diagnostics = probe.read_text(encoding="utf-8")
+                    if diagnostics:
+                        print(f"--- {row['case']} ({probe.name}) ---\n{diagnostics}", flush=True)
             tail = "\n".join(log.read_text(encoding="utf-8").splitlines()[-45:])
             raise RuntimeError(f"Command failed ({result.returncode}); {log}\n{tail}")
         return result.stdout.strip() if capture else None
@@ -300,8 +305,12 @@ def build():
     def configure(name, source, options=(), env=None):
         directory = output / "build" / name
         run(configure_command(name, source, directory, prefix, dep_prefix, installed,
-                              vcpkg, qt_hint or "", windows, options), cwd=source, env=env)
-        summary["compilers"][name] = compiler_identity(directory, windows)
+                              vcpkg, qt_hint or "", windows, options, compiler_pair=pair), cwd=source, env=env)
+        identity = compiler_identity(directory, windows)
+        if (not Path(identity["compiler"]).samefile(pair[1]) or
+                identity["compiler_version"] != expected_compiler["compiler_version"]):
+            raise ValueError(f"{name}: selected compiler differs from production pair: {identity}")
+        summary["compilers"][name] = identity
         shutil.copyfile(directory / "CMakeCache.txt", reports / f"{name}-CMakeCache.txt")
         return directory
 
@@ -322,6 +331,12 @@ def build():
         return directory
 
     try:
+        pair = tuple(shutil.which(os.environ.get(key, default)) for key, default in
+                     zip(("CC", "CXX"), ("cl", "cl") if windows else ("gcc-14", "g++-14")))
+        if not all(pair):
+            raise ValueError(f"Production compiler pair unavailable: {pair}")
+        environment.update(CC=pair[0], CXX=pair[1])
+        print(f"Production compiler pair: {pair}", flush=True)
         resolved = {"suite": value, "resolved_commits": {}}
         for name, source in {**sources, "vcpkg": vcpkg, "lightgbm": lightgbm}.items():
             sha = run(["git", "rev-parse", "HEAD"], cwd=source, capture=True)
@@ -333,6 +348,16 @@ def build():
         if json.loads((ROOT / "cpp/vcpkg.json").read_text())["builtin-baseline"] != value["dependencies"]["vcpkg"]:
             raise ValueError("vcpkg manifest baseline and checkout must match")
         run(["cmake", "--version"])
+        # Fail before vcpkg or any backend compilation if the selected pair
+        # cannot configure a C/C++ project with the production generator.
+        probe = output / "compiler-probe"
+        probe.mkdir()
+        (probe / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.28)\nproject(CompilerProbe LANGUAGES C CXX)\n",
+            encoding="utf-8")
+        run(["cmake", "-S", probe, "-B", probe / "build", "-G", "Ninja",
+             f"-DCMAKE_C_COMPILER={pair[0]}", f"-DCMAKE_CXX_COMPILER={pair[1]}"])
+        expected_compiler = compiler_identity(probe / "build", windows)
         qt_root = Path(os.environ.get("MARKETFORGE_QT_ROOT", ""))
         if not (qt_root / "lib/cmake/Qt6/Qt6Config.cmake").is_file():
             raise ValueError("Qt SDK missing: run tools/qt_runtime.py install --cache <directory> first")
@@ -351,7 +376,7 @@ def build():
         run([sys.executable, "-X", "utf8", "-I", ROOT / "tools/check_cpp_sdk.py",
              "--sdk-include", sources["simulator"] / "include",
              "--ea-source", sources["ea"] / "src",
-             "--compiler", "cl" if windows else environment["CXX"],
+             "--compiler", environment["CXX"],
              "--inference-include", sources["inference"] / "include",
              "--include", dep_prefix / "include", "--output", reports / "sdk-preflight"])
 
@@ -374,6 +399,12 @@ def build():
             if family != "lightgbm":
                 run([sys.executable, sources["inference"] / "tools/build_native_dependencies.py",
                      "--preset", preset, "--backend", family, "--jobs", "2"], cwd=sources["inference"])
+                if family == "xgboost":
+                    identity = compiler_identity(sources["inference"] / f"build-xgboost-{preset}" / "build", windows)
+                    if (not Path(identity["compiler"]).samefile(pair[1]) or
+                            identity["compiler_version"] != expected_compiler["compiler_version"]):
+                        raise ValueError(f"XGBoost compiler differs from production pair: {identity}")
+                    summary["compilers"]["xgboost"] = identity
                 provenance[family] = mf.read(sdk_root / "mt5-native-sdk.json")
             variant_dir = prefix / "inference" / family
             variants[family] = variant_dir
@@ -589,7 +620,7 @@ def build():
         relocated = output / "relocated SDK"
         sdk.rename(relocated)
         summary["sdk_verification"] = sdk_release.verify(relocated, output / "sdk-examples", runtime,
-            fixture_root, fixture_store, run, clean, windows, mf)
+            fixture_root, fixture_store, run, clean, windows, mf, compiler_pair=pair)
         relocated.rename(sdk)
         if windows:
             for family, path in staged.items():

@@ -76,6 +76,15 @@ class CppReleasePresetsTests(unittest.TestCase):
                         prefix, root/"deps", root/"installed", root/"vcpkg", root/"Qt", windows)
                     self.assertEqual(args[:3], ["cmake", "-G", "Ninja"])
 
+    def test_explicit_pair_overrides_presets_on_both_platforms(self):
+        root = Path('/example')
+        for windows in (False, True):
+            pair = ('selected-cc', 'selected-cxx')
+            args = driver.configure_command('inference-xgboost', root, root, root,
+                root, root, root, root, windows, compiler_pair=pair)
+            self.assertIn('-DCMAKE_C_COMPILER=selected-cc', args)
+            self.assertIn('-DCMAKE_CXX_COMPILER=selected-cxx', args)
+
     def test_compiler_identity_rejects_wrong_compiler_or_major(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

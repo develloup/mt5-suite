@@ -103,7 +103,7 @@ def symbols(runtime,sdk,build,windows,run):
             if not dst.is_file() or not dst.stat().st_size:raise ValueError('Missing debug symbols: '+str(file))
 
 
-def verify(root,work,runtime,fixture_root,fixture_store,run,clean,windows,mf):
+def verify(root,work,runtime,fixture_root,fixture_store,run,clean,windows,mf,compiler_pair=None):
     """Consume only the relocated SDK, not vcpkg or the producer build prefix."""
     source=work/'Examples source';work.mkdir()
     copy_tree(root/'examples',source)
@@ -119,6 +119,8 @@ def verify(root,work,runtime,fixture_root,fixture_store,run,clean,windows,mf):
         build=work/('build-'+family)
         env=base.copy()
         env['PATH']=os.pathsep.join(map(str,[root/'bin',root/'dependencies/bin',root/'inference'/family/'bin',base.get('PATH','')]))
+        if compiler_pair and not windows:
+            env.update(CC=compiler_pair[0], CXX=compiler_pair[1])
         run(['cmake','--preset',preset,'-B',build,'-DMARKETFORGE_INFERENCE_BACKEND='+family],cwd=source,env=env)
         run(['cmake','--build',build,'--config','Release','--parallel','2'],cwd=source,env=env)
         run(['ctest','--test-dir',build,'-C','Release','--output-on-failure','--no-tests=error'],cwd=source,env=env)
