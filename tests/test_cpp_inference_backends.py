@@ -90,6 +90,30 @@ class BackendTests(unittest.TestCase):
                 self.assertEqual(env["PATH"], str(path.parent)+";system")
             self.assertFalse((runtime/"bin/mt5_inference.dll").exists())
 
+    def test_native_torch_excludes_python_bindings(self):
+        for windows in (False, True):
+            with self.subTest(windows=windows), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                folder = "bin" if windows else "lib"
+                native = root / "native"
+                variant = root / "variant"
+                (native / folder).mkdir(parents=True)
+                (variant / folder).mkdir(parents=True)
+                runtime = root / "runtime"
+                target = mf.inference_paths(runtime, {"inference_backends": {}}, windows)["pytorch"]
+                (variant / folder / target.name).touch()
+                names = ("torch.dll", "torch_python.dll") if windows else ("libtorch.so", "libtorch_python.so.2")
+                for name in names:
+                    (native / folder / name).touch()
+                commands = []
+                def run(command, **kwargs):
+                    commands.append(command)
+                    return ""
+                driver.stage_inference(runtime, native, variant, "pytorch", windows, run)
+                self.assertTrue((target.parent / names[0]).exists())
+                self.assertFalse((target.parent / names[1]).exists())
+                self.assertNotIn(names[1], str(commands))
+
     def test_provenance_becomes_immutable_rc_baseline(self):
         value = lock()
         value["python_dependencies"] = {cell:{name:mf.versions(value["version"])["python"] for name in release.OWN_PYTHON}

@@ -27,6 +27,11 @@ def backend_environment(base, native, variant, windows):
     return env
 
 
+def python_torch_binding(name):
+    """Python extension libraries are not native LibTorch runtime roots."""
+    return bool(re.fullmatch(r"(?:lib)?torch_python(?:\.so(?:\..*)?|\.dll)", name, re.IGNORECASE))
+
+
 def stage_inference(runtime, native, variant, family, windows, run):
     target = mf.inference_paths(runtime, {"inference_backends": {}}, windows)[family]
     target.parent.mkdir(parents=True)
@@ -34,6 +39,8 @@ def stage_inference(runtime, native, variant, family, windows, run):
     shutil.copy2(source, target)
     for folder in ("bin", "lib", "lib64"):
         for library in sorted((native / folder).glob("*.dll" if windows else "*.so*")):
+            if family == "pytorch" and python_torch_binding(library.name):
+                continue
             if not library.is_file():
                 continue
             destination = target.parent / library.name
@@ -67,6 +74,8 @@ def stage_inference(runtime, native, variant, family, windows, run):
          "-DPRIVATE_RUNTIME_DIR=" + str(target.parent),
          "-DDESTINATION=" + str(target.parent), "-P", ROOT / "tools/package_cpp_runtime.cmake"],
         env={k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")})
+    if family == "pytorch" and any(python_torch_binding(p.name) for p in target.parent.iterdir()):
+        raise ValueError("Native PyTorch runtime unexpectedly depends on Python bindings")
     patch_runpaths()
     if not windows:
         for lib in target.parent.glob("*.so*"):
@@ -363,6 +372,12 @@ def build():
             raise ValueError("Qt SDK missing: run tools/qt_runtime.py install --cache <directory> first")
         if windows and not (qt_root/'bin/Qt6Core.dll').is_file():
             raise ValueError('Qt SDK incomplete: missing '+str(qt_root/'bin/Qt6Core.dll'))
+        # Vendor SDKs need no vcpkg or native compilation. Fail early on
+        # download errors and reuse the installed SDKs in the backend loop.
+        for family in ("catboost", "pytorch"):
+            run([sys.executable, sources["inference"] / "tools/build_native_dependencies.py",
+                 "--preset", preset, "--backend", family, "--jobs", "2"],
+                cwd=sources["inference"], env=environment)
         if windows:
             run(["cmd", "/c", str(vcpkg / "bootstrap-vcpkg.bat"), "-disableMetrics"])
         else:
@@ -397,9 +412,10 @@ def build():
         for family in mf.INFERENCE_FAMILIES:
             sdk_root = prefix / "native" / family
             if family != "lightgbm":
-                run([sys.executable, sources["inference"] / "tools/build_native_dependencies.py",
-                     "--preset", preset, "--backend", family, "--jobs", "2"], cwd=sources["inference"])
                 if family == "xgboost":
+                    run([sys.executable, sources["inference"] / "tools/build_native_dependencies.py",
+                         "--preset", preset, "--backend", family, "--jobs", "2"],
+                        cwd=sources["inference"], env=environment)
                     identity = compiler_identity(sources["inference"] / f"build-xgboost-{preset}" / "build", windows)
                     if (not Path(identity["compiler"]).samefile(pair[1]) or
                             identity["compiler_version"] != expected_compiler["compiler_version"]):
