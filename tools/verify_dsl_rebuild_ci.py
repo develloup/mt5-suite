@@ -33,16 +33,17 @@ def validate_release(lock_path: Path, published_dir: Path, tag: str, checkout_sh
         raise ValueError('checked-out release tag differs from pinned Suite commit')
     if not mf.REPO.fullmatch(repository):
         raise ValueError('invalid GitHub repository identity')
-    run = json.loads(run_metadata_path.read_text(encoding='utf-8'))
-    if not isinstance(run, dict) or run.get('conclusion') != 'success' or run.get('status') != 'completed':
-        raise ValueError('selected GitHub Actions run was not successful and complete')
-    repo = run.get('repository')
-    if not isinstance(repo, dict) or repo.get('full_name', '').lower() != repository.lower():
-        raise ValueError('selected Actions run belongs to a different repository')
-    if run.get('name') not in {'Build Suite', 'Release Suite'}:
-        raise ValueError('selected Actions run is not a Suite build/release workflow')
-    if not isinstance(run.get('id'), int) or run['id'] <= 0:
-        raise ValueError('invalid build run ID')
+    if run_metadata_path is not None:
+        run = json.loads(run_metadata_path.read_text(encoding='utf-8'))
+        if not isinstance(run, dict) or run.get('conclusion') != 'success' or run.get('status') != 'completed':
+            raise ValueError('selected GitHub Actions run was not successful and complete')
+        repo = run.get('repository')
+        if not isinstance(repo, dict) or repo.get('full_name', '').lower() != repository.lower():
+            raise ValueError('selected Actions run belongs to a different repository')
+        if run.get('name') not in {'Build Suite', 'Release Suite'}:
+            raise ValueError('selected Actions run is not a Suite build/release workflow')
+        if not isinstance(run.get('id'), int) or run['id'] <= 0:
+            raise ValueError('invalid build run ID')
     # The source run may be a release promotion started on an RC tooling commit;
     # its retained wheels are authoritative only if EVERY wheel hash matches the
     # P34 provenance.  No matching-by-version shortcut is permitted.
@@ -91,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--release-dir', type=Path, required=True)
     parser.add_argument('--release-tag', required=True)
     parser.add_argument('--checkout-sha', required=True)
-    parser.add_argument('--run-metadata', type=Path, required=True)
+    parser.add_argument('--run-metadata', type=Path)
     parser.add_argument('--repository', required=True)
     parser.add_argument('--wheelhouse', type=Path)
     parser.add_argument('--github-output', type=Path)

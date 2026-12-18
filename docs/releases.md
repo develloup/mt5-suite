@@ -234,3 +234,17 @@ after manual installer acceptance; then select `github-release` in Release Suite
 A rerun of Release Suite for an already verified stable release retries managed
 RC cleanup without rebuilding. An interruption during stable draft asset removal
 still requires manual recovery; do not delete the draft or RC evidence blindly.
+
+### P18: Release-only transport
+
+Build Suite and Release Suite now use Release assets exclusively. The old
+backend selector, trial-run approval inputs and Actions-artifact jobs are
+removed. Use Approve RC for manual acceptance. Standalone Python and C++ builds
+transfer only their frozen recipe via job outputs; binaries are not retained.
+Diagnostics remain in job logs. Native Actions caches are unchanged.
+
+New stable releases retain a versioned DSL wheelhouse ZIP, verified against the
+published runtime provenance and included in the release asset manifest.
+Rebuild Published DSL Release takes only the stable tag. Older releases without
+this asset cannot use the new offline rebuild path; they are not modified.
+Historical Actions-artifact helper scripts are not invoked by workflows.

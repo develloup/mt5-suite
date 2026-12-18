@@ -115,7 +115,7 @@ def wheel_contents(file):
 
 def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
     canonical=bundle/f'marketforge-python-{lock["build"]["linux_runner"]}-{lock["build"]["tool_python"]}-base'
-    wheels=sorted(canonical.rglob('*.whl'))
+    wheels=sorted((p for p in canonical.rglob('*.whl') if 'wheelhouse' not in p.relative_to(canonical).parts))
     if len(wheels)!=len(mf.PYTHON_COMPONENTS):raise ValueError('Canonical release Python cell must contain all own wheels')
     by_name={};reference={}
     for wheel in wheels:
@@ -132,7 +132,7 @@ def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
         for minor in lock['python']['supported_versions']:
             for profile in ('base','full'):
                 cell=f'marketforge-python-{runner}-{minor}-{profile}';folder=bundle/cell
-                found=list(folder.rglob('*.whl'))
+                found=[p for p in folder.rglob('*.whl') if 'wheelhouse' not in p.relative_to(folder).parts]
                 if {p.name for p in found}!=set(reference):raise ValueError('Python wheel set differs between cells: '+cell)
                 if any(wheel_contents(wheel)!=reference[wheel.name] for wheel in found):raise ValueError('Universal Python package content differs between cells: '+cell)
                 summary=mf.read(next(folder.rglob('summary.json')))

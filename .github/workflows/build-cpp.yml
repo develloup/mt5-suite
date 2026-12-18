@@ -6,9 +6,6 @@ on:
       manifest:
         type: string
         default: suite.json
-      lock_artifact:
-        type: string
-        default: ''
       source_commit:
         type: string
         default: ''
@@ -40,6 +37,7 @@ jobs:
       tool_python: ${{ steps.plan.outputs.tool_python }}
       qt_version: ${{ steps.plan.outputs.qt_version }}
       lock_digest: ${{ steps.plan.outputs.lock_digest }}
+      standalone_lock: ${{ steps.standalone.outputs.lock }}
       python_matrix: ${{ steps.plan.outputs.python_matrix }}
       cpp_matrix: ${{ steps.plan.outputs.cpp_matrix }}
       common_py_repository: ${{ steps.plan.outputs.common_py_repository }}
@@ -88,16 +86,13 @@ jobs:
         uses: ./.github/actions/prepare-suite
         with:
           manifest: ${{ inputs.manifest || 'suite.json' }}
-          lock-artifact: ${{ inputs.lock_artifact || '' }}
           local-lock: ${{ inputs.release_id != '' }}
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-      - uses: actions/upload-artifact@v7
+      - name: Pass standalone lock as a small job output
+        id: standalone
         if: inputs.release_id == ''
-        with:
-          name: marketforge-cpp-lock
-          path: .marketforge/lock.json
-          include-hidden-files: true
-          retention-days: ${{ steps.plan.outputs.retention }}
+        shell: bash
+        run: python -I tools/standalone_lock.py export
   cpp:
     needs: plan
     strategy:
@@ -119,11 +114,6 @@ jobs:
         with:
           python-version: ${{ needs.plan.outputs.tool_python }}
           architecture: x64
-      - uses: actions/download-artifact@v7
-        if: inputs.release_id == ''
-        with:
-          name: marketforge-cpp-lock
-          path: .marketforge
       - name: Fetch release baseline
         if: inputs.release_id != ''
         env:
@@ -133,6 +123,12 @@ jobs:
           MF_COMMIT: ${{ inputs.source_commit }}
           MF_LOCK_ASSET_DIGEST: ${{ inputs.lock_asset_digest }}
         run: python -I tools/release_lock.py get
+      - name: Restore standalone baseline
+        if: inputs.release_id == ''
+        env:
+          MF_STANDALONE_LOCK: ${{ needs.plan.outputs.standalone_lock }}
+          MF_LOCK_DIGEST: ${{ needs.plan.outputs.lock_digest }}
+        run: python -I tools/standalone_lock.py restore
       - name: Render locked build configuration
         run: python -I tools/marketforge.py plan
       - name: Test C++ workflow tools
@@ -294,17 +290,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/marketforge-qt
           key: ${{ steps.qt-cache.outputs.cache-primary-key }}
-      - name: Keep native packages and diagnostics
-        if: always() && inputs.release_id == ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: marketforge-cpp-${{ matrix.os }}
-          retention-days: ${{ inputs.lock_artifact && 3 || fromJSON(needs.plan.outputs.retention) }}
-          if-no-files-found: warn
-          path: |
-            cpp-validation/reports/**
-            cpp-validation/packages/*
-            cpp-deps/vcpkg/buildtrees/**/*.log
       - name: Store validated native packages in draft
         if: steps.reuse.outputs.reused != 'true' && success() && inputs.release_id != ''
         env:

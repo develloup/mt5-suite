@@ -6,19 +6,11 @@ on:
         description: Manifest of the successful RC to promote
         default: suite.json
         type: string
-      artifact_backend:
-        description: Stable build storage
-        type: choice
-        options: [github-actions, github-release]
-        default: github-actions
   workflow_call:
     inputs:
       manifest:
         type: string
         default: suite.json
-      artifact_backend:
-        type: string
-        default: github-actions
     secrets:
       SUITE_READ_TOKEN:
         required: false
@@ -67,7 +59,7 @@ jobs:
       - name: Diagnose selected storage backend
         env:
           GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
-          MF_ARTIFACT_BACKEND: ${{ inputs.artifact_backend || 'github-actions' }}
+          MF_ARTIFACT_BACKEND: github-release
         run: python -I tools/build_preflight.py
       - name: Promote the manifest RC to a pinned stable recipe
         id: promote
@@ -76,19 +68,12 @@ jobs:
           MF_MANIFEST: ${{ inputs.manifest || 'suite.json' }}
         run: python -I tools/release_suite.py prepare --manifest "$MF_MANIFEST"
       - id: stable
-        if: steps.promote.outputs.already_published != 'true' && inputs.artifact_backend == 'github-release'
+        if: steps.promote.outputs.already_published != 'true'
         env:
           GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
         run: python -I tools/prepare_stable_draft.py
-      - uses: actions/upload-artifact@v7
-        if: steps.promote.outputs.already_published != 'true' && inputs.artifact_backend != 'github-release'
-        with:
-          name: marketforge-promotion-lock
-          path: .marketforge/*.json
-          include-hidden-files: true
-          retention-days: ${{ steps.promote.outputs.retention }}
       - name: Retry cleanup of an already verified stable release
-        if: steps.promote.outputs.already_published == 'true' && inputs.artifact_backend == 'github-release'
+        if: steps.promote.outputs.already_published == 'true'
         env:
           GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
         run: python -I tools/publish_stable_draft.py --cleanup-only
@@ -106,58 +91,14 @@ jobs:
     uses: ./.github/workflows/build-suite.yml
     with:
       manifest: ${{ inputs.manifest || 'suite.json' }}
-      artifact_backend: ${{ inputs.artifact_backend || 'github-actions' }}
       stable_release_id: ${{ needs.prepare.outputs.release_id }}
       stable_version: ${{ needs.prepare.outputs.version }}
       stable_lock_digest: ${{ needs.prepare.outputs.lock_asset_digest }}
-      lock_artifact: ${{ inputs.artifact_backend != 'github-release' && 'marketforge-promotion-lock' || '' }}
       source_commit: ${{ needs.prepare.outputs.source_commit }}
     secrets:
       SUITE_READ_TOKEN: ${{ secrets.SUITE_READ_TOKEN }}
-  stage:
-    if: inputs.artifact_backend != 'github-release'
-    needs: [prepare, build]
-    runs-on: ${{ needs.prepare.outputs.linux_runner }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.source_commit }}
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ needs.prepare.outputs.tool_python }}
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-suite-${{ needs.prepare.outputs.version }}
-          path: release-input
-      - name: Verify stable rebuild, collect commits and prepare installable assets
-        env:
-          GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
-          MF_SOURCE_TOKEN: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-        run: python -I tools/release_suite.py stage --lock release-input/suite.lock.json --bundle release-input --output release-assets
-      - uses: actions/upload-artifact@v7
-        with:
-          name: marketforge-release-assets-${{ needs.prepare.outputs.version }}
-          path: release-assets/*
-          retention-days: ${{ needs.prepare.outputs.retention }}
-  publish:
-    needs: [prepare, stage]
-    runs-on: ${{ needs.prepare.outputs.linux_runner }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.source_commit }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-release-assets-${{ needs.prepare.outputs.version }}
-          path: release-assets
-      - name: Verify draft assets, tag Suite and locked modules, publish
-        env:
-          GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
-        run: python -I tools/release_suite.py publish --lock release-assets/suite.lock.json --output release-assets
   publish-release-backend:
-    if: inputs.artifact_backend == 'github-release' && needs.prepare.outputs.already_published != 'true'
+    if: needs.prepare.outputs.already_published != 'true'
     needs: [prepare, build]
     runs-on: ${{ needs.prepare.outputs.linux_runner }}
     steps:

@@ -8,14 +8,11 @@ from artifact_store import GitHubTransport
 
 
 def check(repository, backend, api):
-    if backend not in ('github-actions', 'github-release'):
+    if backend != 'github-release':
         raise ValueError('Unknown artifact backend: ' + backend)
     api.request('repos/' + repository)
-    if backend == 'github-release':
-        api.request('repos/' + repository + '/releases?per_page=1')
-        return 'Release API readable; write access is checked by draft creation. Actions artifact quota is not used.'
-    api.request('repos/' + repository + '/actions/artifacts?per_page=1')
-    return 'Actions artifact API readable; billing quota cannot be inferred from this API. Check account billing if uploads fail.'
+    api.request('repos/' + repository + '/releases?per_page=1')
+    return 'Release API readable; write access is checked by draft creation. Actions artifact quota is not used.'
 
 
 if __name__ == '__main__':

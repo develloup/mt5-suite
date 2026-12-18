@@ -111,7 +111,7 @@ class OfflineDslRuntimeP32(unittest.TestCase):
         python = (ROOT / '.github/workflows/build-python.yml').read_text(encoding='utf-8')
         suite = (ROOT / '.github/workflows/build-suite.yml').read_text(encoding='utf-8')
         self.assertIn('args+=(--keep-wheelhouse)', python)
-        self.assertIn('validation/run/wheelhouse/*.whl', python)
+        self.assertIn('tools/python_release_bundle.py', python)
         self.assertIn('tools/install_dsl_runtime.py', suite)
         self.assertIn('dsl-venv/bin/python -I tools/run_dsl_release.py', suite)
         self.assertNotIn('dsl-requirements.txt', suite)

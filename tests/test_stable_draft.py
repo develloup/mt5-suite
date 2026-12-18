@@ -27,6 +27,6 @@ class StableDraftTests(unittest.TestCase):
         release = (ROOT / '.github/workflows/release-suite.yml').read_text()
         build = (ROOT / '.github/workflows/build-suite.yml').read_text()
         self.assertIn('stable_release_id: ${{ needs.prepare.outputs.release_id }}', release)
-        self.assertIn("if: inputs.artifact_backend != 'github-release'\n    needs: [prepare, build]", release)
+        self.assertNotIn('actions/upload-artifact', release)
         self.assertIn("&& inputs.stable_release_id == ''", build)
         self.assertIn('MF_LOCK_ASSET_DIGEST: ${{ inputs.stable_lock_digest }}', build)

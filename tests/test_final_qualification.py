@@ -144,8 +144,8 @@ class FinalQualificationTests(unittest.TestCase):
 
     def test_build_suite_candidate_recording_is_explicit(self):
         workflow=(ROOT/'.github/workflows/build-suite.yml').read_text()
-        self.assertIn("if: inputs.record_candidate && contains(needs.baseline.outputs.version, '-rc')",workflow)
-        self.assertIn('record_candidate:\n        description:',workflow)
+        self.assertNotIn('record_candidate', workflow)
+        self.assertIn('MF_ACCEPTED:', (ROOT/'.github/workflows/approve-rc.yml').read_text())
         self.assertEqual(workflow.split('jobs:',1)[0].count('    secrets:'),1)
 
 

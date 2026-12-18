@@ -6,23 +6,8 @@ on:
         description: MarketForge manifest path
         default: suite.json
         type: string
-      artifact_backend:
-        description: Storage backend (github-release publishes a validated RC pre-release)
-        type: choice
-        options:
-          - github-actions
-          - github-release
-        default: github-actions
       resume_release_id:
         description: Existing draft ID (verified cell recovery)
-        type: string
-        default: ''
-      record_candidate:
-        description: Record immutable RC baseline after successful qualification
-        type: boolean
-        default: false
-      approved_run_id:
-        description: Successful trial Build Suite run ID (required to record RC)
         type: string
         default: ''
   workflow_call:
@@ -33,9 +18,6 @@ on:
       source_commit:
         type: string
         default: ''
-      artifact_backend:
-        type: string
-        default: github-actions
       stable_release_id:
         type: string
         default: ''
@@ -43,15 +25,6 @@ on:
         type: string
         default: ''
       stable_lock_digest:
-        type: string
-        default: ''
-      lock_artifact:
-        type: string
-        default: ''
-      record_candidate:
-        type: boolean
-        default: false
-      approved_run_id:
         type: string
         default: ''
     outputs:
@@ -83,10 +56,9 @@ jobs:
       - name: Diagnose selected storage backend
         env:
           GH_TOKEN: ${{ github.token }}
-          MF_ARTIFACT_BACKEND: ${{ inputs.artifact_backend || 'github-actions' }}
+          MF_ARTIFACT_BACKEND: github-release
         run: python -I tools/build_preflight.py
   draft:
-    if: inputs.artifact_backend == 'github-release'
     needs: [config, preflight]
     runs-on: ${{ needs.config.outputs.linux_runner }}
     permissions:
@@ -120,7 +92,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MF_MANIFEST: ${{ inputs.manifest || 'suite.json' }}
-          MF_RECORD_CANDIDATE: ${{ inputs.record_candidate }}
+          MF_RECORD_CANDIDATE: "false"
           MF_RESUME_RELEASE_ID: ${{ inputs.resume_release_id }}
           MF_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: python -I tools/prepare_rc_draft.py
@@ -157,85 +129,8 @@ jobs:
           MF_VERSION: ${{ steps.release_plan.outputs.version }}
           MF_COMMIT: ${{ steps.release_plan.outputs.suite_commit }}
         run: python -I tools/release_lock.py put
-  baseline:
-    if: inputs.artifact_backend != 'github-release'
-    needs: [config, preflight]
-    runs-on: ${{ needs.config.outputs.linux_runner }}
-    outputs:
-      version: ${{ steps.plan.outputs.version }}
-      retention: ${{ steps.plan.outputs.retention }}
-      source_commit: ${{ steps.plan.outputs.suite_commit }}
-      tool_python: ${{ steps.plan.outputs.tool_python }}
-      package_matrix: ${{ steps.plan.outputs.package_matrix }}
-      dsl_models_repository: ${{ steps.plan.outputs.dsl_models_repository }}
-      dsl_models_ref: ${{ steps.plan.outputs.dsl_models_ref }}
-      dsl_models_path: ${{ steps.plan.outputs.dsl_models_path }}
-      dsl_orchestrations_repository: ${{ steps.plan.outputs.dsl_orchestrations_repository }}
-      dsl_orchestrations_ref: ${{ steps.plan.outputs.dsl_orchestrations_ref }}
-      dsl_orchestrations_path: ${{ steps.plan.outputs.dsl_orchestrations_path }}
-      common_py_repository: ${{ steps.plan.outputs.common_py_repository }}
-      common_py_ref: ${{ steps.plan.outputs.common_py_ref }}
-      common_py_path: ${{ steps.plan.outputs.common_py_path }}
-      pipeline_py_repository: ${{ steps.plan.outputs.pipeline_py_repository }}
-      pipeline_py_ref: ${{ steps.plan.outputs.pipeline_py_ref }}
-      pipeline_py_path: ${{ steps.plan.outputs.pipeline_py_path }}
-      orchestrator_py_repository: ${{ steps.plan.outputs.orchestrator_py_repository }}
-      orchestrator_py_ref: ${{ steps.plan.outputs.orchestrator_py_ref }}
-      orchestrator_py_path: ${{ steps.plan.outputs.orchestrator_py_path }}
-      linux_runner: ${{ steps.plan.outputs.linux_runner }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.source_commit || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ needs.config.outputs.tool_python }}
-          architecture: x64
-      - name: Local-contract checks before expensive builds
-        run: |
-          python -I -m unittest discover -s tests -v
-          python -I -m unittest discover -s tests -p installer_integration.py -v
-          python -I -m unittest discover -s tests -p release_integration.py -v
-      - id: plan
-        uses: ./.github/actions/prepare-suite
-        with:
-          manifest: ${{ inputs.manifest || 'suite.json' }}
-          lock-artifact: ${{ inputs.lock_artifact || '' }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-      - name: Check approved trial before expensive builds
-        if: inputs.record_candidate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APPROVED_RUN_ID: ${{ inputs.approved_run_id }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          python -I tools/rc_approval.py fetch --output approved-trial
-          python -I tools/rc_approval.py compare --approved approved-trial --lock .marketforge/lock.json
-      - uses: actions/upload-artifact@v7
-        if: inputs.record_candidate
-        with:
-          name: marketforge-approved-trial
-          path: approved-trial/*
-          if-no-files-found: error
-          retention-days: ${{ steps.plan.outputs.retention }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: marketforge-suite-lock
-          path: .marketforge/lock.json
-          include-hidden-files: true
-          retention-days: ${{ steps.plan.outputs.retention }}
-  python:
-    needs: baseline
-    uses: ./.github/workflows/build-python.yml
-    with:
-      manifest: ${{ inputs.manifest || 'suite.json' }}
-      lock_artifact: marketforge-suite-lock
-      source_commit: ${{ needs.baseline.outputs.source_commit }}
-    secrets: inherit
   python-release:
     needs: draft
-    if: inputs.artifact_backend == 'github-release'
     permissions:
       contents: write
       actions: read
@@ -246,18 +141,9 @@ jobs:
       release_id: ${{ needs.draft.outputs.release_id }}
       release_version: ${{ needs.draft.outputs.version }}
       lock_asset_digest: ${{ needs.draft.outputs.lock_asset_digest }}
-    secrets: inherit
-  cpp:
-    needs: baseline
-    uses: ./.github/workflows/build-cpp.yml
-    with:
-      manifest: ${{ inputs.manifest || 'suite.json' }}
-      lock_artifact: marketforge-suite-lock
-      source_commit: ${{ needs.baseline.outputs.source_commit }}
     secrets: inherit
   cpp-release:
     needs: draft
-    if: inputs.artifact_backend == 'github-release'
     permissions:
       contents: write
       actions: read
@@ -269,68 +155,6 @@ jobs:
       release_version: ${{ needs.draft.outputs.version }}
       lock_asset_digest: ${{ needs.draft.outputs.lock_asset_digest }}
     secrets: inherit
-  dsl:
-    needs: [baseline, python]
-    runs-on: ${{ needs.baseline.outputs.linux_runner }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.baseline.outputs.source_commit }}
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ needs.baseline.outputs.tool_python }}
-          architecture: x64
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-suite-lock
-          path: .marketforge
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-python-${{ needs.baseline.outputs.linux_runner }}-${{ needs.baseline.outputs.tool_python }}-base
-          path: dsl-python
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ needs.baseline.outputs.dsl_models_repository }}
-          ref: ${{ needs.baseline.outputs.dsl_models_ref }}
-          path: ${{ needs.baseline.outputs.dsl_models_path }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ needs.baseline.outputs.dsl_orchestrations_repository }}
-          ref: ${{ needs.baseline.outputs.dsl_orchestrations_ref }}
-          path: ${{ needs.baseline.outputs.dsl_orchestrations_path }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-          persist-credentials: false
-      - name: Install DSL compilers in a fresh offline runtime
-        shell: bash
-        run: |
-          python -I tools/install_dsl_runtime.py \
-            --artifact dsl-python \
-            --venv dsl-venv \
-            --provenance dsl-python-runtime.json \
-            --require-selection
-      - name: Validate locked DSL sources, build YAML and package release archive
-        run: dsl-venv/bin/python -I tools/run_dsl_release.py --lock .marketforge/lock.json --output-dir dsl-release --runtime-provenance dsl-python-runtime.json
-      - name: Preserve DSL release configurations and diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: marketforge-dsl
-          retention-days: ${{ needs.baseline.outputs.retention }}
-          if-no-files-found: error
-          path: dsl-release/*
-      - name: Preserve validated compiler runtime provenance
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: marketforge-dsl-runtime
-          retention-days: ${{ needs.baseline.outputs.retention }}
-          if-no-files-found: warn
-          path: dsl-python-runtime.json
-
   dsl-release:
     needs: [draft, python-release]
     permissions:
@@ -396,49 +220,6 @@ jobs:
           MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
           MF_RUNNER: ${{ needs.draft.outputs.linux_runner }}
         run: python -I tools/release_package_bundle.py publish dsl
-  packages:
-    needs: [baseline, python, cpp]
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.baseline.outputs.package_matrix) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.source_commit || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ needs.baseline.outputs.tool_python }}
-          architecture: x64
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-suite-lock
-          path: .marketforge
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-cpp-${{ matrix.os }}
-          path: package-input/native
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: marketforge-python-${{ matrix.os }}-*
-          path: package-input/python
-      - name: Check Windows installer and Python environment contracts
-        if: runner.os == 'Windows'
-        run: python -I -m unittest discover -s tests -p installer_integration.py -v
-      - name: Build installer from validated artifacts (no component rebuild)
-        run: python -I tools/package_suite.py --native package-input/native --python package-input/python --platform ${{ matrix.platform }} --output suite-packaging
-      - name: Preserve installer and packaging reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: marketforge-installers-${{ matrix.os }}
-          retention-days: 7
-          if-no-files-found: warn
-          path: |
-            suite-packaging/dist/*
-            suite-packaging/*.json
   packages-release:
     needs: [draft, python-release, cpp-release]
     strategy:
@@ -485,45 +266,6 @@ jobs:
           MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
           MF_RUNNER: ${{ matrix.os }}
         run: python -I tools/release_package_bundle.py publish installer
-  verify:
-    needs: [baseline, packages]
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.baseline.outputs.package_matrix) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.baseline.outputs.source_commit }}
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ needs.baseline.outputs.tool_python }}
-          architecture: x64
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-suite-lock
-          path: .marketforge
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-installers-${{ matrix.os }}
-          path: installer-input
-      - name: Provide a disposable X11 desktop for installed GUI qualification
-        if: runner.os == 'Linux'
-        run: sudo -n apt-get install -y xvfb xauth
-      - name: Install, run, reinstall and uninstall the delivered package
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -X utf8 -I tools/check_installation.py --execute --installers installer-input --output installation-validation
-      - name: Preserve installation evidence even on failure
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: marketforge-validation-${{ matrix.os }}
-          path: installation-validation/**
-          retention-days: ${{ needs.baseline.outputs.retention }}
-          if-no-files-found: error
   verify-release:
     needs: [draft, packages-release]
     strategy:
@@ -572,79 +314,6 @@ jobs:
           MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
           MF_RUNNER: ${{ matrix.os }}
         run: python -I tools/release_assembly.py publish
-  assemble:
-    needs: [baseline, python, cpp, dsl, packages, verify]
-    runs-on: ${{ needs.baseline.outputs.linux_runner }}
-    permissions:
-      contents: write
-      actions: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.source_commit || github.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-suite-lock
-          path: .marketforge
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: marketforge-python-*
-          path: suite-artifacts
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: marketforge-cpp-*
-          path: suite-artifacts
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: marketforge-installers-*
-          path: suite-artifacts
-      - uses: actions/download-artifact@v7
-        with:
-          pattern: marketforge-validation-*
-          path: suite-artifacts
-      - uses: actions/download-artifact@v7
-        with:
-          name: marketforge-dsl
-          path: suite-artifacts/marketforge-dsl
-      - name: Verify completeness, version identity and combine packages
-        run: python -I tools/marketforge.py collect --artifacts suite-artifacts --output suite-validation
-      - uses: actions/download-artifact@v7
-        if: inputs.record_candidate
-        with:
-          name: marketforge-approved-trial
-          path: approved-trial
-      - name: Compare qualified dependencies with approved trial
-        if: inputs.record_candidate
-        run: python -I tools/rc_approval.py compare --approved approved-trial --lock .marketforge/lock.json --bundle suite-validation
-      - name: Preserve compact trial approval evidence
-        if: ${{ !inputs.record_candidate && !inputs.lock_artifact && contains(needs.baseline.outputs.version, '-rc') }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: marketforge-trial-approval
-          retention-days: ${{ needs.baseline.outputs.retention }}
-          if-no-files-found: error
-          path: |
-            suite-validation/suite.lock.json
-            suite-validation/python-dependencies.json
-            suite-validation/native-backend-provenance.json
-            suite-validation/summary.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: marketforge-suite-${{ needs.baseline.outputs.version }}
-          path: suite-validation/**
-          retention-days: ${{ needs.baseline.outputs.retention }}
-      - name: Retain successful RC baseline in Git
-        if: inputs.record_candidate && contains(needs.baseline.outputs.version, '-rc')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -I tools/marketforge.py record
-      - name: Report storage and remove redundant successful build artifacts
-        if: success()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -I tools/artifact_storage.py --bundle suite-validation
   assemble-release:
     needs: [draft, python-release, cpp-release, dsl-release, packages-release, verify-release]
     runs-on: ${{ needs.draft.outputs.linux_runner }}
@@ -674,7 +343,7 @@ jobs:
           python -I tools/release_assembly.py assemble
   finalize-release:
     needs: [draft, python-release, cpp-release, dsl-release, packages-release, verify-release, assemble-release]
-    if: ${{ success() && inputs.artifact_backend == 'github-release' && inputs.stable_release_id == '' }}
+    if: ${{ success() && inputs.stable_release_id == '' }}
     runs-on: ${{ needs.draft.outputs.linux_runner }}
     permissions:
       contents: write

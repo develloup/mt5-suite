@@ -122,8 +122,8 @@ class VerifyDslRebuildCiP36(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         workflow = (ROOT / '.github/workflows/rebuild-dsl-release.yml').read_text()
         for required in ('workflow_dispatch:', '--require-selection', 'verify_dsl_rebuild_ci.py',
-                         'rebuild_dsl_release.py', 'gh release download', 'gh run download',
-                         'actions/upload-artifact@v7'):
+                         'rebuild_dsl_release.py', 'gh release download', 'retain_dsl_wheelhouse.py',
+                         'GITHUB_STEP_SUMMARY'):
             self.assertIn(required, workflow)
         self.assertNotIn('pip install ', workflow)
 

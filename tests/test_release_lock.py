@@ -39,4 +39,4 @@ class ReleaseLockTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/build-suite.yml').read_text()
         self.assertIn('run: python -I tools/release_lock.py put', workflow)
         self.assertIn('lock_asset_digest: ${{ steps.store_lock.outputs.lock_asset_digest }}', workflow)
-        self.assertIn("if: inputs.artifact_backend != 'github-release'", workflow)
+        self.assertNotIn('actions/download-artifact', workflow)

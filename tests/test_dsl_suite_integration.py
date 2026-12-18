@@ -44,11 +44,11 @@ class DslSuiteP30(unittest.TestCase):
 
     def test_workflow_compiles_after_validated_wheels_and_gates_assembly(self):
         suite = (ROOT / '.github/workflows/build-suite.yml').read_text()
-        self.assertIn('needs: [baseline, python]', suite)
-        self.assertIn('marketforge-python-${{ needs.baseline.outputs.linux_runner }}-${{ needs.baseline.outputs.tool_python }}-base', suite)
+        self.assertIn('needs: [draft, python-release]', suite)
+        self.assertIn('tools/release_package_bundle.py fetch dsl', suite)
         self.assertIn('python -I tools/run_dsl_release.py', suite)
-        self.assertIn('needs: [baseline, python, cpp, dsl, packages, verify]', suite)
-        self.assertIn('name: marketforge-dsl', suite)
+        self.assertIn('needs: [draft, python-release, cpp-release, dsl-release, packages-release, verify-release]', suite)
+        self.assertIn('tools/release_package_bundle.py publish dsl', suite)
 
     def test_locked_checkout_detects_wrong_commit(self):
         import sys

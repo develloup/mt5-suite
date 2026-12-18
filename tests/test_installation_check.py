@@ -45,7 +45,7 @@ class RunnerAndInstallationTests(unittest.TestCase):
             self.assertIn('uses: ./.github/workflows/read-suite.yml',text)
             self.assertIn('needs.config.outputs.linux_runner',text)
         suite=(ROOT/'.github/workflows/build-suite.yml').read_text()
-        self.assertIn('needs: [baseline, python, cpp, dsl, packages, verify]',suite)
+        self.assertIn('needs: [draft, python-release, cpp-release, dsl-release, packages-release, verify-release]',suite)
         self.assertNotIn('pull_request:',suite)
 
     def test_upgrade_contract_rejects_rc_same_and_future_versions(self):

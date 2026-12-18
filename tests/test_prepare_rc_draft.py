@@ -33,7 +33,7 @@ class PrepareDraftTests(unittest.TestCase):
 
     def test_workflow_gates_build(self):
         workflow = (ROOT / '.github/workflows/build-suite.yml').read_text()
-        self.assertIn("if: inputs.artifact_backend == 'github-release'", workflow)
-        self.assertIn("if: inputs.artifact_backend != 'github-release'", workflow)
-        self.assertIn('default: github-actions', workflow)
+        self.assertIn('MF_ARTIFACT_BACKEND: github-release', workflow)
+        self.assertNotIn('github-actions', workflow)
+        self.assertNotIn('artifact_backend:', workflow)
         self.assertIn('run: python -I tools/prepare_rc_draft.py', workflow)

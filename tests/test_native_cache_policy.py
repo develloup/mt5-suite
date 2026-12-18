@@ -125,10 +125,7 @@ class NativeCachePolicyTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/build-cpp.yml", standalone)
         self.assertNotIn("workflow_dispatch:", workflow)
         self.assertIn("permissions:\n  contents: read\n  actions: read", suite)
-        legacy = suite.split("\n  cpp:\n", 1)[1].split("\n  cpp-release:\n", 1)[0]
-        release = suite.split("\n  cpp-release:\n", 1)[1].split("\n  dsl:\n", 1)[0]
-        self.assertIn("uses: ./.github/workflows/build-cpp.yml", legacy)
-        self.assertNotIn("permissions:", legacy)
+        release = suite.split("\n  cpp-release:\n", 1)[1].split("\n  dsl-release:\n", 1)[0]
         self.assertIn("permissions:\n      contents: write\n      actions: read", release)
         self.assertIn("uses: ./.github/workflows/build-cpp.yml", release)
         self.assertIn("steps.native-cache.outputs.ready == 'true'", workflow)

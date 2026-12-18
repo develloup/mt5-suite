@@ -21,7 +21,7 @@ class PreflightTests(unittest.TestCase):
         api.request.assert_not_called()
         api.request.side_effect = RuntimeError('403')
         with self.assertRaises(RuntimeError):
-            preflight.check('owner/repo', 'github-actions', api)
+            preflight.check('owner/repo', 'github-release', api)
 
     def test_cleanup_refuses_draft_or_failed_verification(self):
         api = Mock()

@@ -65,6 +65,8 @@ def publish(store, lock_digest, api):
         rs.verify_build(candidate, lock, bundle)
         output = root/'release-assets'
         rs.stage_assets(lock, bundle, output)
+        from retain_dsl_wheelhouse import retain
+        retain(lock, bundle, output)
         notes.generate(api, rs.GitHub(os.environ.get('MF_SOURCE_TOKEN')), store.repository, lock, candidate, bundle, output)
         rs.publish(api, store.repository, lock, output, (output/'RELEASE_NOTES.md').read_text(encoding='utf-8'), build_store=store, build_snapshot=before)
         cleanup(api, store.repository, lock, api.get(store.endpoint))
