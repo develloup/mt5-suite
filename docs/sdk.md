@@ -10,7 +10,7 @@ The optional versioned SDK ZIP is separate from the normal MarketForge installat
 - Own release symbols: Windows PDBs, Linux compact DWARF line information in separate .debug files. Third-party debug libraries are not included.
 - Standalone examples and SDK setup scripts; no compiler/IDE is redistributed.
 
-## Linux (GCC 15 x64)
+## Linux (GCC 14 or 15 x64)
 
 Extract the SDK archive into a fresh directory. It is usable directly; set MARKETFORGE_SDK_ROOT to that directory. For an optional conventional system-wide SDK installation, run the supplied script from the extracted tree with sufficient permissions:
 
@@ -25,7 +25,7 @@ Copy the examples folder to a writable project directory and run:
     cmake --build --preset linux-gcc-release
     ctest --preset linux-gcc-release
 
-Use your installed version in the path. GCC 15, CMake >= 3.28 and Ninja must already be installed.
+Use your installed version in the path. GCC 14 or 15, CMake >= 3.28 and Ninja must already be installed.
 
 ## Windows (Visual Studio 2022 x64)
 

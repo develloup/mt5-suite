@@ -36,7 +36,7 @@ def measured_environment():
 def python_environment():
     from importlib.metadata import version
     return dict(measured_environment(), bootstrap_pip=version('pip'),
-                python_resume_schema=1)
+                python_resume_schema='1')
 
 
 def native_environment():
@@ -44,7 +44,7 @@ def native_environment():
     import subprocess
     windows = platform.system() == 'Windows'
     result = dict(measured_environment(), native_resume_schema='1')
-    commands = ('cl', 'link') if windows else ('gcc-15', 'g++-15')
+    commands = ('cl', 'link') if windows else (os.environ.get('CC', 'gcc-14'), os.environ.get('CXX', 'g++-14'))
     for command in (*commands, 'cmake', 'ninja'):
         executable = shutil.which(command)
         if not executable:

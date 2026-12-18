@@ -150,18 +150,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # Production presets require GCC 15, not the runner's default GCC.
-          # Ubuntu 24.04 images may need the toolchain repository.
-          if ! command -v g++-15 >/dev/null || ! command -v gcc-15 >/dev/null; then
-            if ! apt-cache show g++-15 >/dev/null 2>&1; then
-              sudo apt-get install -y software-properties-common
-              sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
-              sudo apt-get update
-            fi
-            sudo apt-get install -y gcc-15 g++-15
+          # Ubuntu 24.04 provides GCC 14 in its standard repositories.
+          # Prefer an already installed GCC 15 pair, otherwise use GCC 14.
+          major=14
+          if command -v gcc-15 >/dev/null && command -v g++-15 >/dev/null; then
+            major=15
+          elif ! command -v gcc-14 >/dev/null || ! command -v g++-14 >/dev/null; then
+            sudo apt-get install -y gcc-14 g++-14
           fi
-          gcc-15 --version
-          g++-15 --version
+          gcc-$major --version
+          g++-$major --version
+          echo "CC=gcc-$major" >> "$GITHUB_ENV"
+          echo "CXX=g++-$major" >> "$GITHUB_ENV"
           sudo apt-get install -y build-essential pkg-config autoconf automake libtool bison flex ninja-build patchelf libgl1-mesa-dev libegl1-mesa-dev
           python -I tools/qt_runtime.py install-linux-runtime
       - name: Build tools

@@ -173,7 +173,7 @@ def configure_command(name, source, directory, prefix, dep_prefix, installed,
             "-DVCPKG_MANIFEST_MODE=OFF", "-DBUILD_TESTING=ON",
             "-DCMAKE_INSTALL_RPATH=$ORIGIN;$ORIGIN/../lib",
             "-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF", "-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF",
-            *([] if windows else ["-DCMAKE_C_COMPILER=gcc-15", "-DCMAKE_CXX_COMPILER=g++-15"]),
+            *([] if windows else [f"-DCMAKE_C_COMPILER={os.environ.get('CC', 'gcc-14')}", f"-DCMAKE_CXX_COMPILER={os.environ.get('CXX', 'g++-14')}"]),
             *([f"-DCMAKE_PROJECT_INCLUDE={ROOT / 'tools/cmake/MarketForgeVersion.cmake'}",
                f"-DMARKETFORGE_BUILD_INFO={source / '.marketforge/build-info.json'}",
                "-DMARKETFORGE_SDK_SYMBOLS=ON"]
@@ -195,7 +195,7 @@ def compiler_identity(directory, windows):
     if windows:
         valid = fields["compiler_id"] == "MSVC"
     else:
-        valid = fields["compiler_id"] == "GNU" and fields["compiler_version"].split(".")[0] == "15"
+        valid = fields["compiler_id"] == "GNU" and int(fields["compiler_version"].split(".")[0]) >= 14
     if not valid:
         raise ValueError(f"Unexpected production compiler: {fields}")
     return fields
@@ -250,7 +250,7 @@ def build():
     environment=native_environment(prefix,dep_prefix,Path(qt_hint) if qt_hint else None,windows)
     environment["MT5_SDK_ROOT"] = str(output)
     if not windows:
-        environment.update(CC="gcc-15", CXX="g++-15")
+        environment.update(CC=os.environ.get("CC", "gcc-14"), CXX=os.environ.get("CXX", "g++-14"))
 
 
     def run(command, cwd=ROOT, capture=False, env=None, timeout=None):
@@ -331,7 +331,7 @@ def build():
         run([sys.executable, "-X", "utf8", "-I", ROOT / "tools/check_cpp_sdk.py",
              "--sdk-include", sources["simulator"] / "include",
              "--ea-source", sources["ea"] / "src",
-             "--compiler", "cl" if windows else "g++-15",
+             "--compiler", "cl" if windows else environment["CXX"],
              "--inference-include", sources["inference"] / "include",
              "--include", dep_prefix / "include", "--output", reports / "sdk-preflight"])
 
@@ -407,7 +407,7 @@ def build():
             shutil.copy2(path, runtime / "lib" / path.name, follow_symlinks=True)
         if not windows:
             for library, package in (("libstdc++.so.6", "libstdc++6"), ("libgcc_s.so.1", "libgcc-s1")):
-                compiler_lib = Path(run(["g++-15", "-print-file-name=" + library], capture=True))
+                compiler_lib = Path(run([environment["CXX"], "-print-file-name=" + library], capture=True))
                 if not compiler_lib.is_absolute() or not compiler_lib.is_file():
                     raise ValueError(f"GCC runtime library not found: {library}")
                 shutil.copy2(compiler_lib, runtime / "lib" / library, follow_symlinks=True)

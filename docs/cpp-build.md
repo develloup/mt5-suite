@@ -1,7 +1,7 @@
 # C++ CI: production presets and native program modules
 
 This workflow adds native builds alongside the existing Python workflow. It does
-not publish releases or build MQL5 EAs. Linux x64 (Ubuntu 24.04/GCC 15) and Windows
+not publish releases or build MQL5 EAs. Linux x64 (Ubuntu 24.04/GCC 14 or 15) and Windows
 x64 (Windows 2022/MSVC) are separate jobs; The Qt GUI is built and deployed; OpenCL and ONNX remain disabled
 for this build. P4 builds all four inference backends. LightGBM remains the end-to-end replay regression backend.
 
@@ -74,8 +74,7 @@ build directory, staging prefix, vcpkg/Qt package search paths and assertion
 flags, and uses that directory for build/CTest/install. The developer's
 `MT5_ROOT`, SDK directory and local build are not installation targets.
 The installed-package consumer and pinned LightGBM use the same toolchain
-without a component preset. GCC 15 is provisioned on the Linux runner (the
-Ubuntu toolchain repository is used if the runner has no matching packages).
+without a component preset. GCC 14 is provisioned from Ubuntu 24.04 repositories unless a GCC 15 pair is already installed.
 Actual CMake compiler ID/version is verified and recorded for every build;
 Clang is not a distributable compiler. The native cache generation is
 advanced to avoid reusing the old toolchain's baseline.
@@ -183,7 +182,7 @@ Archive hashing streams data rather than loading large LibTorch packages
 into memory.
 
 Linux targets Ubuntu 24.04 x64 and still needs compatible system glibc.
-The GCC 15 libstdc++/libgcc runtime libraries and distribution notices are
+The GCC 14 or 15 libstdc++/libgcc runtime libraries and distribution notices are
 staged privately with the package, not installed into the system library
 namespace. Clean-machine package validation remains a later installer gate. Windows runtime archives include the x64 CRT DLLs from the selected MSVC
 Redist directory; the installer remains per-user. SDK consumers must
@@ -207,4 +206,4 @@ A `.mqh` adapter and final installed-runtime discovery remain separate follow-up
 
 ## Developer SDK gate
 
-P7 builds independent examples from the relocated SDK, using Visual Studio x64 or GCC 15 and the installed CMake exports. Release assembly requires all four successful example/host replay records and the SDK archive SHA-256. See [SDK setup](sdk.md).
+P7 builds independent examples from the relocated SDK, using Visual Studio x64 or GCC 14 or 15 and the installed CMake exports. Release assembly requires all four successful example/host replay records and the SDK archive SHA-256. See [SDK setup](sdk.md).

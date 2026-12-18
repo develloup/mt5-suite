@@ -56,7 +56,7 @@ class CppReleasePresetsTests(unittest.TestCase):
                     self.assertEqual(args[:3], ["cmake", "--preset", preset])
                     self.assertIn(f"-DCMAKE_INSTALL_PREFIX={prefix}", args)
                     self.assertIn("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL", args)
-                    self.assertEqual("-DCMAKE_CXX_COMPILER=g++-15" in args, not windows)
+                    self.assertEqual("-DCMAKE_CXX_COMPILER=g++-14" in args, not windows)
                     self.assertIn(f"-DMARKETFORGE_BUILD_INFO={root/name/'.marketforge/build-info.json'}", args)
                 for name in ("lightgbm", "sdk-consumer"):
                     args = driver.configure_command(name, root/name, root/"build"/name,
@@ -69,7 +69,7 @@ class CppReleasePresetsTests(unittest.TestCase):
             file = root/"CMakeFiles/3.31.6/CMakeCXXCompiler.cmake"
             file.parent.mkdir(parents=True)
             for windows, compiler, version, ok in [
-                (False,"GNU","15.2.0",True), (False,"GNU","14.2.0",False),
+                (False,"GNU","15.2.0",True), (False,"GNU","14.2.0",True), (False,"GNU","13.3.0",False),
                 (False,"Clang","21.1.8",False), (True,"MSVC","19.44",True),
                 (True,"Clang","21.1.8",False),
             ]:

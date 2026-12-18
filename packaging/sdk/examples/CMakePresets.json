@@ -8,7 +8,6 @@
       "binaryDir": "${sourceDir}/out/linux-gcc-release",
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"},
       "cacheVariables": {
-        "CMAKE_CXX_COMPILER": "g++-15",
         "CMAKE_BUILD_TYPE": "Release",
         "MARKETFORGE_SDK_ROOT": "$env{MARKETFORGE_SDK_ROOT}"
       }
