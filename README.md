@@ -73,3 +73,11 @@ Read [DSL runtime and provenance](docs/dsl-runtime-and-provenance.md) and [DSL r
 Run **Build Suite** for trial release-candidate qualification (record_candidate=false). After successful hosted tests and visual acceptance, run it with record_candidate=true and approved_run_id set to the successful trial run ID to record the immutable candidate. Use **Release Suite** only for intended stable promotion. Installer validation includes fresh installation, reinstall and removal; an upgrade test is performed only when `verification.upgrade_from` identifies a previous release.
 
 See [Release lifecycle](docs/releases.md) and [Verification](docs/verification.md). A source lock fixes checked-out code, but byte-identical native binaries across changing hosted toolchains are not guaranteed; the DSL ZIP has a dedicated deterministic rebuild contract.
+
+### Optional external runtimes
+
+Component metadata may declare external tools under `tool.marketforge.external-runtime`.
+The frozen Suite lock retains these declarations. The installed Python setup `doctor`
+reports whether the declared commands are on PATH; it does not install or execute them
+or verify npm package availability. Python wheelhouses remain offline-installable, but
+external download tools and their packages are not bundled by this release.

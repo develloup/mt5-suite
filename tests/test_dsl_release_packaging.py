@@ -100,8 +100,11 @@ class PackageDslReleaseP30(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             stage = stage_fixture(root)
-            with self.assertRaisesRegex(pkg.PackagingError, "outside"):
-                pkg.package_release(stage, stage / "archive.zip")
+            for archive in (stage / "archive.zip", root / "stage" / ".." / "stage" / "archive.zip"):
+                with self.subTest(archive=archive):
+                    with self.assertRaisesRegex(pkg.PackagingError, "outside"):
+                        pkg.package_release(stage, archive)
+                    self.assertFalse(archive.exists())
 
     def test_cli_missing_input(self):
         with tempfile.TemporaryDirectory() as tmp:

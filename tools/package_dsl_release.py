@@ -51,7 +51,7 @@ def _actual_files(stage: Path) -> dict[str, Path]:
 
 
 def package_release(stage: Path, archive: Path) -> str:
-    stage, archive = stage.resolve(), archive.absolute()
+    stage, archive = stage.resolve(), archive.resolve()
     if not stage.is_dir():
         raise PackagingError(f"missing stage directory: {stage}")
     if archive.exists():

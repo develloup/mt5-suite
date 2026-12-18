@@ -203,6 +203,9 @@ def verify_rc_configuration(current,original,candidate):
         if 'commit' in entry and entry['commit']!=commit:
             raise ValueError('RC lock changed an explicitly pinned module SHA: '+key)
         entry['commit']=commit;entry.pop('ref',None)
+        if original['python'].get('profile_source') == 'component' and key in mf.PYTHON_COMPONENTS:
+            if 'python_metadata' in candidate['components'][key]:
+                entry['python_metadata'] = copy.deepcopy(candidate['components'][key]['python_metadata'])
     # DSL sources are immutable release inputs as well, not version-tagged
     # runtime components. Validate their pins against the original manifest.
     for key, entry in expected.get('dsl_sources', {}).items():

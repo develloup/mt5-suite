@@ -53,7 +53,7 @@ def prepare_python(source, info, all_names, supported):
         raise ValueError(f'{source}: dynamic project version needs an explicit adapter')
     normalize = lambda name: re.sub(r'[-_.]+', '-', name).lower()
     project['version'] = info['python_version']
-    project['requires-python'] = '>=' + supported[0] + ',<3.' + str(int(supported[-1].split('.')[1])+1)
+    # Preserve the component's declared Python compatibility.
     def requirement(text):
         match = re.match(r'\s*([A-Za-z0-9_.-]+)(\[[^]]+\])?', text)
         if not match or normalize(match[1]) not in all_names: return text
@@ -119,6 +119,11 @@ def prepare(lock, root, scope='all'):
                 'component': key, 'commit': actual, 'suite_commit': lock['suite_commit'], 'lock_digest': contract.digest(lock)}
         contract.write(source / '.marketforge/build-info.json', info)
         record = dict(info)
-        if entry['kind'] == 'python': record['metadata_hash'] = prepare_python(source, info, all_names, lock['python']['supported_versions'])
+        if entry['kind'] == 'python':
+            if lock['python'].get('profile_source') == 'component':
+                actual_metadata = contract.component_metadata((source / 'pyproject.toml').read_bytes(), contract.PYTHON_COMPONENTS[key], lock['python']['supported_versions'])
+                if actual_metadata != entry.get('python_metadata'):
+                    raise ValueError(key + ': source metadata differs from frozen baseline')
+            record['metadata_hash'] = prepare_python(source, info, all_names, lock['python']['supported_versions'])
         contract.write(marker, record); records.append(record)
     contract.write(root / '.marketforge/versions-prepared.json', {'version': lock['version'], 'components': records})

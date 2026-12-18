@@ -160,7 +160,7 @@ def python_payload(lock,artifacts,destination,platform):
                 if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*',name) or name in entry_points or name.startswith('marketforge-'):
                     raise ValueError('Duplicate/reserved/invalid Python CLI: '+name)
                 entry_points[name]=metadata['Name']
-        extras={profile:sorted(set(expected.get('extras',{}).get(profile,[])+(expected.get('windows_extras',{}).get(profile,[]) if platform=='windows' else []))) for profile in ('base','full')}
+        extras={profile:mf.selected_profile(expected,profile,platform=='windows',component=lock['python'].get('profile_source')=='component') for profile in ('base','full')}
         records.append({'file':wheel.name,'name':metadata['Name'],'sha256':sha(wheel),'component':component,'extras':extras})
         shutil.copy2(wheel,wheel_dir/wheel.name)
     if {x['component'] for x in records}!=set(mf.PYTHON_COMPONENTS) or len(records)!=len(mf.PYTHON_COMPONENTS):raise ValueError('Missing/duplicate own Python wheels')

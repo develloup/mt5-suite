@@ -29,6 +29,8 @@ def normalize(name):
 
 
 def selected_extras(project, profile):
+    if project.get("component_profiles"):
+        return ["full"] if profile == "full" else []
     return sorted(set(project.get("extras", {}).get(profile, []) +
                       (project.get("windows_extras", {}).get(profile, []) if os.name == "nt" else [])))
 

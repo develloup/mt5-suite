@@ -34,6 +34,7 @@ class MarketForgeTests(unittest.TestCase):
         # This is a fixed RC fixture, independent of the version being released.
         value=json.loads((ROOT/'suite.json').read_text());value['version']='v1.0.0-rc1'
         value['components'].pop('indicator_cpp',None);value.pop('promotion',None);value.pop('python_dependencies',None);value['verification']={'upgrade_from':None};value.pop('inference_backends',None);value.pop('runtime_layout',None)
+        value['python'].pop('profile_source', None)
         value['build'].update(linux_runner='ubuntu-24.04',windows_runner='windows-2022')
         value['python']['supported_versions']=['3.12','3.13','3.14'];value['build']['tool_python']='3.14'
         for entry in value['components'].values():entry.pop('commit',None);entry['ref']='main'
@@ -73,7 +74,7 @@ class MarketForgeTests(unittest.TestCase):
                 source=root/entry['path'];source.mkdir(parents=True)
                 if entry['kind']=='python':
                     name='mt5-'+key.replace('_','-')
-                    (source/'pyproject.toml').write_text('[build-system]\nrequires=["hatchling"]\nbuild-backend="hatchling.build"\n[project]\nname="'+name+'"\nversion="0.1.0"\ndependencies=["mt5-common-py>=0.1"]\n[project.scripts]\nprobe="app:main"\n')
+                    (source/'pyproject.toml').write_text('[build-system]\nrequires=["hatchling"]\nbuild-backend="hatchling.build"\n[project]\nname="'+name+'"\nversion="0.1.0"\nrequires-python=">=3.12"\ndependencies=["mt5-common-py>=0.1"]\n[project.scripts]\nprobe="app:main"\n')
                     (source/'app.py').write_text('def main():return 0\n')
                 else:(source/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.28)\n')
                 entry['commit']=commit(source)
@@ -82,7 +83,7 @@ class MarketForgeTests(unittest.TestCase):
             metadata=tomllib.loads((source/'pyproject.toml').read_text())
             self.assertEqual(metadata['project']['version'],'1.0.0rc1')
             self.assertEqual(metadata['project']['dependencies'],['mt5-common-py==1.0.0rc1'])
-            self.assertEqual(metadata['project']['requires-python'],'>=3.12,<3.15')
+            self.assertEqual(metadata['project']['requires-python'],'>=3.12')
             self.assertTrue(metadata['project']['scripts']['probe'].startswith('_marketforge_'))
             versioning.prepare(lock,root)  # Same baseline is idempotent.
             other=copy.deepcopy(lock);other['version']='v1.0.0-rc2'

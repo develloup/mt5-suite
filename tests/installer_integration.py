@@ -60,6 +60,7 @@ class InstallerTests(unittest.TestCase):
                     wheels=folder/'dist';wheels.mkdir(exist_ok=True)
                     with zipfile.ZipFile(wheels/(module+'-1.0.0rc1-py3-none-any.whl'),'w') as z:
                         for path,value in content.items():z.writestr(path,value)
+        lock['python'].pop('profile_source', None)
         # Fixture wheels deliberately contain no optional third-party packages.
         for entry in lock['components'].values():
             if entry['kind']=='python':entry['extras']={'base':[],'full':[]};entry['windows_extras']={}

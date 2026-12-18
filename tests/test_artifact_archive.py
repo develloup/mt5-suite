@@ -29,12 +29,18 @@ class ArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / 'bad.zip'
             out = Path(tmp) / 'out'
-            for name in ('../escape', '/absolute', 'C:/bad', 'a\\b'):
-                with zipfile.ZipFile(archive, 'w') as z:
-                    z.writestr(name, 'bad')
-                with self.assertRaises(ValueError):
-                    m.unpack(archive, out)
-                self.assertFalse(out.exists())
+            for name in ('../escape', '/absolute', 'C:/bad', 'a\\b', '//server/share', 'a/../b'):
+                with self.subTest(name=name):
+                    # ZipInfo normalizes native separators on Windows. Write a
+                    # raw ZIP member name instead, to test the actual input.
+                    entry = zipfile.ZipInfo('placeholder')
+                    entry.filename = name
+                    entry.orig_filename = name
+                    with zipfile.ZipFile(archive, 'w') as z:
+                        z.writestr(entry, 'bad')
+                    with self.assertRaisesRegex(ValueError, 'Unsafe archive entry'):
+                        m.unpack(archive, out)
+                    self.assertFalse(out.exists())
 
     def test_patterns(self):
         self.assertEqual(m.select_assets({'b.zip': 1, 'a.zip': 2, 'x.json': 3}, '*.zip'), ['a.zip', 'b.zip'])

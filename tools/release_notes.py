@@ -170,7 +170,7 @@ def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
                 marker+=' and (platform_machine == "AMD64" or platform_machine == "x86_64") and implementation_name == "cpython"'
                 for key,name in mf.PYTHON_COMPONENTS.items():
                     entry=lock['components'][key]
-                    extras=sorted(set(entry.get('extras',{}).get(profile,[])+(entry.get('windows_extras',{}).get(profile,[]) if windows else [])))
+                    extras=mf.selected_profile(entry,profile,windows,component=lock['python'].get('profile_source')=='component')
                     if not extras:continue
                     requirement=name+'['+','.join(extras)+']'
                     wheel=by_name[name];url=base_url+quote(wheel.name)+'#sha256='+mf.file_sha256(wheel)

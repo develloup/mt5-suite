@@ -45,12 +45,12 @@ class SuitePackagesTests(unittest.TestCase):
             for component,name in mf.PYTHON_COMPONENTS.items():
                 source=root/component;source.mkdir()
                 dependencies=['mt5-trading-models>=0.2.0','mt5-trading-pipeline>=0.1.0','PyYAML>=6.0.2'] if component=='orchestrator_py' else []
-                (source/'pyproject.toml').write_text('[build-system]\nrequires=["hatchling"]\nbuild-backend="hatchling.build"\n[project]\nname='+json.dumps(name)+'\nversion="0.2.0"\nrequires-python=">=3.14"\ndependencies='+json.dumps(dependencies)+'\n')
+                (source/'pyproject.toml').write_text('[build-system]\nrequires=["hatchling"]\nbuild-backend="hatchling.build"\n[project]\nname='+json.dumps(name)+'\nversion="0.2.0"\nrequires-python=">=3.12"\ndependencies='+json.dumps(dependencies)+'\n')
                 info={'python_version':'1.0.0rc2','component':component,'version':'v1.0.0-rc2'}
                 versioning.prepare_python(source,info,set(mf.PYTHON_COMPONENTS.values()),['3.12','3.13','3.14'])
                 metadata=tomllib.loads((source/'pyproject.toml').read_text())['project']
                 self.assertEqual(metadata['version'],'1.0.0rc2')
-                self.assertEqual(metadata['requires-python'],'>=3.12,<3.15')
+                self.assertEqual(metadata['requires-python'],'>=3.12')
                 if component=='orchestrator_py':
                     self.assertEqual(metadata['dependencies'],['mt5-trading-models==1.0.0rc2','mt5-trading-pipeline==1.0.0rc2','PyYAML>=6.0.2'])
 
@@ -73,3 +73,13 @@ class SuitePackagesTests(unittest.TestCase):
                         bootstrap.wheel_contract(root,{**config,'wheels':subset})
 
 if __name__=='__main__':unittest.main()
+
+
+def test_external_runtime_doctor(monkeypatch):
+    lock = {'components': {'example': {'python_metadata': {'external_runtime': {
+        'download': {'commands': ['node', 'npx'], 'package': 'example@1.0.0'}}}}}}
+    monkeypatch.setattr(bootstrap.shutil, 'which', lambda cmd: '/bin/node' if cmd == 'node' else None)
+    status = bootstrap.external_runtime_status(lock)['example/download']
+    assert status['commands'] == {'node': '/bin/node', 'npx': None}
+    assert not status['commands_available']
+    assert not status['package_verified']

@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -325,6 +326,12 @@ def validate(value, locked=False, *, historical_receipt=False):
             raise ValueError("Incomplete native backend platform provenance")
         for platform, records in evidence.items():
             validate_native_provenance(value, records, platform == "windows")
+    if value['python'].get('profile_source') not in (None, 'component'):
+        raise ValueError('Unknown Python profile source')
+    if value['python'].get('profile_source') == 'component':
+        for key in PYTHON_COMPONENTS:
+            if {'extras', 'windows_extras'} & value['components'][key].keys():
+                raise ValueError('Component-owned profiles cannot declare Suite extras: ' + key)
     supported = value['python']['supported_versions']
     if not supported or any(not isinstance(v, str) or not re.fullmatch(r'3\.(1[2-9]|[2-9][0-9])', v) for v in supported):
         raise ValueError('Python supported_versions must be strings, starting at 3.12')
@@ -357,7 +364,76 @@ def validate(value, locked=False, *, historical_receipt=False):
     return value
 
 
-def freeze(value, suite_commit, resolver):
+def component_metadata(raw, name, supported):
+    """Validate static PEP 621 metadata from the pinned source commit."""
+    try:
+        from packaging.specifiers import SpecifierSet
+        from packaging.requirements import Requirement
+    except ImportError:
+        from pip._vendor.packaging.specifiers import SpecifierSet
+        from pip._vendor.packaging.requirements import Requirement
+    # Git checkout may translate LF to CRLF on Windows.
+    raw = raw.replace(b'\r\n', b'\n')
+    document = tomllib.loads(raw.decode('utf-8'))
+    project = document['project']
+    if project.get('name') != name:
+        raise ValueError(f'{name}: unexpected distribution name')
+    if set(project.get('dynamic', [])) & {'requires-python', 'dependencies', 'optional-dependencies'}:
+        raise ValueError(f'{name}: dynamic dependency metadata is unsupported')
+    requirement = project.get('requires-python')
+    if not requirement:
+        raise ValueError(f'{name}: missing requires-python')
+    spec = SpecifierSet(requirement)
+    unsupported = [v for v in supported if not spec.contains(v + '.0', prereleases=True)]
+    if unsupported:
+        raise ValueError(f'{name}: {requirement} does not support {unsupported}')
+    extras = project.get('optional-dependencies', {})
+    if 'full' not in extras:
+        raise ValueError(f'{name}: missing component full extra')
+    for text in [*project.get('dependencies', []), *(r for group in extras.values() for r in group)]:
+        Requirement(text)
+    runtimes = document.get('tool', {}).get('marketforge', {}).get('external-runtime', {})
+    if not isinstance(runtimes, dict):
+        raise ValueError(f'{name}: invalid external runtime metadata')
+    for key, runtime in runtimes.items():
+        if (not re.fullmatch(r'[a-z0-9-]+', key) or not isinstance(runtime, dict)
+                or set(runtime) != {'commands', 'package'}
+                or not isinstance(runtime['commands'], list) or not runtime['commands']
+                or any(not isinstance(cmd, str) or not re.fullmatch(r'[a-zA-Z0-9_-]+', cmd)
+                       for cmd in runtime['commands'])
+                or not isinstance(runtime['package'], str) or not runtime['package']):
+            raise ValueError(f'{name}: invalid external runtime {key}')
+    return {**({'external_runtime': runtimes} if runtimes else {}),
+            'sha256': hashlib.sha256(raw).hexdigest(), 'requires_python': requirement,
+            'dependencies': project.get('dependencies', []), 'optional_dependencies': extras}
+
+
+def selected_profile(entry, profile, windows=False, *, component=False):
+    if component:
+        return ['full'] if profile == 'full' else []
+    return sorted(set(entry.get('extras', {}).get(profile, []) +
+                      (entry.get('windows_extras', {}).get(profile, []) if windows else [])))
+
+
+def fetch_component_metadata(repository, commit):
+    result = gh_json([f'repos/{repository}/contents/pyproject.toml?ref={commit}'])
+    return base64.b64decode(result['content'])
+
+
+def discover_python_metadata(lock, loader):
+    if lock['python'].get('profile_source') != 'component':
+        return lock
+    for key, name in PYTHON_COMPONENTS.items():
+        entry = lock['components'][key]
+        record = component_metadata(loader(entry['repository'], entry['commit']), name,
+                                    lock['python']['supported_versions'])
+        if 'python_metadata' in entry and entry['python_metadata'] != record:
+            raise ValueError(f'{name}: pinned metadata differs from lock')
+        entry['python_metadata'] = record
+    return lock
+
+
+def freeze(value, suite_commit, resolver, metadata_loader=None):
     lock = copy.deepcopy(validate(value))
     if not SHA.fullmatch(suite_commit):
         raise ValueError('Suite commit must be a full SHA')
@@ -368,6 +444,8 @@ def freeze(value, suite_commit, resolver):
             raise ValueError('Resolver did not return a full SHA')
         entry['commit'] = commit
         entry.pop('ref', None)
+    if metadata_loader is not None:
+        discover_python_metadata(lock, metadata_loader)
     return validate(lock, locked=True)
 
 
@@ -413,7 +491,7 @@ def render(lock, directory):
     py['projects'] = []
     for key in PYTHON_COMPONENTS:
         entry = lock['components'][key]
-        py['projects'].append({k: v for k, v in entry.items() if k in {'extras', 'windows_extras'}} | {'path': source_path(ROOT / entry['path'], directory)})
+        py['projects'].append({k: v for k, v in entry.items() if k in {'extras', 'windows_extras'}} | {'path': source_path(ROOT / entry['path'], directory), 'component_profiles': lock['python'].get('profile_source') == 'component'})
     write(directory / 'python.json', py)
     write(directory / 'cpp.json', cpp_config(lock))
 
@@ -585,7 +663,7 @@ def main():
         if subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=ROOT, text=True).strip():
             raise ValueError('Commit Suite changes before freezing a reproducible baseline')
         sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-        value = freeze(read(args.manifest), sha, lambda repo, ref: gh_json([f'repos/{repo}/commits/{quote(ref, safe="")}'])['sha'])
+        value = freeze(read(args.manifest), sha, lambda repo, ref: gh_json([f'repos/{repo}/commits/{quote(ref, safe="")}'])['sha'], fetch_component_metadata)
         if os.environ.get('GITHUB_REPOSITORY'):
             previous = existing_candidate(value['version'], os.environ['GITHUB_REPOSITORY'])
             if previous:
@@ -594,6 +672,8 @@ def main():
                 value = validate(previous, locked=True)
         write(args.lock, value)
     value = validate(read(args.lock), locked=True)
+    if value['python'].get('profile_source') == 'component' and any('python_metadata' not in value['components'][key] for key in PYTHON_COMPONENTS):
+        raise ValueError('Missing pinned Python metadata; freeze a new baseline')
     actual_suite = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     if actual_suite != value['suite_commit']:
         raise ValueError('Lock belongs to another Suite/build-recipe commit')

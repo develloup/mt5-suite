@@ -263,6 +263,20 @@ def terminal(root,config,check=False):
     return subprocess.call(args,cwd=user,env=env)
 
 
+def external_runtime_status(lock):
+    """Report optional external tools without installing or executing them."""
+    result = {}
+    for component, entry in lock['components'].items():
+        for name, runtime in entry.get('python_metadata', {}).get('external_runtime', {}).items():
+            commands = {cmd: shutil.which(cmd) for cmd in runtime['commands']}
+            result[component + '/' + name] = {
+                'package': runtime['package'], 'commands': commands,
+                'commands_available': all(commands.values()),
+                'package_verified': False,
+            }
+    return result
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[1])
@@ -274,7 +288,8 @@ def main():
     args=parser.parse_args();root=args.root.resolve();config=configuration(root)
     if args.command=='setup':setup(root,config,args.profile)
     elif args.command=='doctor':print(json.dumps({'version':config['version'],'python':sys.executable,'environment_pointer':str(pointer(config)),
-                                                'configured':pointer(config).is_file()},indent=2))
+                                                'configured':pointer(config).is_file(),
+                                                'external_runtime':external_runtime_status(read(root/'suite.lock.json'))},indent=2))
     elif args.command=='terminal':return terminal(root,config,args.check)
     else:return run(root,config,args.entry,args.arguments)
     return 0

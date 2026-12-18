@@ -38,13 +38,15 @@ def unpack(source, destination):
         with zipfile.ZipFile(source) as archive:
             seen = set()
             for entry in archive.infolist():
-                name = entry.filename.rstrip('/')
+                # ZipInfo.filename normalizes backslashes on Windows; validate
+                # the original member name before constructing a native path.
+                name = entry.orig_filename.rstrip('/')
                 parts = name.split('/')
-                if (not name or any(p in ('', '.', '..') or ':' in p or '\\' in p
+                if (not name or '\x00' in name or any(p in ('', '.', '..') or ':' in p or '\\' in p
                                     or p.endswith(('.', ' ')) for p in parts)
                         or PurePosixPath(name).is_absolute()
                         or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG, stat.S_IFDIR)):
-                    raise ValueError(f'Unsafe archive entry: {entry.filename}')
+                    raise ValueError(f'Unsafe archive entry: {entry.orig_filename}')
                 key = name.casefold()
                 if key in seen:
                     raise ValueError(f'Duplicate archive entry: {name}')

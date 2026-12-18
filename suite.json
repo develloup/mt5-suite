@@ -14,7 +14,8 @@
     ],
     "torch": {
       "variant": "cpu"
-    }
+    },
+    "profile_source": "component"
   },
   "build": {
     "linux_runner": "ubuntu-24.04",
@@ -31,63 +32,31 @@
       "kind": "python",
       "repository": "develloup/mt5-trading-common-py",
       "ref": "main",
-      "path": "sources/mt5-trading-common-py",
-      "extras": {
-        "base": [],
-        "full": [
-          "io",
-          "dukascopy",
-          "dukascopy-playwright",
-          "ml",
-          "conversion",
-          "viewer"
-        ]
-      },
-      "windows_extras": {
-        "full": [
-          "mt5"
-        ]
-      }
+      "path": "sources/mt5-trading-common-py"
     },
     "models_py": {
       "kind": "python",
       "repository": "develloup/mt5-trading-models-py",
       "ref": "main",
-      "path": "sources/mt5-trading-models-py",
-      "extras": {
-        "base": [],
-        "full": []
-      }
+      "path": "sources/mt5-trading-models-py"
     },
     "pipeline_py": {
       "kind": "python",
       "repository": "develloup/mt5-trading-pipeline-py",
       "ref": "main",
-      "path": "sources/mt5-trading-pipeline-py",
-      "extras": {
-        "base": [],
-        "full": []
-      }
+      "path": "sources/mt5-trading-pipeline-py"
     },
     "research_py": {
       "kind": "python",
       "repository": "develloup/mt5-trading-research-py",
       "ref": "main",
-      "path": "sources/mt5-trading-research-py",
-      "extras": {
-        "base": [],
-        "full": []
-      }
+      "path": "sources/mt5-trading-research-py"
     },
     "orchestrator_py": {
       "kind": "python",
       "repository": "develloup/mt5-trading-orchestrator-py",
       "ref": "main",
-      "path": "sources/mt5-trading-orchestrator-py",
-      "extras": {
-        "base": [],
-        "full": []
-      }
+      "path": "sources/mt5-trading-orchestrator-py"
     },
     "common_cpp": {
       "kind": "cpp",
