@@ -6,11 +6,18 @@ on:
         description: Manifest of the successful RC to promote
         default: suite.json
         type: string
+      cleanup_rc_drafts:
+        description: Delete managed untagged RC drafts of this cycle after verified stable publication
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       manifest:
         type: string
         default: suite.json
+      cleanup_rc_drafts:
+        type: boolean
+        default: false
     secrets:
       SUITE_READ_TOKEN:
         required: false
@@ -76,6 +83,7 @@ jobs:
         if: steps.promote.outputs.already_published == 'true'
         env:
           GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
+          MF_CLEANUP_RC_DRAFTS: ${{ inputs.cleanup_rc_drafts }}
         run: python -I tools/publish_stable_draft.py --cleanup-only
       - name: Report an already verified published release
         if: steps.promote.outputs.already_published == 'true'
@@ -117,4 +125,5 @@ jobs:
           MF_VERSION: ${{ needs.prepare.outputs.version }}
           MF_COMMIT: ${{ needs.prepare.outputs.source_commit }}
           MF_LOCK_ASSET_DIGEST: ${{ needs.prepare.outputs.lock_asset_digest }}
+          MF_CLEANUP_RC_DRAFTS: ${{ inputs.cleanup_rc_drafts }}
         run: python -I tools/publish_stable_draft.py

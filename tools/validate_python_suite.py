@@ -8,6 +8,7 @@ import argparse
 import datetime
 import email.parser
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -26,6 +27,27 @@ import zipfile
 
 def normalize(name):
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def wheel_digest(path):
+    with path.open('rb') as stream:
+        return 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def reuse_evidence(directory, wheelhouse):
+    """Measure byte-identical resolved wheels, not inferred network cache hits."""
+    report = json.loads(directory.with_suffix('.json').read_text(encoding='utf-8'))
+    offered = report['wheels']
+    actual = {p.name: wheel_digest(p) for p in directory.glob('*.whl')}
+    if actual != offered:
+        raise ValueError('Imported wheel inventory differs from reuse report')
+    matched = {}
+    for path in wheelhouse.glob('*.whl'):
+        if path.name in offered and wheel_digest(path) == offered[path.name]:
+            matched[path.name] = offered[path.name]
+    return {**report, 'matched_wheels': matched,
+            'offered_count': len(offered), 'matched_count': len(matched),
+            'matched_bytes': sum((wheelhouse / name).stat().st_size for name in matched)}
 
 
 def selected_extras(project, profile):
@@ -236,7 +258,7 @@ if expected: (output.parent/"marketforge-versions.json").write_text(json.dumps({
 '''
 
 
-def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse=False):
+def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse=False, reuse_wheelhouse=None):
     output.mkdir(parents=True, exist_ok=False)
     report = {"python": sys.version, "platform": sys.platform, "profile": profile, "success": False}
     log = output / "commands.log"
@@ -409,9 +431,15 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
         execute([resolver, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "install", "--upgrade", "pip"], cwd=sandbox, log=log)
         wheelhouse = output / "wheelhouse"
         wheelhouse.mkdir()
+        reuse_links = []
+        if reuse_wheelhouse is not None:
+            reuse_links = ["--find-links", reuse_wheelhouse]
         execute([resolver, "-X", "utf8", "-I", "-m", "pip", "--isolated", "--no-cache-dir", "download", "--only-binary=:all:",
                  "--dest", wheelhouse, "--constraint", cpu_constraints, "--constraint", external_pins,
-                 *requirements], cwd=sandbox, log=log)
+                 *reuse_links, *requirements], cwd=sandbox, log=log)
+        if reuse_wheelhouse is not None:
+            report["cross_rc_reuse"] = reuse_evidence(reuse_wheelhouse, wheelhouse)
+            (output / "reuse-wheels.json").write_text(json.dumps(report["cross_rc_reuse"], indent=2), encoding="utf-8")
         if cpu_wheel:
             discard(output, output / "cpu-wheels")
         disk_report(output, "wheelhouse-ready")
@@ -469,9 +497,11 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--keep-environments", action="store_true", help="Keep build/runtime venvs for local diagnosis (uses more disk)")
     parser.add_argument("--keep-wheelhouse", action="store_true", help="Keep third-party wheels for packaging/offline reuse")
+    parser.add_argument("--reuse-wheelhouse", type=Path)
     args = parser.parse_args()
     output = args.output or Path("validation") / (datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:10])
-    validate(args.manifest.resolve(), output.resolve(), args.profile, args.keep_environments, args.keep_wheelhouse)
+    validate(args.manifest.resolve(), output.resolve(), args.profile, args.keep_environments, args.keep_wheelhouse,
+             args.reuse_wheelhouse.resolve() if args.reuse_wheelhouse else None)
 
 
 if __name__ == "__main__":

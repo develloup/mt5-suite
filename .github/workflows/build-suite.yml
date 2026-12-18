@@ -10,6 +10,10 @@ on:
         description: Existing draft ID (verified cell recovery)
         type: string
         default: ''
+      reuse_from_release_id:
+        description: Earlier RC ID (verified third-party wheel candidates)
+        type: string
+        default: ''
   workflow_call:
     inputs:
       manifest:
@@ -140,6 +144,7 @@ jobs:
       source_commit: ${{ needs.draft.outputs.source_commit }}
       release_id: ${{ needs.draft.outputs.release_id }}
       release_version: ${{ needs.draft.outputs.version }}
+      reuse_from_release_id: ${{ inputs.reuse_from_release_id }}
       lock_asset_digest: ${{ needs.draft.outputs.lock_asset_digest }}
     secrets: inherit
   cpp-release:

@@ -156,6 +156,16 @@ def production_preset(windows):
     return "release-windows" if windows else "release-linux"
 
 
+def compiler_cache_options(windows):
+    """Opt-in compiler cache; never replace the actual compiler or linker."""
+    if windows or os.environ.get("MF_USE_CCACHE") != "1":
+        return []
+    launcher = shutil.which("ccache")
+    if not launcher:
+        raise ValueError("MF_USE_CCACHE requires ccache on PATH")
+    return [f"-DCMAKE_{language}_COMPILER_LAUNCHER={launcher}" for language in ("C", "CXX")]
+
+
 def configure_command(name, source, directory, prefix, dep_prefix, installed,
                       vcpkg, qt_root, windows, options=()):
     flags = "/O2 /UNDEBUG" if windows else "-O2 -UNDEBUG"
@@ -177,7 +187,7 @@ def configure_command(name, source, directory, prefix, dep_prefix, installed,
             *([f"-DCMAKE_PROJECT_INCLUDE={ROOT / 'tools/cmake/MarketForgeVersion.cmake'}",
                f"-DMARKETFORGE_BUILD_INFO={source / '.marketforge/build-info.json'}",
                "-DMARKETFORGE_SDK_SYMBOLS=ON"]
-              if name in KEYS or name.startswith("inference-") else []), *options]
+              if name in KEYS or name.startswith("inference-") else []), *compiler_cache_options(windows), *options]
 
 
 def compiler_identity(directory, windows):
@@ -215,6 +225,16 @@ def stage_programs(prefix, runtime, windows):
             shutil.copy2(module, destination / module.name)
         groups[target] = sorted(destination.glob(suffix))
     return groups
+
+
+def compiler_cache_stats():
+    try:
+        result = subprocess.run(['ccache', '--print-stats'], capture_output=True,
+                                text=True, check=True, timeout=30)
+        return {'status': 'available', 'counters': {
+            key: int(value) for key, value in (line.split() for line in result.stdout.splitlines())}}
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return {'status': 'unavailable', 'reason': type(exc).__name__}
 
 
 def build():
@@ -594,6 +614,8 @@ def build():
         summary["error"] = repr(exc)
         raise
     finally:
+        if os.environ.get("MF_USE_CCACHE") == "1":
+            summary["compiler_cache"] = compiler_cache_stats()
         (reports / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
 

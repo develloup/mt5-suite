@@ -21,6 +21,9 @@ on:
       release_version:
         type: string
         default: ''
+      reuse_from_release_id:
+        type: string
+        default: ''
       lock_asset_digest:
         type: string
         default: ''
@@ -190,11 +193,24 @@ jobs:
       - name: Prepare own package versions
         if: steps.reuse.outputs.reused != 'true'
         run: python -I tools/marketforge.py prepare --scope python
+      - name: Import verified wheel candidates from earlier RC
+        if: inputs.release_id != '' && inputs.reuse_from_release_id != '' && steps.reuse.outputs.reused != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+          MF_REUSE_RELEASE_ID: ${{ inputs.reuse_from_release_id }}
+          MF_ASSET_NAME: marketforge-python-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.profile }}.zip
+        run: python -I tools/cross_rc_reuse.py
       - name: Build and validate in NEW environments
         if: steps.reuse.outputs.reused != 'true'
         shell: bash
         run: |
           args=()
+          if [[ -f .marketforge/reuse-wheels.json ]]; then
+            args+=(--reuse-wheelhouse .marketforge/reuse-wheels)
+          fi
           # Only the Linux tool-Python base profile feeds the P32 DSL job.
           # Keep its *validated* offline wheelhouse; other matrix cells retain
           # the existing disk-cleanup behavior.

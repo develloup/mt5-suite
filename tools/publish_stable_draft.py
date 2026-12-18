@@ -8,13 +8,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import marketforge as mf
 import release_suite as rs
 import release_notes as notes
-from artifact_store import ReleaseArtifactStore, RC
+from artifact_store import ReleaseArtifactStore, RC, SHA
 from release_lock import get_lock, validate_lock
 from finalize_rc import EVIDENCE, validate_evidence
 from release_package_bundle import retrieve
 
 
-def cleanup(api, repository, lock, release):
+def cleanup(api, repository, lock, release, *, include_drafts=False):
     if release.get('draft') is not False or release.get('tag_name') != lock['version']:
         raise ValueError('Stable publication not confirmed')
     rs.verify_published(api, repository, release, lock)
@@ -30,9 +30,16 @@ def cleanup(api, repository, lock, release):
         rows = api.get(f'repos/{repository}/releases?per_page=100&page={page}')
         for row in rows:
             version = row['tag_name']
-            if not RC.fullmatch(version) or version.split('-rc')[0] != lock['version'] or row.get('draft') is not False or row.get('prerelease') is not True:
+            if not RC.fullmatch(version) or version.split('-rc')[0] != lock['version'] or row.get('prerelease') is not True:
                 continue
-            commit = rs.peel_tag(api, repository, version)
+            if row.get('draft') is True and include_drafts:
+                commit = row.get('target_commitish')
+                if not isinstance(commit, str) or not SHA.fullmatch(commit) or rs.peel_tag(api, repository, version) is not None:
+                    continue
+            elif row.get('draft') is False:
+                commit = rs.peel_tag(api, repository, version)
+            else:
+                continue
             if commit and row.get('body') == ReleaseArtifactStore(repository, row['id'], version, commit).marker and row.get('target_commitish') == commit:
                 targets.append(row)
         if len(rows) < 100:break
@@ -43,7 +50,8 @@ def cleanup(api, repository, lock, release):
         fields = ('id', 'tag_name', 'draft', 'prerelease', 'body', 'target_commitish')
         if any(current.get(key) != row.get(key) for key in fields):
             raise ValueError('RC changed before cleanup')
-        if rs.peel_tag(api, repository, row['tag_name']) != row['target_commitish']:
+        expected_tag = None if row['draft'] else row['target_commitish']
+        if rs.peel_tag(api, repository, row['tag_name']) != expected_tag:
             raise ValueError('RC tag changed before cleanup')
         api.request(endpoint, method='DELETE')
 
@@ -69,7 +77,8 @@ def publish(store, lock_digest, api):
         retain(lock, bundle, output)
         notes.generate(api, rs.GitHub(os.environ.get('MF_SOURCE_TOKEN')), store.repository, lock, candidate, bundle, output)
         rs.publish(api, store.repository, lock, output, (output/'RELEASE_NOTES.md').read_text(encoding='utf-8'), build_store=store, build_snapshot=before)
-        cleanup(api, store.repository, lock, api.get(store.endpoint))
+        cleanup(api, store.repository, lock, api.get(store.endpoint),
+                include_drafts=os.environ.get('MF_CLEANUP_RC_DRAFTS') == 'true')
 
 
 if __name__ == '__main__':
@@ -77,6 +86,7 @@ if __name__ == '__main__':
         lock = mf.validate(mf.read(Path('.marketforge/lock.json')), locked=True)
         repository = os.environ['GITHUB_REPOSITORY']
         api = rs.GitHub()
-        cleanup(api, repository, lock, api.get(f"repos/{repository}/releases/tags/{lock['version']}"))
+        cleanup(api, repository, lock, api.get(f"repos/{repository}/releases/tags/{lock['version']}"),
+                include_drafts=os.environ.get('MF_CLEANUP_RC_DRAFTS') == 'true')
         sys.exit(0)
     publish(ReleaseArtifactStore(os.environ['GITHUB_REPOSITORY'], int(os.environ['MF_RELEASE_ID']), os.environ['MF_VERSION'], os.environ['MF_COMMIT']), os.environ['MF_LOCK_ASSET_DIGEST'], rs.GitHub())

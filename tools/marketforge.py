@@ -550,11 +550,16 @@ def collect(lock, artifacts, destination, *, copy_cells=True):
     expected = expected_cells(lock)
     inventories = {}
     native_provenance = {}
+    reuse = {}
     for name in expected:
         folder = artifacts / name
         summaries = list(folder.rglob('summary.json'))
         if len(summaries) != 1 or not read(summaries[0]).get('success'):
             raise ValueError('Missing/failed build cell: ' + name)
+        cell_summary = read(summaries[0])
+        for field in ('cross_rc_reuse', 'compiler_cache'):
+            if field in cell_summary:
+                reuse.setdefault(name, {})[field] = cell_summary[field]
         reports = list(folder.rglob('marketforge-versions.json'))
         if len(reports) != 1 or read(reports[0]).get('version') != lock['version'] or read(reports[0]).get('lock_digest') != digest(lock):
             raise ValueError('Wrong version/baseline: ' + name)
@@ -607,6 +612,8 @@ def collect(lock, artifacts, destination, *, copy_cells=True):
         for name in expected: shutil.copytree(artifacts / name, destination / name)
     write(destination / 'suite.lock.json', lock)
     write(destination / 'python-dependencies.json', inventories)
+    if reuse:
+        write(destination / 'build-reuse.json', reuse)
     write(destination / 'summary.json', {'success': True, 'version': lock['version'], 'lock_digest': digest(lock), 'cells': expected})
     write(destination / 'SHA256SUMS.json', {p.relative_to(destination).as_posix(): file_sha256(p)
           for p in sorted(destination.rglob('*')) if p.is_file()})

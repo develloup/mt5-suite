@@ -2,6 +2,7 @@
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -26,6 +27,18 @@ versions = load("verify_cpp_versions")
 
 
 class CppReleasePresetsTests(unittest.TestCase):
+    def test_compiler_cache_is_opt_in_linux_only(self):
+        with patch.dict(os.environ, {"MF_USE_CCACHE": "1"}), patch.object(driver.shutil, "which", return_value="/usr/bin/ccache"):
+            self.assertEqual(driver.compiler_cache_options(False), [
+                "-DCMAKE_C_COMPILER_LAUNCHER=/usr/bin/ccache",
+                "-DCMAKE_CXX_COMPILER_LAUNCHER=/usr/bin/ccache"])
+            self.assertEqual(driver.compiler_cache_options(True), [])
+        with patch.dict(os.environ, {"MF_USE_CCACHE": "0"}):
+            self.assertEqual(driver.compiler_cache_options(False), [])
+        with patch.dict(os.environ, {"MF_USE_CCACHE": "1"}), patch.object(driver.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "requires ccache"):
+                driver.compiler_cache_options(False)
+
     def test_indicator_is_mandatory_in_current_manifest_but_old_locks_survive(self):
         manifest = mf.read(ROOT / "suite.json")
         locked = mf.freeze(manifest, "a"*40, lambda *_: "b"*40)

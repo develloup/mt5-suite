@@ -81,3 +81,15 @@ The frozen Suite lock retains these declarations. The installed Python setup `do
 reports whether the declared commands are on PATH; it does not install or execute them
 or verify npm package availability. Python wheelhouses remain offline-installable, but
 external download tools and their packages are not bundled by this release.
+
+Native dependency caching uses a version-independent fingerprint of the pinned
+vcpkg baseline, manifest, overlay triplets and measured toolchain/runner.
+The v3 cache prefix remains a migration fallback; vcpkg itself selects matching
+package ABI entries. Cache restoration never authorizes reuse of MarketForge
+binaries or release evidence across RCs. Native builds and tests still run.
+
+Linux native builds also use a bounded (1 GiB) ccache compiler cache, keyed by
+the native dependency identity. Ccache checks compiler content and compilation
+inputs; no relaxed hashing or version stripping is enabled. Linking, installation,
+packaging and qualification still run. Windows remains on the existing native
+build path. Cache statistics are printed even after failed builds.

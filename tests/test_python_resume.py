@@ -24,5 +24,5 @@ class PythonResumeTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/build-python.yml').read_text()
         check = workflow.index('id: reuse')
         self.assertLess(check, workflow.index('repository: ${{ needs.plan.outputs.common_py_repository }}'))
-        self.assertEqual(workflow.count("steps.reuse.outputs.reused != 'true'"), 8)
+        self.assertEqual(workflow.count("steps.reuse.outputs.reused != 'true'"), 9)
         self.assertIn('python_release_bundle.py --check-reuse', workflow)

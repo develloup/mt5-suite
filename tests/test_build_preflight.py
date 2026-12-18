@@ -57,3 +57,32 @@ class PreflightTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publication.cleanup(api, repo, lock, stable)
             api.request.assert_not_called()
+
+    def test_opt_in_draft_cleanup_is_cycle_scoped_and_rechecked(self):
+        api = Mock()
+        repo = 'owner/repo'
+        commit = 'a' * 40
+        lock = {'version': 'v1.2.3', 'suite_commit': commit,
+                'promotion': {'candidate': 'v1.2.3-rc3', 'manifest': 'suite.json'}}
+        candidate = {'version': 'v1.2.3-rc3'}
+        def draft(id, version):
+            return {'id': id, 'tag_name': version, 'draft': True, 'prerelease': True,
+                    'target_commitish': commit,
+                    'body': publication.ReleaseArtifactStore(repo, id, version, commit).marker}
+        row = draft(42, 'v1.2.3-rc1')
+        tagged = draft(43, 'v1.2.3-rc2')
+        foreign = dict(draft(44, 'v1.2.3-rc4'), body='manual')
+        other = draft(45, 'v1.2.4-rc1')
+        stable = {'draft': False, 'tag_name': lock['version']}
+        with patch.object(publication.rs, 'verify_published'), \
+             patch.object(publication.rs, 'peel_tag', side_effect=lambda a, r, v: commit if v in (lock['version'], tagged['tag_name']) else None), \
+             patch.object(publication.rs, 'contents', return_value={'candidate': candidate}), \
+             patch.object(publication.rs, 'stable_manifest', return_value={k:v for k,v in lock.items() if k != 'suite_commit'}):
+            api.get.side_effect = [[row, tagged, foreign, other], row]
+            publication.cleanup(api, repo, lock, stable, include_drafts=True)
+            api.request.assert_called_once_with('repos/owner/repo/releases/42', method='DELETE')
+            api.reset_mock()
+            api.get.side_effect = [[row], dict(row, draft=False)]
+            with self.assertRaises(ValueError):
+                publication.cleanup(api, repo, lock, stable, include_drafts=True)
+            api.request.assert_not_called()
