@@ -77,7 +77,7 @@ jobs:
     if: needs.prepare.outputs.already_published != 'true'
     permissions:
       contents: write
-      actions: read
+      actions: write
     uses: ./.github/workflows/build-suite.yml
     with:
       manifest: ${{ inputs.manifest || 'suite.json' }}

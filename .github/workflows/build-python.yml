@@ -38,6 +38,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       retention: ${{ steps.plan.outputs.retention }}
       tool_python: ${{ steps.plan.outputs.tool_python }}
+      linux_runner: ${{ steps.plan.outputs.linux_runner }}
       lock_digest: ${{ steps.plan.outputs.lock_digest }}
       python_matrix: ${{ steps.plan.outputs.python_matrix }}
       cpp_matrix: ${{ steps.plan.outputs.cpp_matrix }}
@@ -175,7 +176,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: marketforge-python-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.profile }}
-          retention-days: ${{ needs.plan.outputs.retention }}
+          retention-days: ${{ inputs.lock_artifact && !(matrix.os == needs.plan.outputs.linux_runner && matrix.python == needs.plan.outputs.tool_python && matrix.profile == 'base') && 3 || fromJSON(needs.plan.outputs.retention) }}
           if-no-files-found: warn
           path: |
             validation/run/*.json

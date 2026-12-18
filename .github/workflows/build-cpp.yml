@@ -255,7 +255,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: marketforge-cpp-${{ matrix.os }}
-          retention-days: ${{ needs.plan.outputs.retention }}
+          retention-days: ${{ inputs.lock_artifact && 3 || fromJSON(needs.plan.outputs.retention) }}
           if-no-files-found: warn
           path: |
             cpp-validation/reports/**

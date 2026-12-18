@@ -229,7 +229,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: marketforge-installers-${{ matrix.os }}
-          retention-days: ${{ needs.baseline.outputs.retention }}
+          retention-days: 7
           if-no-files-found: warn
           path: |
             suite-packaging/dist/*
@@ -278,7 +278,7 @@ jobs:
     runs-on: ${{ needs.baseline.outputs.linux_runner }}
     permissions:
       contents: write
-      actions: read
+      actions: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -340,3 +340,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -I tools/marketforge.py record
+      - name: Report storage and remove redundant successful build artifacts
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I tools/artifact_storage.py --bundle suite-validation

@@ -81,3 +81,18 @@ The full hosted-runner validation requires the selected GitHub Actions workflow;
    **Release Suite** until stable publication
    is intended. If an RC was already recorded, changes to its inputs require
    a new RC number.
+
+## Actions artifact storage
+
+Reusable Suite Python/native build cells expire after three days, except the
+Linux tool-Python base cell required by the published DSL rebuild. Standalone
+builds and that base cell use the manifest retention. Installer artifacts expire
+after seven days. After successful assembly, upload and (when requested) RC
+recording, redundant Python/native cell artifacts of the current run are removed
+best-effort; their complete contents remain in the assembled Suite artifact.
+The original DSL base cell, installers, validation, locks and approval evidence
+are retained. Failed builds are not cleaned automatically. The job summary lists
+actual artifact sizes and cleanup results. Cleanup does not touch other runs or
+release assets. Rerunning individual jobs after cleanup may require a fresh
+workflow run. Peak storage still includes the assembled bundle and its inputs;
+this policy cannot guarantee that an account quota will accommodate that peak.
