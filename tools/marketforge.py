@@ -26,7 +26,9 @@ PYTHON_COMPONENTS = {
     'research_py': 'mt5-trading-research',
     'orchestrator_py': 'mt5-trading-orchestrator',
 }
-COMPONENTS = set(PYTHON_COMPONENTS) | {'common_cpp', 'inference_cpp', 'simulator_cpp', 'ea_cpp'}
+CPP_COMPONENTS = ('common', 'inference', 'simulator', 'ea', 'indicator')
+LEGACY_COMPONENTS = set(PYTHON_COMPONENTS) | {k + '_cpp' for k in CPP_COMPONENTS[:-1]}
+COMPONENTS = LEGACY_COMPONENTS | {'indicator_cpp'}
 SHA = re.compile(r'[0-9a-f]{40}')
 REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 VERSION = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc([1-9][0-9]*))?')
@@ -56,12 +58,215 @@ def versions(text):
             'prerelease': bool(rc)}
 
 
+MANAGED_LAYOUT = "marketforge-v1"
+RUNTIME_MARKER = "marketforge-runtime-v1"
+USER_DIRECTORIES = ("Experts", "Indicators", "Libraries", "MarketData", "Models", "Files",
+                    "Output", "Reports", "Logs", "History", "Config", "Runtime")
+
+
+def managed_layout(lock):
+    return lock.get("runtime_layout") == MANAGED_LAYOUT
+
+
+def linux_payload_root(lock):
+    # Keep Qt's qt.conf, relative RUNPATHs and all private dependency closures
+    # together. /usr/bin exports the public executable names via symlinks.
+    return Path("/usr/lib/marketforge" if managed_layout(lock) else "/opt/marketforge")
+
+
+def verify_managed_paths(root, user, output, family="lightgbm"):
+    paths = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    wanted = {"root": user, "config": user/"Config", "experts": user/"Experts",
+              "indicators":user/"Indicators", "libraries":user/"Libraries",
+              "market_data":user/"MarketData", "output":user/"Output", "logs":user/"Logs",
+              "bundled_experts":root/"bin/eas", "bundled_indicators":root/"bin/indicators",
+              "bundled_inference":root/"Libraries/Inference"/family}
+    if paths.get("inference_backend") != family:
+        raise ValueError("Incorrect managed inference selection")
+    for key, path in wanted.items():
+        if not paths.get(key) or Path(paths[key]).resolve() != path.resolve():
+            raise ValueError("Incorrect managed runtime path: " + key)
+        if not path.is_dir():
+            raise ValueError("Missing runtime directory: " + str(path))
+    for directory in USER_DIRECTORIES:
+        if not (user/directory).is_dir():
+            raise ValueError("Missing managed user directory: " + directory)
+    for backend in INFERENCE_FAMILIES:
+        if not (user/"Libraries/Inference"/backend).is_dir():
+            raise ValueError("Missing user inference directory: " + backend)
+    if (user/"Dukascopy").exists():
+        raise ValueError("Raw Dukascopy archive must not be a required user directory")
+    return paths
+
+
+INFERENCE_FAMILIES = ("lightgbm", "xgboost", "catboost", "pytorch")
+
+
+def file_sha256(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def inference_paths(root, lock, windows):
+    name = "mt5_inference.dll" if windows else "libmt5_inference.so"
+    if "inference_backends" not in lock:
+        return {"lightgbm": root / ("bin" if windows else "lib") / name}
+    return {family: root / "Libraries/Inference" / family / name
+            for family in INFERENCE_FAMILIES}
+
+
+def inference_environment(base, path, windows):
+    env = base.copy()
+    if windows:
+        env["PATH"] = str(path.parent) + ";" + env.get("PATH", "")
+    return env
+
+
+def verify_inference_info(info, family):
+    matches = re.findall(r"^Model family\s*:\s*(\w+)\s*$", info, re.MULTILINE)
+    if matches != [family.upper()]:
+        raise ValueError(f"Expected {family} inference, got: {info}")
+
+
+def native_archive_specs(lock, platform):
+    variant = "all-backends" if "inference_backends" in lock else "lightgbm"
+    specs = [("runtime", variant), ("sdk", variant)]
+    if platform == "windows":
+        specs.extend(("mt5", family) for family in
+                     (INFERENCE_FAMILIES if "inference_backends" in lock else ("lightgbm",)))
+    return specs
+
+
+def installer_name(version, platform):
+    if platform == "windows":
+        return f"marketforge-{version}-windows-x64-setup.exe"
+    if platform == "linux":
+        return f"marketforge-suite_{version[1:].replace('-rc', '~rc')}_amd64.deb"
+    raise ValueError("Unsupported installer platform: " + platform)
+
+
+def verify_installer_artifact(lock, folder, platform):
+    """Bind the exact installable bytes to their packaging and qualification."""
+    expected = installer_name(lock["version"], platform)
+    files = list(folder.rglob(expected))
+    reports = list(folder.rglob("summary.json"))
+    if len(files) != 1 or len(reports) != 1:
+        raise ValueError("Missing/ambiguous installer or packaging report: " + expected)
+    report = read(reports[0])
+    checksum = file_sha256(files[0])
+    if (report.get("success") is not True or report.get("version") != lock["version"]
+            or report.get("lock_digest") != digest(lock) or report.get("installer") != expected
+            or report.get("sha256") != checksum):
+        raise ValueError("Installer packaging identity/checksum mismatch: " + expected)
+    payload_checksum = report.get("payload_sha256", "")
+    if not re.fullmatch(r"[a-f0-9]{64}", payload_checksum):
+        raise ValueError("Missing packaged payload checksum: " + expected)
+    return files[0], {"file": expected, "sha256": checksum, "payload_sha256": payload_checksum}
+
+
+def payload_inventory(root):
+    """All regular installed payload files, excluding the inventory itself."""
+    return {p.relative_to(root).as_posix(): file_sha256(p)
+            for p in sorted(root.rglob("*"))
+            if p.is_file() and p != root / "installed-payload.json"}
+
+
+def verify_installed_payload(root, windows=None):
+    manifest = root / "installed-payload.json"
+    expected = read(manifest)
+    actual = payload_inventory(root)
+    # NSIS generates these at installation time, outside the payload archive.
+    if windows is None:windows = sys.platform == "win32"
+    if windows:
+        actual.pop("Uninstall.exe", None)
+    if not expected or actual != expected:
+        differing = sorted(k for k in actual.keys() | expected.keys()
+                           if actual.get(k) != expected.get(k))
+        raise ValueError("Installed payload differs: " + ", ".join(differing[:20]))
+    return file_sha256(manifest)
+
+
+def verify_installation_evidence(lock, evidence, installer_folder, platform):
+    _, identity = verify_installer_artifact(lock, installer_folder, platform)
+    checks = evidence.get("checks", {})
+    required = ("default_user_root", "development_isolation", "payload_integrity",
+                "desktop_gui", "inference_selection", "upgrade_data_preserved")
+    if (evidence.get("success") is not True or evidence.get("installer") != identity
+            or evidence.get("platform") != ("win32" if platform == "windows" else "linux")
+            or any(checks.get(k) is not True for k in required if k != "upgrade_data_preserved"
+                   or lock.get("verification", {}).get("upgrade_from"))):
+        raise ValueError("Incomplete final installer qualification: " + platform)
+    phases = evidence.get("payloads", {})
+    wanted = {"native_only", "fresh", "reinstall"}
+    if lock.get("verification", {}).get("upgrade_from"):
+        wanted.add("upgrade")
+    if set(phases) != wanted or any(v != identity["payload_sha256"] for v in phases.values()):
+        raise ValueError("Installer payload qualification mismatch: " + platform)
+    previous = lock.get("verification", {}).get("upgrade_from")
+    if previous:
+        older = evidence.get("previous_installer", {})
+        if (older.get("file") != installer_name(previous, platform)
+                or not re.fullmatch(r"[a-f0-9]{64}", older.get("sha256", ""))):
+            raise ValueError("Missing previous installer identity: " + platform)
+    expected_platform = "windows" if platform == "windows" else "xcb"
+    gui = evidence.get("desktop_gui", {})
+    if gui.get("platform") != expected_platform or gui.get("window") != "shown":
+        raise ValueError("Missing desktop platform GUI probe: " + platform)
+    if platform == "windows" and gui.get("style", "").lower() not in ("windowsvista", "windows11"):
+        raise ValueError("Missing native Windows style: " + platform)
+
+
+def verify_sdk_evidence(lock, folder, summary, platform):
+    evidence=summary.get("sdk_verification",{})
+    if set(evidence)!=set(INFERENCE_FAMILIES) or any(row!={"examples":True,"host_replay":True} for row in evidence.values()):
+        raise ValueError("Missing relocated SDK verification: "+platform)
+    archives=list(folder.rglob(f"marketforge-{lock['version']}-sdk-{platform}-x64-all-backends.zip"))
+    if len(archives)!=1 or summary.get("sdk_archive_sha256")!=file_sha256(archives[0]):
+        raise ValueError("Missing/invalid developer SDK archive: "+platform)
+
+
+def validate_native_provenance(lock, records, windows):
+    if set(records) != set(INFERENCE_FAMILIES):
+        raise ValueError("Incomplete native backend provenance")
+    for family, record in records.items():
+        if (record.get("backend") != family or
+                record.get("version") != lock["inference_backends"][family] or
+                record.get("preset") != ("release-windows" if windows else "release-linux")):
+            raise ValueError("Native SDK identity mismatch: " + family)
+        if family in ("lightgbm", "xgboost"):
+            if not SHA.fullmatch(record.get("commit", "")):
+                raise ValueError("Missing native source SHA: " + family)
+            if family == "lightgbm" and record["commit"] != lock["dependencies"]["lightgbm"]["commit"]:
+                raise ValueError("Wrong pinned LightGBM source")
+        else:
+            sources = record.get("sources", [])
+            if not sources or any(not re.fullmatch(r"[a-f0-9]{64}", row.get("sha256", "")) or
+                                  not row.get("url", "").startswith("https://") for row in sources):
+                raise ValueError("Missing native vendor source digest: " + family)
+
+
+def verify_backend_rows(lock, report, windows):
+    paths = inference_paths(Path(), lock, windows)
+    rows = [row for row in report.get("binaries", []) if row.get("component") == "inference_cpp"]
+    if len(rows) != len(paths):
+        raise ValueError("Missing or duplicate inference backend evidence")
+    by_family = {row.get("backend"): row for row in rows}
+    for family, path in paths.items():
+        row = by_family.get(family, {})
+        if (row.get("file", "").replace("\\", "/") != path.as_posix() or
+                row.get("commit") != lock["components"]["inference_cpp"]["commit"] or
+                row.get("version") != lock["version"] or row.get("lock_digest") != digest(lock)):
+            raise ValueError("Incorrect inference backend evidence: " + family)
+
+
 def validate(value, locked=False):
     if value.get('schema') != 1 or value.get('product') != 'MarketForge Suite':
         raise ValueError('Expected MarketForge Suite manifest schema 1')
     versions(value.get('version', ''))
-    if set(value.get('components', {})) != COMPONENTS:
-        raise ValueError('Manifest must contain all nine Python/C++ components')
+    keys = set(value.get('components', {}))
+    historical = tuple(map(int, versions(value['version'])['numeric'].split('.'))) < (1, 1, 0)
+    if keys != COMPONENTS and not (historical and keys == LEGACY_COMPONENTS):
+        raise ValueError('Manifest must contain all ten Python/C++ components (nine only before v1.1.0)')
     paths = set()
     for key, entry in value['components'].items():
         if entry.get('kind') != ('python' if key.endswith('_py') else 'cpp') or not REPO.fullmatch(entry.get('repository', '')):
@@ -104,6 +309,20 @@ def validate(value, locked=False):
     for name, entry in value['dependencies'].items():
         if not REPO.fullmatch(entry.get('repository', '')) or not SHA.fullmatch(entry.get('commit', '')):
             raise ValueError('Dependency must have repository/full SHA: ' + name)
+    if "runtime_layout" in value and value["runtime_layout"] != MANAGED_LAYOUT:
+        raise ValueError("Unknown runtime layout")
+    if "inference_backends" in value:
+        backends = value["inference_backends"]
+        if (not isinstance(backends, dict) or set(backends) != set(INFERENCE_FAMILIES)
+                or any(not isinstance(v, str) or not re.fullmatch(r"v?\d+\.\d+\.\d+", v)
+                       for v in backends.values())):
+            raise ValueError("Declare all four versioned inference backends")
+    if "native_backend_provenance" in value:
+        evidence = value["native_backend_provenance"]
+        if "inference_backends" not in value or set(evidence) != {"linux", "windows"}:
+            raise ValueError("Incomplete native backend platform provenance")
+        for platform, records in evidence.items():
+            validate_native_provenance(value, records, platform == "windows")
     supported = value['python']['supported_versions']
     if not supported or any(not isinstance(v, str) or not re.fullmatch(r'3\.(1[2-9]|[2-9][0-9])', v) for v in supported):
         raise ValueError('Python supported_versions must be strings, starting at 3.12')
@@ -201,8 +420,10 @@ def cpp_config(value):
     return {'schema': 1, 'sources': {key: {'repository': value['components'][key + '_cpp']['repository'],
             'ref': value['components'][key + '_cpp'].get('commit', value['components'][key + '_cpp'].get('ref')),
             'path': value['components'][key + '_cpp']['path']}
-            for key in ('common', 'inference', 'simulator', 'ea')},
-            'dependencies': {key: entry['commit'] for key, entry in value['dependencies'].items()}}
+            for key in CPP_COMPONENTS if key + '_cpp' in value['components']},
+            'dependencies': {key: entry['commit'] for key, entry in value['dependencies'].items()},
+            **({'inference_backends': value['inference_backends']} if 'inference_backends' in value else {}),
+            **({'runtime_layout': value['runtime_layout']} if 'runtime_layout' in value else {})}
 
 
 def gh_json(arguments):
@@ -243,6 +464,7 @@ def collect(lock, artifacts, destination):
     expected += ['marketforge-installers-' + os_name for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])]
     expected += ['marketforge-validation-' + os_name for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])]
     inventories = {}
+    native_provenance = {}
     for name in expected:
         folder = artifacts / name
         summaries = list(folder.rglob('summary.json'))
@@ -251,11 +473,29 @@ def collect(lock, artifacts, destination):
         reports = list(folder.rglob('marketforge-versions.json'))
         if len(reports) != 1 or read(reports[0]).get('version') != lock['version'] or read(reports[0]).get('lock_digest') != digest(lock):
             raise ValueError('Wrong version/baseline: ' + name)
+        if "inference_backends" in lock and name.startswith("marketforge-cpp-"):
+            platform = "windows" if name.endswith(lock["build"]["windows_runner"]) else "linux"
+            records = read(summaries[0]).get("native_backend_provenance", {})
+            validate_native_provenance(lock, records, platform == "windows")
+            verify_backend_rows(lock, read(reports[0]), platform == "windows")
+            native_provenance[platform] = records
+            if managed_layout(lock):
+                verify_sdk_evidence(lock,folder,read(summaries[0]),platform)
         if name.startswith('marketforge-validation-'):
             evidence=read(folder/'installation.json')
             required={'fresh_install','native','python','reinstall','uninstall','data_preserved'}
             if evidence.get('lock_digest')!=digest(lock) or evidence.get('version')!=lock['version'] or any(evidence.get('checks',{}).get(k) is not True for k in required):
                 raise ValueError('Incomplete installation verification: '+name)
+            if managed_layout(lock) and evidence.get("checks", {}).get("managed_layout") is not True:
+                raise ValueError("Missing managed runtime verification: " + name)
+            if managed_layout(lock) and any(evidence.get("checks", {}).get(k) is not True for k in ("native_only_gui","terminal")):
+                raise ValueError("Missing native GUI or terminal verification: " + name)
+            if "inference_backends" in lock and set(evidence.get("inference_backends", [])) != set(INFERENCE_FAMILIES):
+                raise ValueError("Missing installed inference backend verification: " + name)
+            if managed_layout(lock):
+                runner = name.removeprefix("marketforge-validation-")
+                platform = "windows" if runner == lock["build"]["windows_runner"] else "linux"
+                verify_installation_evidence(lock, evidence, artifacts/("marketforge-installers-"+runner), platform)
             previous=lock.get('verification',{}).get('upgrade_from')
             if evidence.get('upgrade_from')!=previous or (previous and evidence.get('checks',{}).get('upgrade') is not True):
                 raise ValueError('Missing required upgrade verification: '+name)
@@ -273,12 +513,16 @@ def collect(lock, artifacts, destination):
             environment = list(folder.rglob('environment.json'))
             if len(environment) != 1: raise ValueError('Missing dependency inventory: ' + name)
             inventories[name] = {x['metadata']['name']: x['metadata']['version'] for x in read(environment[0])['installed'] if x['metadata']['name'].lower() != 'pip'}
+    if "native_backend_provenance" in lock and native_provenance != lock["native_backend_provenance"]:
+        raise ValueError("Stable backend SDK provenance differs from RC")
     destination.mkdir(parents=True)
+    if "inference_backends" in lock:
+        write(destination / "native-backend-provenance.json", native_provenance)
     for name in expected: shutil.copytree(artifacts / name, destination / name)
     write(destination / 'suite.lock.json', lock)
     write(destination / 'python-dependencies.json', inventories)
     write(destination / 'summary.json', {'success': True, 'version': lock['version'], 'lock_digest': digest(lock), 'cells': expected})
-    write(destination / 'SHA256SUMS.json', {p.relative_to(destination).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+    write(destination / 'SHA256SUMS.json', {p.relative_to(destination).as_posix(): file_sha256(p)
           for p in sorted(destination.rglob('*')) if p.is_file()})
 
 
@@ -293,7 +537,7 @@ def existing_candidate(version, repository):
     raise RuntimeError('Cannot inspect candidate baseline: ' + result.stderr)
 
 
-def record_candidate(lock, repository, dependencies):
+def record_candidate(lock, repository, dependencies, native_provenance=None):
     """Persist a small successful baseline, never overwrite a different RC."""
     if not versions(lock['version'])['prerelease']:
         raise ValueError('Only RC versions are recorded as candidates; use Release Suite for stable publication')
@@ -304,6 +548,11 @@ def record_candidate(lock, repository, dependencies):
         # API errors other than a missing branch will still fail the following write.
         gh_json([f'repos/{repository}/git/refs', '-X', 'POST', '-f', 'ref=refs/heads/' + branch, '-f', 'sha=' + lock['suite_commit']])
     lock = {**lock, 'python_dependencies': dependencies}
+    if "inference_backends" in lock:
+        if native_provenance is None:
+            raise ValueError("Missing native backend provenance")
+        lock["native_backend_provenance"] = native_provenance
+        validate(lock, locked=True)
     path = f'repos/{repository}/contents/candidates/{lock["version"]}.json'
     exists = subprocess.run(['gh', 'api', path + '?ref=' + branch], capture_output=True, text=True, encoding='utf-8')
     if exists.returncode == 0:
@@ -332,7 +581,7 @@ def main():
         if os.environ.get('GITHUB_REPOSITORY'):
             previous = existing_candidate(value['version'], os.environ['GITHUB_REPOSITORY'])
             if previous:
-                if {k:v for k,v in previous.items() if k != 'python_dependencies'} != {k:v for k,v in value.items() if k != 'python_dependencies'}:
+                if {k:v for k,v in previous.items() if k not in {'python_dependencies', 'native_backend_provenance'}} != {k:v for k,v in value.items() if k not in {'python_dependencies', 'native_backend_provenance'}}:
                     raise ValueError('RC version already identifies another baseline; change version in suite.json')
                 value = validate(previous, locked=True)
         write(args.lock, value)
@@ -351,7 +600,9 @@ def main():
     elif args.command == 'collect':
         if args.artifacts is None: parser.error('--artifacts is required')
         collect(value, args.artifacts, args.output)
-    elif args.command == 'record': record_candidate(value, os.environ['GITHUB_REPOSITORY'], read(args.output / 'python-dependencies.json'))
+    elif args.command == 'record':
+        record_candidate(value, os.environ['GITHUB_REPOSITORY'], read(args.output / 'python-dependencies.json'),
+                         read(args.output / 'native-backend-provenance.json') if 'inference_backends' in value else None)
 
 
 if __name__ == '__main__': main()

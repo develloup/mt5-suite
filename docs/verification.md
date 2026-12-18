@@ -6,9 +6,42 @@ MarketForge validates the distributable outputs **after** component builds, not 
 
 The suite controller requires successful Python and C++ matrix results, consistent Suite versions and matching lock digests. It packages Windows and Linux installer artifacts from the validated outputs, then verifies installation, CLI startup, runtime dependencies, native binaries, and uninstall paths on fresh runner environments. Tooling errors and missing artifacts fail the release gate.
 
+### Final installer qualification (MarketForge 1.1)
+
+The installable DEB/NSIS file is identified by its exact SHA-256 in the
+packaging report, hosted verification report and final assembly. An inventory
+inside the installer binds the installed payload to the packaging report.
+It is checked after native-only installation, complete setup, actual reinstall
+and upgrade. Packaging, installation and assembly must agree. Old release
+recipes without the managed runtime layout keep their historical verification
+contract.
+
+The hosted test creates a disposable profile with a space and non-ASCII
+character in its path. It checks the unmodified default user-root selection
+(`~/.marketforge` on Linux, `%LOCALAPPDATA%/MarketForge` on Windows), an explicit
+`MARKETFORGE_HOME` override, and a simulated development tree with inherited
+`MT5_ROOT`, `MT5_STORE` and other developer settings. The development tree
+and managed user data must be retained. No actual user account or development
+workspace is modified by local validation.
+
+The native-only phase skips Python setup, checks public launch targets and
+requires a real MainWindow probe. Linux uses both the offscreen plugin and
+Xvfb with the shipped XCB plugin; Windows uses the windows platform and
+requires the native style (windows11 or windowsvista), GUI subsystem,
+and the direct native Simulator Start Menu shortcut. The terminal shortcut
+is distinct and the terminal test verifies the activated venv. These are
+functional checks, not pixel or subjective visual comparisons. Review the
+actual Windows GUI manually before recording RC1.
+
+All four inference families must be loadable with the installed runtime,
+and consistent with the selected backend. Conflicting explicit paths and an
+unknown backend must be rejected. The LightGBM EA replay must complete
+with trades. SDK relocation and standalone consumer validation remain
+required for every family.
+
 ## Upgrades
 
-`verification.upgrade_from` in `suite.json` selects an optional previous release for an actual upgrade test. Without a configured prior version the workflow must not claim an upgrade was tested. When configured, the installer path verifies the upgrade and associated program/runtime identities.
+`verification.upgrade_from` in `suite.json` selects an optional previous release for an actual upgrade test. Without a configured prior version the workflow must not claim an upgrade was tested. When configured, the installer path verifies the upgrade and associated program/runtime identities. For managed releases the upgrade starts from a separate fresh profile so an existing current-version venv cannot mask errors. The previous installer digest, old environment marker and pointer, and user data are checked and retained. Linux must remove the old /opt executable when upgrading to /usr; Windows intentionally keeps the previous version registered until its separate uninstall. The downloaded previous installer is not re-uploaded as a validation artifact.
 
 ## Provenance and publish checks
 
@@ -22,3 +55,29 @@ python -I -m unittest discover -s tests -v
 ```
 
 The full hosted-runner validation requires the selected GitHub Actions workflow; local tests cannot claim Windows installer or published-release coverage.
+
+## RC1 acceptance sequence
+
+1. Merge the component changes and all Suite patches; run the local contract
+   tests (including `installer_integration.py` and `release_integration.py`).
+2. Run **Build Suite**, manifest `suite.json`, with
+   `record_candidate=false` (the default). This performs real hosted
+   installation tests and retains artifacts, but neither freezes the RC
+   candidate record nor publishes anything.
+3. Review both `marketforge-validation-*` artifacts: `installation.json`,
+   `installed-binaries.json`, `commands.log` and the Python setup diagnostics.
+   Inspect the native backend and developer SDK build evidence.
+4. On a disposable Windows VM, install the candidate and visually check the
+   Windows theme, icons, menus, menus' scaling and dialog layout, the separate
+   terminal/venv and the absence of a console on Simulator startup. Use the
+   separate SDK ZIP to check the Visual Studio developer terminal if desired.
+   This manual acceptance is not represented as an automated pass.
+5. When satisfied, run **Build Suite** with `record_candidate=true` and `approved_run_id` set to the successful trial run ID to record
+   the immutable RC. The workflow rejects a changed Suite/module lock before compilation and
+   compares Python dependency inventories and native backend provenance before
+   recording. The trial must be from the same default-branch commit and its
+   `marketforge-trial-approval` artifact must still be retained. This is a
+   source/dependency identity check, not a byte-identical rebuild guarantee. Do not select
+   **Release Suite** until stable publication
+   is intended. If an RC was already recorded, changes to its inputs require
+   a new RC number.

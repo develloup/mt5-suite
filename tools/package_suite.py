@@ -3,7 +3,6 @@
 import argparse
 import configparser
 import email.parser
-import hashlib
 import importlib.util
 import json
 import os
@@ -22,7 +21,7 @@ qt_spec=importlib.util.spec_from_file_location('marketforge_qt',ROOT/'tools/qt_r
 qt=importlib.util.module_from_spec(qt_spec);qt_spec.loader.exec_module(qt)
 
 
-def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+def sha(path):return mf.file_sha256(path)
 
 
 def extract(archive,destination):
@@ -44,7 +43,8 @@ def native_payload(lock,native,destination,platform):
     report=mf.read(versions[0])
     if report.get('version')!=lock['version'] or report.get('lock_digest')!=mf.digest(lock):
         raise ValueError('Native artifact belongs to another baseline')
-    archives=list(native.rglob(f'marketforge-{lock["version"]}-runtime-{platform}-x64-lightgbm.zip'))
+    variant = mf.native_archive_specs(lock, platform)[0][1]
+    archives=list(native.rglob(f'marketforge-{lock["version"]}-runtime-{platform}-x64-{variant}.zip'))
     if len(archives)!=1:raise ValueError('Expected exactly one matching native runtime ZIP')
     extract(archives[0],destination)
     if mf.read(destination/'suite.lock.json')!=lock:raise ValueError('Runtime ZIP has another source lock')
@@ -55,15 +55,73 @@ def native_payload(lock,native,destination,platform):
             raise ValueError('Native ZIP checksum mismatch: '+path)
     for name in ('mt5sim-cpp','mt5sim-gui','mt5-inference-cli'):
         if not (destination/'bin'/(name+('.exe' if platform=='windows' else ''))).is_file():raise ValueError('Missing native program: '+name)
-    qt=destination/'bin/plugins/platforms'/('qwindows.dll' if platform=='windows' else 'libqxcb.so')
-    if not qt.is_file():raise ValueError('Missing Qt platform plugin: '+str(qt))
-    if platform=='windows':
+    if 'indicator_cpp' in lock['components']:
+        suffix = '.dll' if platform == 'windows' else '.so'
+        indicators = sorted((destination/'bin/indicators').glob('*'+suffix))
+        experts = sorted((destination/'bin/eas').glob('*'+suffix))
+        chart = destination/'bin'/('mt5sim_chart_replay_host'+suffix)
+        if not indicators or not experts or not chart.is_file():
+            raise ValueError('Missing native program modules or chart replay host')
+        binaries = {row['file'].replace('\\','/'): row for row in report.get('binaries', [])}
+        for path, component in [(p, 'indicator_cpp') for p in indicators] + [(p, 'ea_cpp') for p in experts] + [(chart, 'simulator_cpp')]:
+            row = binaries.get(path.relative_to(destination).as_posix(), {})
+            if (row.get('component') != component or row.get('commit') != lock['components'][component]['commit']
+                    or row.get('version') != lock['version'] or row.get('lock_digest') != mf.digest(lock)):
+                raise ValueError('Missing/incorrect native module version evidence: '+str(path))
+    if mf.managed_layout(lock):
+        marker = destination / "marketforge-runtime.layout"
+        if not marker.is_file() or marker.read_text(encoding="utf-8").strip() != mf.RUNTIME_MARKER:
+            raise ValueError("Missing native managed runtime marker")
+    if "inference_backends" in lock:
+        provenance = mf.read(destination / "native-backend-provenance.json")
+        mf.validate_native_provenance(lock, provenance, platform == "windows")
+        if provenance != mf.read(summaries[0]).get("native_backend_provenance"):
+            raise ValueError("Runtime SDK provenance differs from native build reports")
+        mf.verify_backend_rows(lock, report, platform == "windows")
+        for family, path in mf.inference_paths(destination, lock, platform == "windows").items():
+            if not path.is_file():
+                raise ValueError("Missing runtime inference: " + family)
+        actual = {p.relative_to(destination).as_posix() for p in destination.rglob("*")
+                  if p.is_file() and p.name != "SHA256SUMS.json"}
+        if actual != {p.replace("\\", "/") for p in checks}:
+            raise ValueError("Incomplete native runtime checksums")
+    platform_plugin=destination/'bin/plugins/platforms'/('qwindows.dll' if platform=='windows' else 'libqxcb.so')
+    if not platform_plugin.is_file():raise ValueError('Missing Qt platform plugin: '+str(platform_plugin))
+    if platform=='windows' and mf.managed_layout(lock):
+        qt.verify_windows_gui(destination)
+    if platform=='windows' and 'inference_backends' not in lock:
         archives=list(native.rglob(f'marketforge-{lock["version"]}-mt5-windows-x64-lightgbm.zip'))
         if len(archives)!=1:raise ValueError('Missing matching MT5 inference ZIP')
         extract(archives[0],destination/'integrations/mt5')
         inference=destination/'bin/mt5_inference.dll'
         mt5=destination/'integrations/mt5/MQL5/Libraries/mt5_inference.dll'
         if sha(inference)!=sha(mt5):raise ValueError('Simulator and MT5 inference DLL differ')
+
+    if platform == "windows" and "inference_backends" in lock:
+        # MT5 integrations are separate release assets. Do not duplicate every
+        # multi-hundred-MB backend in the simulator installer.
+        import tempfile
+        for family, path in mf.inference_paths(destination, lock, True).items():
+            archives = list(native.rglob(f'marketforge-{lock["version"]}-mt5-windows-x64-{family}.zip'))
+            if len(archives) != 1:
+                raise ValueError("Missing matching MT5 inference ZIP: " + family)
+            with tempfile.TemporaryDirectory() as d:
+                folder = Path(d)
+                extract(archives[0], folder)
+                if mf.read(folder / "suite.lock.json") != lock:
+                    raise ValueError("MT5 integration source lock mismatch")
+                if mf.read(folder / "native-backend-provenance.json") != provenance[family]:
+                    raise ValueError("MT5 integration provenance mismatch")
+                checks = mf.read(folder / "SHA256SUMS.json")
+                files = {p.relative_to(folder).as_posix() for p in folder.rglob("*")
+                         if p.is_file() and p != folder / "SHA256SUMS.json"}
+                if files != set(checks) or any(sha(folder / name) != checksum for name, checksum in checks.items()):
+                    raise ValueError("MT5 integration checksum mismatch: " + family)
+                libraries = folder / "MQL5/Libraries"
+                expected = {p.name: sha(p) for p in path.parent.iterdir() if p.is_file()}
+                actual = {p.name: sha(p) for p in libraries.iterdir() if p.is_file()}
+                if actual != expected:
+                    raise ValueError("Simulator/MT5 backend closure differs: " + family)
 
 
 def python_payload(lock,artifacts,destination,platform):
@@ -108,7 +166,8 @@ def python_payload(lock,artifacts,destination,platform):
     if {x['component'] for x in records}!=set(mf.PYTHON_COMPONENTS) or len(records)!=len(mf.PYTHON_COMPONENTS):raise ValueError('Missing/duplicate own Python wheels')
     config={'version':lock['version'],'python_version':mf.versions(lock['version'])['python'],'lock_digest':mf.digest(lock),
             'supported_versions':lock['python']['supported_versions'],'runner':runner,'torch':lock['python']['torch'],
-            'windows_python_id':'Python.Python.'+lock['build']['tool_python'],'wheels':records,'entry_points':entry_points,'dependency_locks':inventories}
+            'windows_python_id':'Python.Python.'+lock['build']['tool_python'],
+            **({'runtime_layout':lock['runtime_layout']} if mf.managed_layout(lock) else {}),'wheels':records,'entry_points':entry_points,'dependency_locks':inventories}
     mf.write(destination/'python/distribution.json',config)
     shutil.copy2(ROOT/'packaging/python/setup.py',destination/'python/setup.py')
     if platform=='windows':shutil.copy2(ROOT/'packaging/windows/python.ps1',destination/'python/python.ps1')
@@ -122,32 +181,64 @@ def launchers(payload,config,platform):
     directory=payload/'bin';directory.mkdir(exist_ok=True)
     if platform=='linux':
         choices=' '.join('python'+v for v in reversed(config['supported_versions']))
-        script='#!/bin/sh\nroot=/opt/marketforge\nfor py in '+choices+'; do\n  if command -v "$py" >/dev/null 2>&1; then\n    exec "$py" -X utf8 -I "$root/python/setup.py" --root "$root" "$@"\n  fi\ndone\necho "MarketForge: supported Python is missing" >&2\nexit 1\n'
+        managed = mf.managed_layout(config)
+        root_line = ('root=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)\n'
+                     if managed else 'root=/opt/marketforge\n')
+        script='#!/bin/sh\n'+root_line+'for py in '+choices+'; do\n  if command -v "$py" >/dev/null 2>&1; then\n    exec "$py" -X utf8 -I "$root/python/setup.py" --root "$root" "$@"\n  fi\ndone\necho "MarketForge: supported Python is missing" >&2\nexit 1\n'
         target=payload/'python/launch.sh';target.write_text(script);target.chmod(0o755)
+        launch = ('#!/bin/sh\n'+root_line+'exec "$root/python/launch.sh" '
+                  if managed else '#!/bin/sh\nexec /opt/marketforge/python/launch.sh ')
         for name in config['entry_points']:
-            path=directory/name;path.write_text('#!/bin/sh\nexec /opt/marketforge/python/launch.sh run '+shell_text(name)+' "$@"\n');path.chmod(0o755)
-        for name,args in [('marketforge-python-setup','setup'),('marketforge-python-doctor','doctor')]:
-            path=directory/name;path.write_text('#!/bin/sh\nexec /opt/marketforge/python/launch.sh '+args+' "$@"\n');path.chmod(0o755)
+            path=directory/name;path.write_text(launch+'run '+shell_text(name)+' "$@"\n');path.chmod(0o755)
+        commands=[('marketforge-python-setup','setup'),('marketforge-python-doctor','doctor')]
+        if managed:commands.append(('marketforge-terminal','terminal'))
+        for name,args in commands:
+            path=directory/name;path.write_text(launch+args+' "$@"\n');path.chmod(0o755)
     else:
-        state='%LOCALAPPDATA%\\MarketForge\\installations\\'+config['version']+'-'+config['lock_digest'][:16]+'\\python-env.txt'
+        managed = mf.managed_layout(config)
+        state=('%MARKETFORGE_HOME%\\Config\\installations\\' if managed else '%LOCALAPPDATA%\\MarketForge\\installations\\')+config['version']+'-'+config['lock_digest'][:16]+'\\python-env.txt'
+        env_header = ('if not defined MARKETFORGE_HOME set "MARKETFORGE_HOME=%LOCALAPPDATA%\\MarketForge"\r\n'
+                      'set "MT5_ROOT=%MARKETFORGE_HOME%"\r\n'
+                      'set "MT5_STORE=%MARKETFORGE_HOME%\\MarketData"\r\n'
+                      'set "MT5_MODELS_ROOT=%MARKETFORGE_HOME%\\Models"\r\n'
+                      'set "MT5_PROJECTS="\r\n') if managed else ''
+
         for name in config['entry_points']:
-            (directory/(name+'.cmd')).write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\nif not exist "'+state+'" (\r\n  echo Run marketforge-python-setup first. 1>&2\r\n  exit /b 1\r\n)\r\nfor /f "tokens=2 delims=:" %%C in (\'chcp\') do set "MF_OLD_CP=%%C"\r\nchcp 65001 >nul\r\nfor /f "usebackq delims=" %%P in ("'+state+'") do set "MF_VENV=%%P"\r\nchcp %MF_OLD_CP% >nul\r\n"%MF_VENV%\\Scripts\\'+name+'.exe" %*\r\nexit /b %errorlevel%\r\n')
+            (directory/(name+'.cmd')).write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'+env_header+'if not exist "'+state+'" (\r\n  echo Run marketforge-python-setup first. 1>&2\r\n  exit /b 1\r\n)\r\nfor /f "tokens=2 delims=:" %%C in (\'chcp\') do set "MF_OLD_CP=%%C"\r\nchcp 65001 >nul\r\nfor /f "usebackq delims=" %%P in ("'+state+'") do set "MF_VENV=%%P"\r\nchcp %MF_OLD_CP% >nul\r\n"%MF_VENV%\\Scripts\\'+name+'.exe" %*\r\nexit /b %errorlevel%\r\n')
         (directory/'marketforge-python-setup.cmd').write_text('@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Setup %*\r\nexit /b %errorlevel%\r\n')
-        (directory/'marketforge-shell.cmd').write_text('@echo off\r\nset "PATH=%~dp0;%PATH%"\r\ncmd.exe /K\r\n')
+        if managed:
+            (directory/'marketforge-terminal.cmd').write_text(
+                '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
+                'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Terminal %*\r\n'
+                'exit /b %errorlevel%\r\n')
+            (directory/'marketforge-shell.cmd').write_text(
+                '@echo off\r\n"%~dp0marketforge-terminal.cmd" %*\r\n')
+        else:
+            (directory/'marketforge-shell.cmd').write_text('@echo off\r\nset "PATH=%~dp0;%PATH%"\r\ncmd.exe /K\r\n')
 
 
 def build_deb(lock,payload,output,config):
-    staging=output/'deb-root';root=staging/'opt/marketforge';root.parent.mkdir(parents=True);shutil.copytree(payload,root)
+    staging=output/'deb-root';root=staging/mf.linux_payload_root(lock).relative_to('/');root.parent.mkdir(parents=True);shutil.copytree(payload,root)
     wrappers=staging/'usr/bin';wrappers.mkdir(parents=True)
     for file in (payload/'bin').iterdir():
         if file.is_file() and file.suffix not in ('.so','.dll','.conf') and (file.stat().st_mode&0o111):
-            target=wrappers/file.name;target.write_text('#!/bin/sh\nexec /opt/marketforge/bin/'+file.name+' "$@"\n');target.chmod(0o755)
-    for relative,source in [('usr/share/applications/marketforge.desktop','marketforge.desktop'),('usr/share/icons/hicolor/scalable/apps/marketforge.svg','marketforge.svg')]:
+            target=wrappers/file.name
+            if mf.managed_layout(lock):
+                target.symlink_to(os.path.relpath(root/'bin'/file.name, wrappers))
+            else:
+                target.write_text('#!/bin/sh\nexec /opt/marketforge/bin/'+file.name+' "$@"\n');target.chmod(0o755)
+    desktop_files=[('usr/share/applications/marketforge.desktop','marketforge.desktop'),('usr/share/icons/hicolor/scalable/apps/marketforge.svg','marketforge.svg')]
+    if mf.managed_layout(lock):desktop_files.append(('usr/share/applications/marketforge-terminal.desktop','marketforge-terminal.desktop'))
+    for relative,source in desktop_files:
         target=staging/relative;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/'packaging/linux'/source,target)
     control=staging/'DEBIAN';control.mkdir()
     version=lock['version'][1:].replace('-rc','~rc')
     highest=int(lock['python']['supported_versions'][-1].split('.')[1])+1
-    depends=f'python3 (>= {lock["python"]["supported_versions"][0]}), python3 (<< 3.{highest}), python3-venv, libc6 (>= 2.39), libstdc++6, '+', '.join(qt.linux_runtime_packages())
+    python_depends=f'python3 (>= {lock["python"]["supported_versions"][0]}), python3 (<< 3.{highest}), python3-venv'
+    depends='libc6 (>= 2.39), libstdc++6, '+', '.join(qt.linux_runtime_packages())
+    if mf.managed_layout(lock):
+        depends+='\nRecommends: '+python_depends
+    else:depends=python_depends+', '+depends
     size=sum(p.stat().st_size for p in root.rglob('*') if p.is_file())//1024
     (control/'control').write_text(f'Package: marketforge-suite\nVersion: {version}\nArchitecture: amd64\nMaintainer: MarketForge contributors\nSection: science\nPriority: optional\nDepends: {depends}\nInstalled-Size: {size}\nHomepage: https://github.com/develloup/mt5-suite\nDescription: MarketForge trading research and simulation suite\n Includes simulator GUI/CLI, inference and own Python wheels.\n Run marketforge-python-setup as your normal user after installation.\n',encoding='utf-8')
     filename=output/'dist'/f'marketforge-suite_{version}_amd64.deb'
@@ -155,7 +246,9 @@ def build_deb(lock,payload,output,config):
     subprocess.run(['dpkg-deb','--info',str(filename)],check=True)
     # Extract again, then inspect the installed path/permission contract.
     extracted=output/'deb-inspection';subprocess.run(['dpkg-deb','--extract',str(filename),str(extracted)],check=True)
-    for name in ['mt5sim-gui','mt5sim-cpp','mt5-inference-cli','marketforge-python-setup',*config['entry_points']]:
+    names=['mt5sim-gui','mt5sim-cpp','mt5-inference-cli','marketforge-python-setup',*config['entry_points']]
+    if mf.managed_layout(lock):names.append('marketforge-terminal')
+    for name in names:
         if not os.access(extracted/'usr/bin'/name,os.X_OK):raise ValueError('Missing executable DEB launcher: '+name)
     return filename
 
@@ -179,11 +272,14 @@ def build_windows(lock,payload,output):
     shutil.copy2(ROOT/'packaging/windows/installer.nsi',build/'installer.nsi')
     filename=(output/'dist'/f'marketforge-{lock["version"]}-windows-x64-setup.exe').resolve()
     (build/'build.nsh').write_text('!define MF_VERSION "'+lock['version']+'"\n!define MF_WINDOWS_VERSION "'+mf.versions(lock['version'])['numeric']+'.0"\n!define MF_PAYLOAD "'+nsis_string(payload.resolve())+'"\n!define MF_OUTPUT "'+nsis_string(filename)+'"\n',encoding='utf-8')
+    if mf.managed_layout(lock):
+        with (build/'build.nsh').open('a',encoding='utf-8') as stream:stream.write('!define MF_MANAGED_LAYOUT\n')
     files=['Delete "$INSTDIR\\'+nsis_string(p.relative_to(payload).as_posix().replace('/','\\'))+'"' for p in sorted(payload.rglob('*')) if p.is_file()]
     folders=['RMDir "$INSTDIR\\'+nsis_string(p.relative_to(payload).as_posix().replace('/','\\'))+'"' for p in sorted(payload.rglob('*'),key=lambda p:len(p.parts),reverse=True) if p.is_dir()]
     (build/'uninstall-files.nsh').write_text('\n'.join(files+folders)+'\n',encoding='utf-8')
     subprocess.run([compiler,str((build/'installer.nsi').resolve())],cwd=build,check=True)
-    if filename.read_bytes()[:2]!=b'MZ':raise ValueError('NSIS did not produce a Windows executable')
+    with filename.open('rb') as stream:
+        if stream.read(2)!=b'MZ':raise ValueError('NSIS did not produce a Windows executable')
     return filename
 
 
@@ -194,8 +290,11 @@ def package(lock,native,python,output,platform):
     native_payload(lock,native,payload,platform)
     config=python_payload(lock,python,payload,platform);launchers(payload,config,platform)
     mf.write(payload/'installation.json',{'product':lock['product'],'version':lock['version'],'platform':platform,'lock_digest':mf.digest(lock)})
+    if mf.managed_layout(lock):
+        mf.write(payload/'installed-payload.json',mf.payload_inventory(payload))
     built=build_deb(lock,payload,output,config) if platform=='linux' else build_windows(lock,payload,output)
     report={'success':True,'version':lock['version'],'lock_digest':mf.digest(lock),'installer':built.name,'sha256':sha(built),'python_wheels':config['wheels']}
+    if mf.managed_layout(lock):report['payload_sha256']=sha(payload/'installed-payload.json')
     mf.write(output/'summary.json',report);mf.write(output/'marketforge-versions.json',report)
     return built
 

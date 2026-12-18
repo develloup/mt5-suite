@@ -67,6 +67,8 @@ def stable_manifest(candidate,manifest_path,tooling_commit=None):
     for cell,packages in inventories.items():
         if not OWN_PYTHON.issubset(packages) or any(packages[name]!=version['python'] for name in OWN_PYTHON):
             raise ValueError('RC own Python distributions are missing or have another version: '+cell)
+    if "inference_backends" in candidate and "native_backend_provenance" not in candidate:
+        raise ValueError("RC has no complete native backend provenance")
     target='v'+version['numeric']
     value={k:copy.deepcopy(v) for k,v in candidate.items() if k not in {'suite_commit','promotion'}}
     value['version']=target
@@ -209,8 +211,8 @@ def verify_rc_configuration(current,original,candidate):
             raise ValueError('RC lock changed an explicitly pinned DSL source SHA: '+key)
         entry['commit'] = commit
         entry.pop('ref', None)
-    difference=first_difference({k:v for k,v in expected.items() if k!='python_dependencies'},
-                                {k:v for k,v in candidate.items() if k!='python_dependencies'},'RC lock')
+    difference=first_difference({k:v for k,v in expected.items() if k not in {'python_dependencies','native_backend_provenance'}},
+                                {k:v for k,v in candidate.items() if k not in {'python_dependencies','native_backend_provenance'}},'RC lock')
     if difference:raise ValueError('RC lock differs from its original manifest: '+difference)
 
 
@@ -290,7 +292,7 @@ def verify_build(candidate,lock,bundle):
     if actual!=set(hashes):raise ValueError('Suite artifact file set changed after assembly')
     for name,expected_hash in hashes.items():
         path=bundle/name
-        if Path(name).is_absolute() or '..' in Path(name).parts or hashlib.sha256(path.read_bytes()).hexdigest()!=expected_hash:
+        if Path(name).is_absolute() or '..' in Path(name).parts or mf.file_sha256(path)!=expected_hash:
             raise ValueError('Suite artifact checksum mismatch: '+name)
     actual_pins=mf.read(bundle/'python-dependencies.json')
     if actual_pins!=lock['python_dependencies']:raise ValueError('Stable runtime dependency versions differ from the selected RC baseline')
@@ -306,8 +308,8 @@ def stage_assets(lock,bundle,output):
     wanted=[]
     for runner,platform in zip(systems,('linux','windows')):
         native=bundle/('marketforge-cpp-'+runner)
-        for kind in (('runtime','sdk','mt5') if platform=='windows' else ('runtime','sdk')):
-            name=f'marketforge-{version}-{kind}-{platform}-x64-lightgbm.zip'
+        for kind, family in mf.native_archive_specs(lock, platform):
+            name=f'marketforge-{version}-{kind}-{platform}-x64-{family}.zip'
             matches=list(native.rglob(name))
             if len(matches)!=1:raise ValueError('Missing/ambiguous native release archive: '+name)
             wanted.append(matches[0])
@@ -323,7 +325,7 @@ def stage_assets(lock,bundle,output):
             dsl_identity.get('lock_digest') != mf.digest(lock)):
         raise ValueError('Missing/invalid DSL release gate')
     dsl_archive = dsl / f'marketforge-{version}-dsl-configurations.zip'
-    if not dsl_archive.is_file() or hashlib.sha256(dsl_archive.read_bytes()).hexdigest() != dsl_summary.get('sha256'):
+    if not dsl_archive.is_file() or mf.file_sha256(dsl_archive) != dsl_summary.get('sha256'):
         raise ValueError('DSL release archive checksum mismatch')
     mf.verify_dsl_archive(dsl_archive)
     mf.verify_dsl_attestation(lock, dsl)
@@ -342,7 +344,9 @@ def stage_assets(lock,bundle,output):
         if (output/source.name).exists():raise ValueError('Duplicate release asset name')
         shutil.copy2(source,output/source.name)
     mf.write(output/'installation-verification.json',{runner:mf.read(bundle/('marketforge-validation-'+runner)/'installation.json') for runner in systems})
-    for name in ('suite.lock.json','python-dependencies.json'):shutil.copy2(bundle/name,output/name)
+    for name in ('suite.lock.json','python-dependencies.json',
+                 *(('native-backend-provenance.json',) if 'inference_backends' in lock else ())):
+        shutil.copy2(bundle/name,output/name)
     return output
 
 
@@ -355,7 +359,7 @@ def publish(api,repository,lock,output,body):
     if actual!=set(plan['assets'])|{'release-assets.json'}:raise ValueError('Unexpected release files')
     for name,info in plan['assets'].items():
         file=output/name
-        if hashlib.sha256(file.read_bytes()).hexdigest()!=info['sha256'] or file.stat().st_size!=info['size']:raise ValueError('Release asset changed: '+name)
+        if mf.file_sha256(file)!=info['sha256'] or file.stat().st_size!=info['size']:raise ValueError('Release asset changed: '+name)
     version=lock['version'];tag=peel_tag(api,repository,version)
     if tag is not None and tag!=lock['suite_commit']:raise ValueError('Existing tag points to another commit')
     previous=api.get(f'repos/{repository}/releases/tags/{version}',missing=True)
@@ -375,7 +379,7 @@ def publish(api,repository,lock,output,body):
     # A retry never destroys a different uploaded file. Missing files may be added.
     files={p.name:p for p in output.iterdir() if p.is_file()}
     for name,file in sorted(files.items()):
-        expected='sha256:'+hashlib.sha256(file.read_bytes()).hexdigest()
+        expected='sha256:'+mf.file_sha256(file)
         if name in remote_by_name:
             if remote_by_name[name].get('digest')!=expected or remote_by_name[name].get('size')!=file.stat().st_size:
                 raise ValueError('Draft asset differs from this build; it will not be overwritten: '+name)
@@ -384,7 +388,7 @@ def publish(api,repository,lock,output,body):
     if {x['name'] for x in uploaded}!=actual:raise ValueError('Release upload is incomplete; draft retained')
     for asset in uploaded:
         file=files[asset['name']]
-        if asset.get('state')!='uploaded' or asset.get('digest')!='sha256:'+hashlib.sha256(file.read_bytes()).hexdigest() or asset.get('size')!=file.stat().st_size:
+        if asset.get('state')!='uploaded' or asset.get('digest')!='sha256:'+mf.file_sha256(file) or asset.get('size')!=file.stat().st_size:
             raise ValueError('Uploaded asset failed digest/size verification; draft retained')
     if peel_tag(api,repository,version)!=lock['suite_commit']:raise ValueError('Tag target changed during upload; draft retained')
     tag_components(api,repository,lock)

@@ -1,12 +1,12 @@
 """Unit tests do not require real market data or installed MT5 packages."""
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import json
 from pathlib import Path
 
-import pytest
+import tempfile
+import unittest
 
 MODULE = Path(__file__).resolve().parents[1] / "tools" / "validate_dsl_release.py"
 spec = importlib.util.spec_from_file_location("validate_dsl_release_p29", MODULE)
@@ -31,33 +31,40 @@ def _fixture(tmp_path: Path) -> tuple[Path, Path]:
     return repo, dest
 
 
-def test_valid_manifest(tmp_path):
-    repo, dest = _fixture(tmp_path)
-    assert len(mod.check_manifest(repo, dest, language="pisl", count=1)["files"]) == 1
+class DslReleaseValidation(unittest.TestCase):
+    def test_valid_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo, dest = _fixture(Path(directory))
+            self.assertEqual(len(mod.check_manifest(repo, dest, language="pisl", count=1)["files"]), 1)
+
+    def test_rejects_invalid_manifests(self):
+        for mutation in ("source", "generated", "reference", "traversal", "extra", "duplicate"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                repo, dest = _fixture(Path(directory))
+                manifest_path = dest / "dsl-export-manifest.json"
+                obj = json.loads(manifest_path.read_text())
+                if mutation == "source":
+                    (repo / "models/source.pisl").write_text("changed")
+                elif mutation == "generated":
+                    (dest / "models/a.yaml").write_text("changed")
+                elif mutation == "reference":
+                    (repo / "models/a.yaml").write_text("changed")
+                elif mutation == "traversal":
+                    obj["files"][0]["target"] = "../outside.yaml"
+                elif mutation == "extra":
+                    (dest / "models/extra.yaml").write_text("id: extra")
+                else:
+                    obj["files"].append(obj["files"][0].copy())
+                manifest_path.write_text(json.dumps(obj))
+                with self.assertRaises(mod.ReleaseGateError):
+                    mod.check_manifest(repo, dest, language="pisl", count=(2 if mutation == "duplicate" else 1))
+
+    def test_release_gate_requires_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp_path = Path(directory)
+            with self.assertRaisesRegex(mod.ReleaseGateError, "P28 repository tool missing"):
+                mod.release_gate(tmp_path / "models", tmp_path / "orchestrations", tmp_path / "dist")
 
 
-@pytest.mark.parametrize("mutation", ["source", "generated", "reference", "traversal", "extra", "duplicate"])
-def test_rejects_invalid_manifests(tmp_path, mutation):
-    repo, dest = _fixture(tmp_path)
-    manifest_path = dest / "dsl-export-manifest.json"
-    obj = json.loads(manifest_path.read_text())
-    if mutation == "source":
-        (repo / "models/source.pisl").write_text("changed")
-    elif mutation == "generated":
-        (dest / "models/a.yaml").write_text("changed")
-    elif mutation == "reference":
-        (repo / "models/a.yaml").write_text("changed")
-    elif mutation == "traversal":
-        obj["files"][0]["target"] = "../outside.yaml"
-    elif mutation == "extra":
-        (dest / "models/extra.yaml").write_text("id: extra")
-    else:
-        obj["files"].append(obj["files"][0].copy())
-    manifest_path.write_text(json.dumps(obj))
-    with pytest.raises(mod.ReleaseGateError):
-        mod.check_manifest(repo, dest, language="pisl", count=(2 if mutation == "duplicate" else 1))
-
-
-def test_release_gate_requires_sources(tmp_path):
-    with pytest.raises(mod.ReleaseGateError, match="P28 repository tool missing"):
-        mod.release_gate(tmp_path / "models", tmp_path / "orchestrations", tmp_path / "dist")
+if __name__ == "__main__":
+    unittest.main()

@@ -28,7 +28,7 @@ class DslSuiteP30(unittest.TestCase):
         lock = mf.freeze(manifest, 'a' * 40, lambda repo, ref: (calls.append((repo, ref)) or 'b' * 40))
         self.assertEqual({key: entry['commit'] for key, entry in lock['dsl_sources'].items()},
                          {'models': 'b' * 40, 'orchestrations': 'b' * 40})
-        self.assertEqual(len(calls), 11)
+        self.assertEqual(len(calls), 12)
         self.assertEqual(mf.outputs(lock)['dsl_models_ref'], 'b' * 40)
         self.assertEqual(mf.outputs(lock)['dsl_orchestrations_ref'], 'b' * 40)
 

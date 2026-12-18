@@ -6,6 +6,7 @@
 #include <mt5sim/mql5/runtime_api.hpp>
 #include <filesystem>
 #include <stdexcept>
+#include <string_view>
 
 int main() {
     static_assert(MT5SIM_RUNTIME_API_VERSION >= 38);
@@ -19,6 +20,10 @@ int main() {
     const auto* api = mt5_inference_get_api();
     if (!api || api->abi_version != MT5_INFERENCE_ABI_VERSION)
         throw std::runtime_error("Installed inference ABI mismatch");
+#ifdef EXPECTED_INFERENCE_FAMILY
+    if (std::string_view(mt5_inference_model_family()) != EXPECTED_INFERENCE_FAMILY)
+        throw std::runtime_error("Installed inference backend mismatch");
+#endif
     mt5trading::common::ProjectPaths paths{std::filesystem::current_path()};
     if (paths.root().empty()) throw std::runtime_error("Shared Common call failed");
 }

@@ -16,6 +16,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 import marketforge as mf
 from cpp_integration_fixture import generate
+import qt_runtime as qt
 
 REQUIRED=('fresh_install','native','python','reinstall','uninstall','data_preserved')
 
@@ -41,8 +42,7 @@ def cmd_command(executable,launcher,option):
 
 
 def installer_file(folder,version,windows):
-    name=(f'marketforge-{version}-windows-x64-setup.exe' if windows else
-          f'marketforge-suite_{version[1:].replace("-rc","~rc")}_amd64.deb')
+    name=mf.installer_name(version,'windows' if windows else 'linux')
     paths=list(folder.rglob(name))
     if len(paths)!=1:raise ValueError('Missing/ambiguous installer: '+name)
     return paths[0].resolve()
@@ -54,41 +54,83 @@ def environment(output,windows):
     result['PYTHONUTF8']='1';result['QT_QPA_PLATFORM']='offscreen'
     # Disposable test data, with a space and non-ASCII path for the venv launchers.
     result['LOCALAPPDATA' if windows else 'XDG_DATA_HOME']=str(output/'User data ü')
+    # Exercise the documented defaults, not a mandatory override.
+    result.pop('MARKETFORGE_HOME',None)
+    result.pop('MARKETFORGE_INFERENCE_BACKEND',None)
+    result['HOME']=str(output/'User data ü')
+    if windows:result['USERPROFILE']=result['HOME']
+    result['XDG_CONFIG_HOME']=str(output/'User data ü'/'xdg-config')
+    result['XDG_CACHE_HOME']=str(output/'User data ü'/'xdg-cache')
     return result
 
 
 class Verification:
     def __init__(self,lock,installers,output):
         self.lock=lock;self.installers=installers;self.output=output;self.windows=sys.platform=='win32'
-        self.env=environment(output,self.windows);self.checked={};self.pending={};self.venvs=[]
+        self.env=environment(output,self.windows);self.checked={};self.pending={};self.venvs=[];self.user_files={};self.public_files={}
         self.user=output/'User data ü';self.user.mkdir(parents=True)
+        self.managed_user=self.user/('MarketForge' if self.windows else '.marketforge')
+        self.legacy_user=self.user/('MarketForge' if self.windows else 'marketforge')
         self.sentinel=self.user/'models-and-results.txt';self.sentinel.write_text('preserve user data\n')
+        self.development_files={}
+        if mf.managed_layout(lock):
+            # Leave a simulated development tree in the environment. The
+            # application must not adopt or modify it, even on first startup.
+            development=self.user/'Exchange/Metatrader5'
+            for folder in (development/'MarketData',development/'Experts',development/'Indicators',
+                           development/'Libraries',development/'Models',development/'Runtime',development/'Files',
+                           self.user/'.mtsim',self.user/'Projects/Production'):
+                folder.mkdir(parents=True,exist_ok=True)
+                sentinel=folder/'keep.txt';sentinel.write_bytes(b'development data\n')
+                self.development_files[sentinel]=sentinel.read_bytes()
+            self.development_tree={p for base in (self.user/'Exchange',self.user/'.mtsim',self.user/'Projects')
+                                   for p in base.rglob('*')}
+            self.env.update(MT5_ROOT=str(development),MT5_STORE=str(development/'MarketData'),
+                            MT5_MODELS_ROOT=str(development/'Models'),MT5_PROJECTS=str(self.user/'Projects/Production'),
+                            MT5SIM_RUNTIME_DATA_ROOT=str(development/'Runtime'),MT5SIM_FILES_ROOT=str(development/'Files'))
+
         mf.write(output/'verification.lock.json',lock)
         self.evidence={'version':lock['version'],'lock_digest':mf.digest(lock),'checks':self.checked,
                        'upgrade_from':lock.get('verification',{}).get('upgrade_from'),'profile':'base',
                        'python':sys.version,'platform':sys.platform}
 
-    def command(self,args,timeout=600,env=None):
+    def command(self,args,timeout=600,env=None,expect_error=None):
         with (self.output/'commands.log').open('a',encoding='utf-8') as stream:
             stream.write('\n$ '+(args if isinstance(args,str) else repr(list(map(str,args))))+'\n');stream.flush()
             result=subprocess.run(args if isinstance(args,str) else list(map(str,args)),cwd=self.output,
                 env=env or self.env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                 text=True,encoding='utf-8',errors='replace',timeout=timeout)
             stream.write(result.stdout);stream.write(f'\nExit: {result.returncode}\n')
+        if expect_error is not None:
+            if not result.returncode or expect_error not in result.stdout:
+                raise RuntimeError(f'Expected failure {expect_error!r}; got {result.returncode}: {result.stdout[-4000:]}')
+            return result.stdout
         if result.returncode:raise RuntimeError(f'Command failed ({result.returncode}); see {self.output / "commands.log"}\n{result.stdout[-4000:]}')
         return result.stdout
 
     def root(self,version):
-        return self.output/'Program Files'/'MarketForge'/version if self.windows else Path('/opt/marketforge')
+        if self.windows:return self.output/'Program Files'/'MarketForge'/version
+        if version == self.lock['version']:
+            return mf.linux_payload_root(self.lock)
+        # v1.0 used /opt; managed releases start with v1.1.
+        if mf.managed_layout(self.lock) and tuple(map(int,mf.versions(version)['numeric'].split('.'))) >= (1,1,0):
+            return mf.linux_payload_root(self.lock)
+        return Path('/opt/marketforge')
 
-    def install(self,file,version):
-        root=self.root(version);self.pending[version]=root
+    def install(self,file,version,native_only=False):
+        root=self.root(version);reinstall=version in self.pending;self.pending[version]=root
         if self.windows:
-            self.command(nsis_command(file,['/S','/PYTHON='+sys.executable],root),timeout=1200)
+            options=['/S','/NOPYTHON'] if native_only else ['/S','/PYTHON='+sys.executable]
+            self.command(nsis_command(file,options,root),timeout=1200)
         else:
-            self.command(['sudo','-n','apt-get','install','-y',file],timeout=600)
+            self.command(['sudo','-n','apt-get','install','-y',*(['--reinstall'] if reinstall else []),*(['--no-install-recommends'] if native_only else []),file],timeout=600)
+            if version == self.lock['version'] and mf.managed_layout(self.lock):
+                user=self.managed_user
+                paths=self.command(['/usr/bin/mt5sim-cpp','--marketforge-paths'])
+                mf.verify_managed_paths(root,user,paths)
             # The DEB has no root postinst; set up Python as the normal user.
-            self.command([sys.executable,'-X','utf8','-I',root/'python/setup.py','--root',root,'setup','--profile','base'],timeout=1200)
+            if not native_only:
+                self.command([sys.executable,'-X','utf8','-I',root/'python/setup.py','--root',root,'setup','--profile','base'],timeout=1200)
         installed=mf.read(root/'suite.lock.json')
         if installed['version']!=version or (version==self.lock['version'] and mf.digest(installed)!=mf.digest(self.lock)):
             raise ValueError('Wrong installed manifest/baseline')
@@ -101,6 +143,25 @@ class Verification:
                 for name in ('mt5sim-cpp','mt5sim-gui','mt5-inference-cli','marketforge-python-setup'):
                     if not os.access('/usr/bin/'+name,os.X_OK):raise ValueError('Missing DEB launcher: '+name)
                 if not Path('/usr/share/applications/marketforge.desktop').is_file():raise ValueError('Missing desktop entry')
+                if version==self.lock['version'] and mf.managed_layout(self.lock):
+                    if not Path('/usr/share/applications/marketforge-terminal.desktop').is_file():raise ValueError('Missing terminal desktop entry')
+                    for desktop,command,terminal in [('marketforge','mt5sim-gui','false'),('marketforge-terminal','marketforge-terminal','true')]:
+                        fields=dict(line.split('=',1) for line in Path('/usr/share/applications',desktop+'.desktop').read_text(encoding='utf-8').splitlines() if '=' in line)
+                        if fields.get('Exec')!=command or fields.get('Terminal')!=terminal:
+                            raise ValueError('Wrong desktop launcher: '+desktop)
+                    config=mf.read(root/'python/distribution.json')
+                    commands=('mt5sim-cpp','mt5sim-gui','mt5-inference-cli','marketforge-python-setup',
+                              'marketforge-python-doctor','marketforge-terminal',*config['entry_points'])
+                    public=[Path('/usr/share/applications/marketforge.desktop'),
+                            Path('/usr/share/applications/marketforge-terminal.desktop'),
+                            Path('/usr/share/icons/hicolor/scalable/apps/marketforge.svg')]
+                    for name in commands:
+                        link=Path('/usr/bin',name)
+                        if not link.is_symlink() or link.resolve()!=(root/'bin'/name).resolve() or not os.access(link,os.X_OK):
+                            raise ValueError('Wrong public executable target: '+name)
+                        public.append(link)
+                    if not all(path.exists() for path in public):raise ValueError('Missing DEB public file')
+                    self.public_files[version]=public
             return
         import winreg
         key='Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MarketForge-'+version
@@ -113,8 +174,59 @@ class Verification:
             if present:raise ValueError('Missing uninstall registration')
         # Windows known-folder location; APPDATA can be redirected independently.
         menu=Path(os.environ['APPDATA'])/'Microsoft/Windows/Start Menu/Programs'/('MarketForge '+version)
-        for name in ('Simulator','MarketForge Shell','Python einrichten','Deinstallieren'):
+        managed=mf.managed_layout(self.lock) and tuple(map(int,mf.versions(version)['numeric'].split('.'))) >= (1,1,0)
+        for name in ('Simulator','MarketForge Terminal' if managed else 'MarketForge Shell','Python einrichten','Deinstallieren'):
             if (menu/(name+'.lnk')).is_file()!=present:raise ValueError('Incorrect Start Menu state: '+name)
+        if present and managed:
+            # The GUI shortcut must bypass both cmd/PowerShell and Python.
+            ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+            script=("$s=New-Object -ComObject WScript.Shell;"
+                    "$l=$s.CreateShortcut($env:MF_SHORTCUT);"
+                    "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
+                    "@{target=$l.TargetPath;arguments=$l.Arguments}|ConvertTo-Json -Compress")
+            for name,target in [('Simulator',root/'bin/mt5sim-gui.exe'),
+                                ('MarketForge Terminal',root/'bin/marketforge-terminal.cmd')]:
+                values=json.loads(self.command([ps,'-NoProfile','-NonInteractive','-Command',script],
+                                     env={**self.env,'MF_SHORTCUT':str(menu/(name+'.lnk'))},timeout=30))
+                if Path(values['target']).resolve()!=target.resolve() or values['arguments']:
+                    raise ValueError('Wrong Start Menu target: '+name)
+
+    def native_only(self,root):
+        # No Python setup and no inherited SDK/Python path. Verify a real
+        # MainWindow, not just the executable's version/help output.
+        config=mf.read(root/'python/distribution.json')
+        user=self.managed_user
+        pointer=user/'Config/installations'/(config['version']+'-'+config['lock_digest'][:16])/'python-env.txt'
+        if pointer.exists() or (user/'.venv').exists():raise ValueError('Native-only install created a Python environment')
+        clean={k:v for k,v in self.env.items() if not k.startswith(('PYTHON','PIP_'))}
+        binary=root/'bin'
+        if self.windows:
+            qt.verify_windows_gui(root)
+            system=Path(os.environ['SystemRoot'])
+            clean['PATH']=os.pathsep.join(map(str,[binary,system/'System32',system]))
+        else:
+            clean['PATH']='/usr/bin:/bin'
+        clean['QT_QPA_PLATFORM']='windows' if self.windows else 'offscreen'
+        report=self.command([binary/('mt5sim-gui.exe' if self.windows else 'mt5sim-gui'),'--gui-probe'],env=clean,timeout=60)
+        self.evidence['gui_startup']=qt.verify_gui_probe(report,self.windows)
+        if self.windows:
+            desktop=report
+        else:
+            # Offscreen is useful for CI generally, but not a desktop test.
+            # Xvfb exercises the actual shipped xcb platform plugin.
+            clean['QT_QPA_PLATFORM']='xcb'
+            desktop=self.command(['xvfb-run','-a',binary/'mt5sim-gui','--gui-probe'],env=clean,timeout=60)
+        self.evidence['desktop_gui']=qt.verify_gui_probe(desktop,self.windows,desktop=True)
+        self.checked['desktop_gui']=True
+        paths=self.command([binary/'mt5sim-cpp.exe' if self.windows else '/usr/bin/mt5sim-cpp','--marketforge-paths'],env=clean)
+        mf.verify_managed_paths(root,user,paths)
+        override=self.user/'Override ü'
+        path_info=self.command([binary/('mt5sim-cpp.exe' if self.windows else 'mt5sim-cpp'),'--marketforge-paths'],
+                               env={**clean,'MARKETFORGE_HOME':str(override)})
+        mf.verify_managed_paths(root,override,path_info)
+        self.checked['default_user_root']=True
+        if pointer.exists() or (user/'.venv').exists():raise ValueError('GUI startup created a Python environment')
+        self.checked['native_only_gui']=True
 
     def native(self,root):
         suffix='.exe' if self.windows else '';binary=root/'bin';library=root/('bin' if self.windows else 'lib')
@@ -127,27 +239,60 @@ class Verification:
         for name in ('mt5sim-cpp','mt5sim-gui','mt5-inference-cli'):
             installed_version(self.command([binary/(name+suffix),'--version'],env=clean),self.lock['version'])
         self.command([binary/('mt5sim-gui'+suffix),'--help'],env=clean)
-        inference=library/('mt5_inference.dll' if self.windows else 'libmt5_inference.so')
-        info=self.command([binary/('mt5-inference-cli'+suffix),'--library',inference,'--info'],env=clean)
-        if 'lightgbm' not in info.lower():raise ValueError('Wrong inference backend')
+        paths = mf.inference_paths(root, self.lock, self.windows)
+        model_ea=binary/'eas'/('model_inference_ea.dll' if self.windows else 'model_inference_ea.so')
+        managed=mf.managed_layout(self.lock)
+        for family, inference in paths.items():
+            info = self.command([binary/('mt5-inference-cli'+suffix),'--library',inference,'--info'],
+                                env=mf.inference_environment(clean, inference, self.windows))
+            mf.verify_inference_info(info, family)
+            if managed:
+                selected={**clean,'MARKETFORGE_INFERENCE_BACKEND':family}
+                path_info=self.command([binary/('mt5sim-cpp'+suffix),'--marketforge-paths'],env=selected)
+                mf.verify_managed_paths(root,self.managed_user,path_info,family)
+                self.command([binary/('mt5sim-cpp'+suffix),'ea','check',model_ea],env=selected)
+        if managed:
+            executable=binary/('mt5sim-cpp'+suffix)
+            self.command([executable,'ea','check',model_ea,
+                          '--library-path',paths['lightgbm'].parent,
+                          '--library-path',paths['xgboost'].parent],env=clean,
+                         expect_error='Select exactly one MarketForge inference backend')
+            self.command([executable,'--marketforge-paths'],
+                         env={**clean,'MARKETFORGE_INFERENCE_BACKEND':'unknown'},
+                         expect_error='Invalid MARKETFORGE_INFERENCE_BACKEND')
+            self.checked['inference_selection']=True
+        self.evidence['inference_backends'] = list(paths)
+        library = paths["lightgbm"].parent
+        explicit_library=[] if managed else ['--library-path',library]
+        clean = clean if managed else mf.inference_environment(clean, paths["lightgbm"], self.windows)
         modules=sorted((binary/'eas').glob('*.dll' if self.windows else '*.so'))
         if not modules:raise ValueError('No packaged EAs')
-        for module in modules:self.command([binary/('mt5sim-cpp'+suffix),'ea','check',module,'--library-path',library],env=clean)
+        for module in modules:self.command([binary/('mt5sim-cpp'+suffix),'ea','check',module,*explicit_library],env=clean)
         data=self.output/'replay-data';store=generate(data);report=self.output/'replay-report'
         self.command([binary/('mt5sim-cpp'+suffix),'run','--root-dir',data,'--market-data-dir',store,
-            '--market-data-provider','dukascopy','--ea',binary/'eas'/('model_inference_ea.dll' if self.windows else 'model_inference_ea.so'),
-            '--library-path',library,'--symbol','EURUSD','--timeframe','M5','--ea-config','ModelDirectory='+str(ROOT/'cpp/fixtures/lightgbm'),
+            '--market-data-provider','dukascopy','--ea',model_ea,
+            *explicit_library,'--symbol','EURUSD','--timeframe','M5','--ea-config','ModelDirectory='+str(ROOT/'cpp/fixtures/lightgbm'),
             '--start','05.01.2026','--end','10.01.2026','--output-dir',report],env=clean)
         result=mf.read(report/'report.json')
         if result.get('status')!='completed' or result.get('metrics',{}).get('trades',0)<=0:raise ValueError('Installed simulation did not trade')
         self.evidence['replay']={'status':result['status'],'trades':result['metrics']['trades'],'ea_modules':len(modules)}
         self.checked['native']=True
+        if managed:
+            self.checked['managed_layout']=True
+            user=self.managed_user
+            self.user_files.update({user/folder/'keep.txt':('keep '+folder+'\n').encode()
+                                    for folder in mf.USER_DIRECTORIES})
+            for family in mf.INFERENCE_FAMILIES:
+                self.user_files[user/'Libraries'/'Inference'/family/'keep.txt']=b'keep user inference\n'
+            for file,data in self.user_files.items():file.write_bytes(data)
 
     def python(self,root):
         config=mf.read(root/'python/distribution.json');key=config['version']+'-'+config['lock_digest'][:16]
-        cache=self.user/('MarketForge' if self.windows else 'marketforge')
-        pointer=cache/'installations'/key/'python-env.txt';target=Path(pointer.read_text(encoding='utf-8').strip())
-        if not target.resolve().is_relative_to((cache/'venvs'/key).resolve()):raise ValueError('Venv outside per-user installation')
+        managed=mf.managed_layout(self.lock)
+        cache=self.managed_user if managed else self.legacy_user
+        pointer=(cache/'Config' if managed else cache)/'installations'/key/'python-env.txt'
+        target=Path(pointer.read_text(encoding='utf-8').strip())
+        if not target.resolve().is_relative_to((cache/('.venv' if managed else 'venvs')/key).resolve()):raise ValueError('Venv outside per-user installation')
         marker=target/'marketforge-environment.json';identity=mf.read(marker)
         if identity!={'version':self.lock['version'],'lock_digest':mf.digest(self.lock),'python':self.lock['build']['tool_python'],'profile':'base'}:
             raise ValueError('Incorrect installed environment identity')
@@ -162,10 +307,20 @@ class Verification:
                 if self.windows:args=cmd_command(os.environ['ComSpec'],launcher,option)
                 text=self.command(args,timeout=120)
                 if option=='--version':installed_version(text,self.lock['version'])
+        if managed:
+            launcher=root/'bin'/('marketforge-terminal.cmd' if self.windows else 'marketforge-terminal')
+            args=cmd_command(os.environ['ComSpec'],launcher,'-Check') if self.windows else [launcher,'--check']
+            terminal=json.loads(self.command(args,timeout=120))
+            for name,path in [('prefix',target),('virtual_env',target),('cwd',cache),('root',cache),('store',cache/'MarketData'),('models',cache/'Models')]:
+                if Path(terminal[name]).resolve()!=path.resolve():raise ValueError('Wrong terminal '+name)
+            if not terminal['isolated']:raise ValueError('Terminal did not activate venv')
+            self.checked['terminal']=True
         self.checked['python']=True
         self.evidence['environment']={'path':str(target),'identity':identity,'entry_points':sorted(config['entry_points'])}
         snapshot=(marker,marker.read_bytes(),marker.stat().st_mtime_ns)
-        self.venvs.append((target,snapshot));return snapshot
+        self.venvs.append((target,snapshot))
+        self.user_files[pointer]=pointer.read_bytes()
+        return snapshot
 
     def uninstall(self,version):
         root=self.root(version)
@@ -179,41 +334,130 @@ class Verification:
         self.registration(root,version,False)
         if any((root/'bin'/(n+('.exe' if self.windows else ''))).exists() for n in ('mt5sim-cpp','mt5sim-gui','mt5-inference-cli')):
             raise ValueError('Uninstall left delivered native executables')
-        if not self.windows and (Path('/usr/bin/mt5sim-cpp').exists() or Path('/usr/share/applications/marketforge.desktop').exists()):
-            raise ValueError('DEB uninstall left launchers/desktop entry')
+        if not self.windows:
+            public=self.public_files.get(version,[Path('/usr/bin/mt5sim-cpp'),Path('/usr/bin/marketforge-terminal'),
+                                                Path('/usr/share/applications/marketforge.desktop'),
+                                                Path('/usr/share/applications/marketforge-terminal.desktop')])
+            if any(path.exists() or path.is_symlink() for path in public):
+                raise ValueError('DEB uninstall left launchers/desktop entry')
+        if version==self.lock['version'] and mf.managed_layout(self.lock):
+            # NSIS _?= executes in-place; unlike normal interactive uninstall
+            # it cannot delete its own image while running. Only that generated
+            # file may remain, and the harness removes it after process exit.
+            leftover=root/'Uninstall.exe'
+            remaining=[p for p in root.rglob('*') if (p.is_file() or p.is_symlink())
+                       and not (self.windows and p==leftover)]
+            if remaining:raise ValueError('Uninstall left application payload: '+str(remaining[:5]))
+            if self.windows and leftover.exists():leftover.unlink()
+            if self.windows and root.is_dir():root.rmdir()
         self.pending.pop(version,None)
 
     def retained(self):
         if self.sentinel.read_text()!='preserve user data\n':raise ValueError('Uninstall changed user data')
+        for file,data in getattr(self,'user_files',{}).items():
+            if not file.is_file() or file.read_bytes()!=data:raise ValueError('Uninstall changed managed user files')
         for target,(marker,data,_) in self.venvs:
             if not target.is_dir() or marker.read_bytes()!=data:raise ValueError('Uninstall changed user venv')
         self.checked['data_preserved']=True
 
+    def payload(self,root,phase):
+        if mf.managed_layout(self.lock):
+            checksum=mf.verify_installed_payload(root,self.windows)
+            phases=self.evidence.setdefault('payloads',{})
+            if checksum!=self.evidence['installer']['payload_sha256']:
+                raise ValueError('Installed payload inventory changed between phases')
+            phases[phase]=checksum
+            self.checked['payload_integrity']=True
+
+    def development_retained(self):
+        if not mf.managed_layout(self.lock):return
+        for file,data in self.development_files.items():
+            if not file.is_file() or file.read_bytes()!=data:
+                raise ValueError('Development files changed: '+str(file))
+        for root in (self.user/'Exchange',self.user/'.mtsim',self.user/'Projects'):
+            for path in root.rglob('*'):
+                if path not in self.development_tree:
+                    raise ValueError('Installed application wrote to development directory: '+str(path))
+        self.checked['development_isolation']=True
+
+    def upgrade_profile(self):
+        # A separate new profile prevents a previously created v1.1 venv
+        # from hiding an upgrade defect. Keep all fresh-install data intact.
+        home=self.user/'Upgrade profile ü';home.mkdir()
+        self.env['HOME']=str(home)
+        self.env['LOCALAPPDATA' if self.windows else 'XDG_DATA_HOME']=str(home)
+        if self.windows:self.env['USERPROFILE']=str(home)
+        self.env['XDG_CONFIG_HOME']=str(home/'xdg-config')
+        self.env['XDG_CACHE_HOME']=str(home/'xdg-cache')
+        self.managed_user=home/('MarketForge' if self.windows else '.marketforge')
+        self.legacy_user=home/('MarketForge' if self.windows else 'marketforge')
+
+    def preserve_legacy(self,root,version):
+        config=mf.read(root/'python/distribution.json')
+        key=version+'-'+config['lock_digest'][:16]
+        managed=config.get('runtime_layout')==mf.MANAGED_LAYOUT
+        cache=self.managed_user if managed else self.legacy_user
+        pointer=(cache/'Config' if managed else cache)/'installations'/key/'python-env.txt'
+        target=Path(pointer.read_text(encoding='utf-8').strip())
+        if not target.resolve().is_relative_to((cache/('.venv' if managed else 'venvs')/key).resolve()):
+            raise ValueError('Previous venv outside expected installation')
+        marker=target/'marketforge-environment.json'
+        identity=mf.read(marker)
+        if identity.get('version')!=version or identity.get('lock_digest')!=config['lock_digest']:
+            raise ValueError('Wrong previous Python environment identity')
+        executable=target/('Scripts/python.exe' if self.windows else 'bin/python')
+        if not executable.is_file():raise ValueError('Previous venv interpreter missing')
+        self.venvs.append((target,(marker,marker.read_bytes(),marker.stat().st_mtime_ns)))
+        self.user_files[pointer]=pointer.read_bytes()
+        sentinel=cache/'before-upgrade.txt';sentinel.write_bytes(b'previous user data\n')
+        self.user_files[sentinel]=sentinel.read_bytes()
+
     def execute(self):
         version=self.lock['version'];file=installer_file(self.installers,version,self.windows)
+        if mf.managed_layout(self.lock):
+            file,identity=mf.verify_installer_artifact(self.lock,self.installers,'windows' if self.windows else 'linux')
+            self.evidence['installer']=identity
         # Start without an existing managed application or this verification's venv.
         if self.root(version).exists():raise ValueError('Verification needs a fresh application installation')
+        if mf.managed_layout(self.lock):
+            root=self.install(file,version,native_only=True)
+            self.payload(root,'native_only')
+            self.native_only(root)
         root=self.install(file,version);self.checked['fresh_install']=True
+        self.payload(root,'fresh')
         self.native(root);snapshot=self.python(root)
         self.install(file,version)
+        self.payload(root,'reinstall')
         marker,data,mtime=snapshot
         if marker.read_bytes()!=data or marker.stat().st_mtime_ns!=mtime:raise ValueError('Reinstall rebuilt an existing ready environment')
         installed_version(self.command([root/'bin'/('mt5sim-cpp.exe' if self.windows else 'mt5sim-cpp'),'--version']),version)
         self.checked['reinstall']=True
-        self.uninstall(version);self.checked['uninstall']=True;self.retained()
+        self.uninstall(version);self.checked['uninstall']=True;self.retained();self.development_retained()
         old=self.evidence['upgrade_from']
         if old:
             folder=self.output/'previous';folder.mkdir()
             pattern=f'marketforge-{old}-windows-x64-setup.exe' if self.windows else f'marketforge-suite_{old[1:]}_amd64.deb'
             self.command(['gh','release','download',old,'--repo',os.environ['GITHUB_REPOSITORY'],'--pattern',pattern,'--dir',folder])
-            self.install(installer_file(folder,old,self.windows),old)
+            if mf.managed_layout(self.lock):self.upgrade_profile()
+            previous=installer_file(folder,old,self.windows)
+            self.evidence['previous_installer']={'file':previous.name,'sha256':mf.file_sha256(previous)}
+            old_root=self.install(previous,old)
+            if mf.managed_layout(self.lock):self.preserve_legacy(old_root,old)
             root=self.install(file,version)
+            self.payload(root,'upgrade')
+            if mf.managed_layout(self.lock):
+                if not self.windows and old_root!=root and (old_root/'bin/mt5sim-cpp').exists():
+                    raise ValueError('Upgrade retained previous DEB executable')
+                if self.windows:self.registration(old_root,old,True)
+                self.retained()
+                self.checked['upgrade_data_preserved']=True
             installed_version(self.command([root/'bin'/('mt5sim-cpp.exe' if self.windows else 'mt5sim-cpp'),'--version']),version)
             self.python(root);self.checked['upgrade']=True
             self.uninstall(version)
             if self.windows:self.uninstall(old)
             else:self.pending.pop(old,None) # Debian replaced this older package.
-            self.retained()
+            self.retained();self.development_retained()
+            if folder.exists():shutil.rmtree(folder)
         else:self.checked['upgrade']='not_tested_no_previous_version'
 
 
@@ -224,7 +468,7 @@ def main():
     parser.add_argument('--execute',action='store_true');args=parser.parse_args();lock=mf.validate(mf.read(args.lock),locked=True)
     if not args.execute:
         print(json.dumps({'version':lock['version'],'runner':lock['build']['windows_runner' if sys.platform=='win32' else 'linux_runner'],
-                          'checks':REQUIRED,'upgrade_from':lock.get('verification',{}).get('upgrade_from'),'execute':False},indent=2));return
+                          'checks':REQUIRED+(("native_only_gui","terminal","default_user_root","development_isolation","payload_integrity","desktop_gui","inference_selection","upgrade_data_preserved") if mf.managed_layout(lock) else ()),'upgrade_from':lock.get('verification',{}).get('upgrade_from'),'execute':False},indent=2));return
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         raise ValueError('--execute is restricted to disposable GitHub-hosted runners')
     if f'{sys.version_info.major}.{sys.version_info.minor}'!=lock['build']['tool_python']:
@@ -250,6 +494,7 @@ def main():
         mf.write(output/'summary.json',report);mf.write(output/'marketforge-versions.json',report)
         # User data/venvs belong to the disposable runner, not the artifact upload.
         if verification.user.exists():shutil.rmtree(verification.user)
+        if (output/'previous').exists():shutil.rmtree(output/'previous')
         if cleanup:raise RuntimeError('Installer cleanup failed; see installation.json')
 
 

@@ -18,7 +18,7 @@ release=load('release_suite');notes=load('release_notes');mf=release.mf
 
 def baseline():
     manifest=mf.read(ROOT/'suite.json');manifest['version']='v1.0.0-rc6';manifest['verification']={'upgrade_from':None}
-    manifest.pop('promotion',None);manifest.pop('python_dependencies',None)
+    manifest.pop('promotion',None);manifest.pop('python_dependencies',None);manifest.pop('inference_backends',None);manifest.pop('runtime_layout',None)
     for entry in manifest['components'].values():entry.pop('commit',None);entry['ref']='main'
     lock=mf.freeze(manifest,'a'*40,lambda *_:'b'*40)
     lock['python_dependencies']={cell:{**{name:'1.0.0rc6' for name in release.OWN_PYTHON},'numpy':'2.0.0'} for cell in release.expected_cells(lock)}
@@ -192,9 +192,9 @@ class ReleaseNotesTests(unittest.TestCase):
         class API:
             def get(inner,path):return [commit]
         markdown,metadata=notes.changelog(API(),API(),'test/suite',lock,candidate)
-        self.assertEqual(len(metadata['repositories']),10);self.assertIn('@other',metadata['contributors'])
+        self.assertEqual(len(metadata['repositories']),1+len(lock['components']));self.assertIn('@other',metadata['contributors'])
         self.assertNotIn('private@example.invalid',json.dumps(metadata));self.assertNotIn('users.noreply.github.com',json.dumps(metadata))
-        self.assertEqual(markdown.count('[`000000000000`]'),10)
+        self.assertEqual(markdown.count('[`000000000000`]'),1+len(lock['components']))
 
     def test_cpu_index_resolves_only_exact_official_wheel_and_preserves_hash(self):
         wheel='torch-2.0+cpu-cp312-cp312-linux_x86_64.whl'

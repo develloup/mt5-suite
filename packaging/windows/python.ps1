@@ -1,9 +1,10 @@
 [CmdletBinding()]
 param(
-  [ValidateSet('Probe','Setup')][string]$Mode='Probe',
+  [ValidateSet('Probe','Setup','Terminal')][string]$Mode='Probe',
   [string]$Root=(Split-Path -Parent $PSScriptRoot),
   [string]$Python='',
   [switch]$InstallPython,
+  [switch]$Check,
   [ValidateSet('base','full')][string]$Profile='base'
 )
 $ErrorActionPreference='Stop'
@@ -66,7 +67,7 @@ function Find-Python {
 }
 try {
   $selected=Find-Python
-  if (!$selected -and $InstallPython) {
+  if (!$selected -and $InstallPython -and $Mode -ne 'Terminal') {
     $winget=Get-Command winget.exe -ErrorAction SilentlyContinue
     if (!$winget) { throw 'No supported Python found and winget is unavailable. Install 64-bit Python 3.12-3.14 from python.org, then restart Setup.' }
     & $winget.Source install --id $config.windows_python_id --exact --source winget --scope user --architecture x64 --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
@@ -75,6 +76,12 @@ try {
   }
   if (!$selected) { throw ('Install standard 64-bit CPython '+($config.supported_versions -join ', ')+', or select optional Python installation in Setup.') }
   if ($Mode -eq 'Probe') { Write-Output $selected; exit 0 }
+  if ($Mode -eq 'Terminal') {
+    $arguments=@('terminal')
+    if ($Check) { $arguments+='--check' }
+    & $selected -X utf8 -I (Join-Path $Root 'python\setup.py') --root $Root @arguments
+    exit $LASTEXITCODE
+  }
   & $selected -X utf8 -I (Join-Path $Root 'python\setup.py') --root $Root setup --profile $Profile
   exit $LASTEXITCODE
 } catch {

@@ -63,6 +63,9 @@ jobs:
       ea_cpp_repository: ${{ steps.plan.outputs.ea_cpp_repository }}
       ea_cpp_ref: ${{ steps.plan.outputs.ea_cpp_ref }}
       ea_cpp_path: ${{ steps.plan.outputs.ea_cpp_path }}
+      indicator_cpp_repository: ${{ steps.plan.outputs.indicator_cpp_repository }}
+      indicator_cpp_ref: ${{ steps.plan.outputs.indicator_cpp_ref }}
+      indicator_cpp_path: ${{ steps.plan.outputs.indicator_cpp_path }}
       vcpkg_ref: ${{ steps.plan.outputs.vcpkg_ref }}
       lightgbm_ref: ${{ steps.plan.outputs.lightgbm_ref }}
       vcpkg_repository: ${{ steps.plan.outputs.vcpkg_repository }}
@@ -91,7 +94,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.plan.outputs.cpp_matrix).os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
       VCPKG_MAX_CONCURRENCY: '2'
@@ -113,6 +116,10 @@ jobs:
         run: python -I tools/marketforge.py plan
       - name: Test C++ workflow tools
         run: python -I -m unittest discover -s tests -p test_cpp_suite.py -v
+      - name: Test production presets and program inventory
+        run: python -I -m unittest discover -s tests -p test_cpp_release_presets.py -v
+      - name: Test inference backend packaging and provenance
+        run: python -I -m unittest discover -s tests -p test_cpp_inference_backends.py -v
       - name: Test SDK preflight failure reporting
         run: python -I -m unittest discover -s tests -p test_cpp_sdk_preflight.py -v
       - name: Test native cache failure policy
@@ -152,6 +159,13 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
+          repository: ${{ steps.sources.outputs.indicator_repository }}
+          ref: ${{ steps.sources.outputs.indicator_ref }}
+          path: ${{ needs.plan.outputs.indicator_cpp_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
           repository: microsoft/vcpkg
           ref: ${{ steps.sources.outputs.vcpkg_ref }}
           path: cpp-deps/vcpkg
@@ -178,6 +192,18 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          # Production presets require GCC 15, not the runner's default GCC.
+          # Ubuntu 24.04 images may need the toolchain repository.
+          if ! command -v g++-15 >/dev/null || ! command -v gcc-15 >/dev/null; then
+            if ! apt-cache show g++-15 >/dev/null 2>&1; then
+              sudo apt-get install -y software-properties-common
+              sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+              sudo apt-get update
+            fi
+            sudo apt-get install -y gcc-15 g++-15
+          fi
+          gcc-15 --version
+          g++-15 --version
           sudo apt-get install -y build-essential pkg-config autoconf automake libtool bison flex ninja-build patchelf libgl1-mesa-dev libegl1-mesa-dev
           python -I tools/qt_runtime.py install-linux-runtime
       - name: Build tools
@@ -204,11 +230,10 @@ jobs:
         with:
           token: ${{ github.token }}
           path: ${{ runner.temp }}/mt5-vcpkg-cache
-          key: mt5-native-v2-${{ runner.os }}-${{ hashFiles('cpp/vcpkg.json', 'cpp/triplets/**', 'suite.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: mt5-native-v3-${{ runner.os }}-${{ hashFiles('cpp/vcpkg.json', 'cpp/triplets/**', 'suite.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            mt5-native-v2-${{ runner.os }}-${{ hashFiles('cpp/vcpkg.json', 'cpp/triplets/**', 'suite.json') }}-
-            mt5-native-v2-${{ runner.os }}-
-            mt5-native-${{ runner.os }}-${{ hashFiles('cpp/**', 'suite.json') }}
+            mt5-native-v3-${{ runner.os }}-${{ hashFiles('cpp/vcpkg.json', 'cpp/triplets/**', 'suite.json') }}-
+            mt5-native-v3-${{ runner.os }}-
       - name: Build, test, install separately and package
         env:
           VCPKG_BINARY_SOURCES: 'clear;files,${{ runner.temp }}/mt5-vcpkg-cache,readwrite'

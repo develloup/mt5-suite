@@ -143,6 +143,15 @@ outputs:
   ea_cpp_path:
     description: Manifest-derived ea_cpp_path
     value: ${{ steps.plan.outputs.ea_cpp_path }}
+  indicator_cpp_repository:
+    description: Manifest-derived indicator_cpp_repository
+    value: ${{ steps.plan.outputs.indicator_cpp_repository }}
+  indicator_cpp_ref:
+    description: Manifest-derived indicator_cpp_ref
+    value: ${{ steps.plan.outputs.indicator_cpp_ref }}
+  indicator_cpp_path:
+    description: Manifest-derived indicator_cpp_path
+    value: ${{ steps.plan.outputs.indicator_cpp_path }}
   vcpkg_ref:
     description: Manifest-derived vcpkg_ref
     value: ${{ steps.plan.outputs.vcpkg_ref }}

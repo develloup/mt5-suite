@@ -1,7 +1,6 @@
 """Complete multi-repository commit history and installable Python release assets."""
 import configparser
 import email.parser
-import hashlib
 from html.parser import HTMLParser
 import importlib.util
 import json
@@ -160,7 +159,7 @@ def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
         local=remote+['# Download all own .whl assets with gh first; run pip from that directory.','--find-links .']
         # Unconditional own requirements let Requires-Python reject unsupported minors.
         for name,wheel in sorted(by_name.items()):
-            url=base_url+quote(wheel.name)+'#sha256='+hashlib.sha256(wheel.read_bytes()).hexdigest()
+            url=base_url+quote(wheel.name)+'#sha256='+mf.file_sha256(wheel)
             remote.append(name+' @ '+url)
             local.append(name+'=='+mf.versions(lock['version'])['python'])
         for runner in (lock['build']['linux_runner'],lock['build']['windows_runner']):
@@ -174,7 +173,7 @@ def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
                     extras=sorted(set(entry.get('extras',{}).get(profile,[])+(entry.get('windows_extras',{}).get(profile,[]) if windows else [])))
                     if not extras:continue
                     requirement=name+'['+','.join(extras)+']'
-                    wheel=by_name[name];url=base_url+quote(wheel.name)+'#sha256='+hashlib.sha256(wheel.read_bytes()).hexdigest()
+                    wheel=by_name[name];url=base_url+quote(wheel.name)+'#sha256='+mf.file_sha256(wheel)
                     remote.append(requirement+' @ '+url+' ; '+marker)
                     local.append(requirement+'=='+mf.versions(lock['version'])['python']+' ; '+marker)
                 for name,version in sorted(inventory[cell].items()):
@@ -188,9 +187,9 @@ def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
 def asset_manifest(lock,output):
     # The checksum file covers all payloads; the JSON asset plan also covers it.
     files=sorted(p for p in output.iterdir() if p.is_file())
-    (output/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in files),encoding='utf-8')
+    (output/'SHA256SUMS.txt').write_text(''.join(mf.file_sha256(p)+'  '+p.name+'\n' for p in files),encoding='utf-8')
     mf.write(output/'release-assets.json',{'version':lock['version'],'lock_digest':mf.digest(lock),
-            'assets':{p.name:{'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'size':p.stat().st_size} for p in output.iterdir() if p.is_file()}})
+            'assets':{p.name:{'sha256':mf.file_sha256(p),'size':p.stat().st_size} for p in output.iterdir() if p.is_file()}})
 
 
 def generate(api,source_api,repository,lock,candidate,bundle,output):

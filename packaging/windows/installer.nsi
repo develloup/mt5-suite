@@ -47,7 +47,11 @@ Section "Simulator, Inference und EAs" Native
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MarketForge-${MF_VERSION}" "NoRepair" 1
   CreateDirectory "$SMPROGRAMS\MarketForge ${MF_VERSION}"
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Simulator.lnk" "$INSTDIR\bin\mt5sim-gui.exe"
+!ifdef MF_MANAGED_LAYOUT
+  CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\MarketForge Terminal.lnk" "$INSTDIR\bin\marketforge-terminal.cmd" "" "$SYSDIR\cmd.exe" 0
+!else
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\MarketForge Shell.lnk" "$INSTDIR\bin\marketforge-shell.cmd"
+!endif
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Python einrichten.lnk" "$INSTDIR\bin\marketforge-python-setup.cmd"
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Deinstallieren.lnk" "$INSTDIR\Uninstall.exe"
 SectionEnd
@@ -66,7 +70,7 @@ Section "Python-Werkzeuge einrichten (Internet erforderlich)" PythonTools
   ExecWait '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\python\python.ps1" -Mode Setup -Root "$INSTDIR" $PythonOption $BootstrapOption' $0
   ${If} $0 != 0
     SetErrorLevel 1
-    MessageBox MB_OK|MB_ICONSTOP "Python-Einrichtung fehlgeschlagen. Details im Setup-Fenster bzw. unter LOCALAPPDATA\MarketForge\venvs. Native Dateien sind installiert; Python einrichten kann erneut gestartet werden." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "Python-Einrichtung fehlgeschlagen. Details im Setup-Fenster bzw. unter MarketForge Python-Setup-Protokoll. Native Dateien sind installiert; Python einrichten kann erneut gestartet werden." /SD IDOK
     Abort
   ${EndIf}
 SectionEnd
@@ -100,6 +104,16 @@ Function .onInit
   ${EndIf}
   StrCpy $PythonOption ""
   ${GetParameters} $0
+!ifdef MF_MANAGED_LAYOUT
+  ; Silent native-only installation, independent of Python discovery.
+  ClearErrors
+  ${GetOptions} $0 "/NOPYTHON" $1
+  ${IfNot} ${Errors}
+    !insertmacro UnselectSection ${PythonTools}
+    !insertmacro UnselectSection ${BootstrapPython}
+    !insertmacro UnselectSection ${PythonFull}
+  ${EndIf}
+!endif
   ${GetOptions} $0 "/PYTHON=" $1
   ${If} $1 != ""
     StrCpy $PythonOption '-Python "$1"'
@@ -115,6 +129,7 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\Simulator.lnk"
   Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\MarketForge Shell.lnk"
+  Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\MarketForge Terminal.lnk"
   Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\Python einrichten.lnk"
   Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\Deinstallieren.lnk"
   RMDir "$SMPROGRAMS\MarketForge ${MF_VERSION}"

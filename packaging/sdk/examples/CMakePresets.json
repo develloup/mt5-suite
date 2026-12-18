@@ -1,0 +1,37 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {"major": 3, "minor": 28, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "linux-gcc-release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/linux-gcc-release",
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"},
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++-15",
+        "CMAKE_BUILD_TYPE": "Release",
+        "MARKETFORGE_SDK_ROOT": "$env{MARKETFORGE_SDK_ROOT}"
+      }
+    },
+    {
+      "name": "windows-msvc-release",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/out/windows-msvc-release",
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"},
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Release;RelWithDebInfo",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
+        "MARKETFORGE_SDK_ROOT": "$env{MARKETFORGE_SDK_ROOT}"
+      }
+    }
+  ],
+  "buildPresets": [
+    {"name": "linux-gcc-release", "configurePreset": "linux-gcc-release"},
+    {"name": "windows-msvc-release", "configurePreset": "windows-msvc-release", "configuration": "Release"}
+  ],
+  "testPresets": [
+    {"name": "linux-gcc-release", "configurePreset": "linux-gcc-release", "output": {"outputOnFailure": true}},
+    {"name": "windows-msvc-release", "configurePreset": "windows-msvc-release", "configuration": "Release", "output": {"outputOnFailure": true}}
+  ]
+}

@@ -24,6 +24,7 @@ class VerifyDslRebuildCiP36(unittest.TestCase):
         self.lock = p36.mf.freeze(p36.mf.read(ROOT / 'suite.json'), 'a' * 40, lambda *_: 'b' * 40)
         # Simulate a stable published release (as opposed to a development RC).
         self.lock['version'] = 'v1.0.0'
+        self.lock['verification'] = {'upgrade_from': None}
         self.lock_path = self.root / 'suite.lock.json'
         p36.mf.write(self.lock_path, self.lock)
         self.release = self.root / 'release'

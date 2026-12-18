@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import struct
 import sys
 import urllib.request
 
@@ -93,6 +94,37 @@ def install(lock,cache):
     return root
 
 
+WINDOWS_STYLE_PLUGINS=('qmodernwindowsstyle.dll','qwindowsvistastyle.dll')
+WINDOWS_NATIVE_STYLES={'windowsvista','windows11'}
+
+
+def verify_windows_gui(runtime):
+    """Reject console-subsystem GUI and missing native style before packaging."""
+    binary=runtime/'bin/mt5sim-gui.exe'
+    with binary.open('rb') as stream:
+        header=stream.read(64)
+        if len(header)!=64 or header[:2]!=b'MZ':raise ValueError('Invalid Windows simulator executable')
+        stream.seek(struct.unpack_from('<I',header,60)[0])
+        pe=stream.read(94)
+    if len(pe)!=94 or pe[:4]!=b'PE\0\0' or struct.unpack_from('<H',pe,24)[0] not in (0x10b,0x20b):
+        raise ValueError('Invalid Windows simulator PE header')
+    if struct.unpack_from('<H',pe,24+68)[0]!=2:
+        raise ValueError('Simulator GUI must use the Windows GUI subsystem')
+    styles=runtime/'bin/plugins/styles'
+    if not any((styles/name).is_file() for name in WINDOWS_STYLE_PLUGINS):
+        raise ValueError('Windows native Qt style plugin missing')
+
+
+def verify_gui_probe(output,windows,desktop=False):
+    fields=dict(line.split('=',1) for line in output.splitlines() if '=' in line)
+    expected='windows' if windows else ('xcb' if desktop else 'offscreen')
+    if fields.get('platform')!=expected or fields.get('window')!='shown':
+        raise ValueError('GUI startup probe did not show a window on '+expected+': '+output)
+    if windows and fields.get('style','').lower() not in WINDOWS_NATIVE_STYLES:
+        raise ValueError('GUI did not select a native Windows style: '+output)
+    return fields
+
+
 def deploy(root,runtime,run):
     binary=runtime/'bin';windows=sys.platform=='win32'
     if windows:
@@ -104,6 +136,14 @@ def deploy(root,runtime,run):
         if not source.is_file():raise ValueError('Qt SDK offscreen platform plugin missing: '+str(source))
         platforms=binary/'plugins/platforms';platforms.mkdir(parents=True,exist_ok=True)
         shutil.copy2(source,platforms/source.name)
+        styles=binary/'plugins/styles';styles.mkdir(parents=True,exist_ok=True)
+        # Qt 6.8 uses qmodernwindowsstyle; retain the older plugin name for
+        # historical SDKs. Deployment must not silently fall back to Fusion.
+        for name in WINDOWS_STYLE_PLUGINS:
+            source=root/'plugins/styles'/name
+            if source.is_file():shutil.copy2(source,styles/name)
+        if not any((styles/name).is_file() for name in WINDOWS_STYLE_PLUGINS):
+            raise ValueError('Pinned Qt SDK has no native Windows style plugin')
         redist=os.environ.get('VCToolsRedistDir')
         if not redist:raise ValueError('VCToolsRedistDir is missing; cannot package the MSVC runtime')
         crt=list((Path(redist)/'x64').glob('Microsoft.VC*.CRT/*.dll'))

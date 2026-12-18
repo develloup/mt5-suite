@@ -70,6 +70,6 @@ Read [DSL runtime and provenance](docs/dsl-runtime-and-provenance.md) and [DSL r
 
 ## Release and installation
 
-Run **Build Suite** for a release candidate. Once the pinned baseline passes all required matrices, use **Release Suite** for stable promotion. Installer validation includes fresh installation, reinstall and removal; an upgrade test is performed only when `verification.upgrade_from` identifies a previous release.
+Run **Build Suite** for trial release-candidate qualification (record_candidate=false). After successful hosted tests and visual acceptance, run it with record_candidate=true and approved_run_id set to the successful trial run ID to record the immutable candidate. Use **Release Suite** only for intended stable promotion. Installer validation includes fresh installation, reinstall and removal; an upgrade test is performed only when `verification.upgrade_from` identifies a previous release.
 
 See [Release lifecycle](docs/releases.md) and [Verification](docs/verification.md). A source lock fixes checked-out code, but byte-identical native binaries across changing hosted toolchains are not guaranteed; the DSL ZIP has a dedicated deterministic rebuild contract.

@@ -33,7 +33,7 @@ class MarketForgeTests(unittest.TestCase):
     def manifest(self):
         # This is a fixed RC fixture, independent of the version being released.
         value=json.loads((ROOT/'suite.json').read_text());value['version']='v1.0.0-rc1'
-        value.pop('promotion',None);value.pop('python_dependencies',None);value['verification']={'upgrade_from':None}
+        value['components'].pop('indicator_cpp',None);value.pop('promotion',None);value.pop('python_dependencies',None);value['verification']={'upgrade_from':None};value.pop('inference_backends',None);value.pop('runtime_layout',None)
         value['build'].update(linux_runner='ubuntu-24.04',windows_runner='windows-2022')
         value['python']['supported_versions']=['3.12','3.13','3.14'];value['build']['tool_python']='3.14'
         for entry in value['components'].values():entry.pop('commit',None);entry['ref']='main'
@@ -145,6 +145,12 @@ class MarketForgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);source=root/'source';source.mkdir();build=root/'build'
             (source/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.28)\nproject(Fixture VERSION 0.1.0 LANGUAGES CXX)\nadd_library(mt5_trading_common SHARED library.cpp)\nadd_executable(mt5sim-cpp main.cpp)\nfile(WRITE "${CMAKE_BINARY_DIR}/native-version.txt" "${PROJECT_VERSION}")\n')
+            with (source/'CMakeLists.txt').open('a') as stream:
+                stream.write('target_compile_definitions(mt5_trading_common PUBLIC MT5SIM_VERSION=\"0.1.0\")\n'
+                             'add_executable(mt5sim-gui gui.cpp)\n'
+                             'target_link_libraries(mt5sim-gui PRIVATE mt5_trading_common)\n'
+                             'set_target_properties(mt5sim-gui PROPERTIES MARKETFORGE_OWNS_VERSION_COMMAND TRUE)\n')
+            (source/'gui.cpp').write_text('#include <iostream>\nint main(){std::cout << MT5SIM_VERSION << "\\n";}\n')
             (source/'library.cpp').write_text('int untouched(){return 42;}\n')
             (source/'main.cpp').write_text('#include <iostream>\nint main(int argc,char** argv){std::cout<<"normal:"<<argc<<"\\n";return 7;}\n')
             info={'version':'v1.0.0-rc1','component':'common_cpp','commit':'b'*40};mf.write(source/'build-info.json',info)
@@ -159,6 +165,7 @@ class MarketForgeTests(unittest.TestCase):
             dll=ctypes.CDLL(str(library));dll.marketforge_build_info.restype=ctypes.c_char_p
             self.assertEqual(json.loads(dll.marketforge_build_info()),info)
             self.assertEqual((build/'native-version.txt').read_text(),'0.1.0')
+            self.assertEqual(subprocess.check_output([str(build/('mt5sim-gui'+suffix)),'--version'],text=True).strip(),'v1.0.0-rc1')
 
 
 if __name__=='__main__':unittest.main()

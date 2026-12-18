@@ -3,9 +3,14 @@ import argparse
 import importlib.util
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+
+
+spec = importlib.util.spec_from_file_location("marketforge", Path(__file__).with_name("marketforge.py"))
+mf = importlib.util.module_from_spec(spec); spec.loader.exec_module(mf)
 
 
 # Do not import hashlib/ssl/site in this child: their system OpenSSL may have
@@ -15,7 +20,7 @@ import ctypes
 import os
 import sys
 
-handle = os.add_dll_directory(sys.argv[2]) if sys.platform == "win32" else None
+handles = [os.add_dll_directory(path) for path in dict.fromkeys([sys.argv[2], os.path.dirname(sys.argv[1])])] if sys.platform == "win32" else []
 try:
     library = ctypes.CDLL(sys.argv[1])
     function = library.marketforge_build_info
@@ -26,7 +31,7 @@ try:
         raise RuntimeError("marketforge_build_info returned NULL")
     sys.stdout.buffer.write(value)
 finally:
-    if handle is not None:
+    for handle in handles:
         handle.close()
 """
 
@@ -38,7 +43,7 @@ def probe_library(path, root):
                str(path.resolve()), str((root / "bin").resolve())]
     try:
         result = subprocess.run(command, capture_output=True, text=True,
-                                encoding="utf-8", timeout=30)
+                                encoding="utf-8", timeout=120 if path.parent.parent.name == "Inference" else 30)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"Native version probe timed out: {path}") from exc
     if result.returncode:
@@ -63,15 +68,37 @@ def verify(root, lock):
     folder = root / ('bin' if sys.platform == 'win32' else 'lib')
     suffix = '*.dll' if sys.platform == 'win32' else '*.so*'
     files = [(p, 'common_cpp') for p in folder.glob('*mt5_trading_common*') if p.is_file() and (p.suffix == '.dll' or '.so' in p.name)]
-    files += [(p, 'inference_cpp') for p in folder.glob('*mt5_inference*') if p.is_file() and (p.suffix == '.dll' or '.so' in p.name)]
+    backend_files = {}
+    if "inference_backends" in lock:
+        for family, path in mf.inference_paths(root, lock, sys.platform == "win32").items():
+            if not path.is_file():
+                raise ValueError("Missing inference backend: " + family)
+            result = subprocess.run([str(root / "bin" / ("mt5-inference-cli.exe" if sys.platform == "win32" else "mt5-inference-cli")),
+                                     "--library", str(path), "--info"], check=True, capture_output=True,
+                                    text=True, encoding="utf-8", timeout=120,
+                                    env=mf.inference_environment(os.environ, path, sys.platform == "win32"))
+            mf.verify_inference_info(result.stdout, family)
+            backend_files[path] = family
+            files.append((path, "inference_cpp"))
+    else:
+        files += [(p, 'inference_cpp') for p in folder.glob('*mt5_inference*') if p.is_file() and (p.suffix == '.dll' or '.so' in p.name)]
     files += [(p, 'ea_cpp') for p in (root / 'bin/eas').glob(suffix)]
-    if not {'common_cpp','inference_cpp','ea_cpp'}.issubset({key for _, key in files}):
+    required = {'common_cpp', 'inference_cpp', 'ea_cpp'}
+    if 'indicator_cpp' in lock['components']:
+        files += [(p, 'indicator_cpp') for p in (root / 'bin/indicators').glob(suffix)]
+        required.add('indicator_cpp')
+        chart = root / 'bin' / ('mt5sim_chart_replay_host.dll' if sys.platform == 'win32' else 'mt5sim_chart_replay_host.so')
+        if not chart.is_file():
+            raise ValueError('Missing chart replay host')
+        files.append((chart, 'simulator_cpp'))
+        required.add('simulator_cpp')
+    if not required.issubset({key for _, key in files}):
         raise ValueError('Missing own runtime libraries for version inspection')
     for path, component in files:
         info = probe_library(path, root)
         if info['version'] != lock['version'] or info['component'] != component or info['commit'] != lock['components'][component]['commit'] or info.get('lock_digest') != hashlib.sha256(json.dumps(lock, sort_keys=True, separators=(',', ':')).encode()).hexdigest():
             raise ValueError('Incorrect library Suite version/source: ' + str(path))
-        rows.append({'file': str(path.relative_to(root)), **info})
+        rows.append({'file': str(path.relative_to(root)), **info, **({'backend': backend_files[path]} if path in backend_files else {})})
     return rows
 
 

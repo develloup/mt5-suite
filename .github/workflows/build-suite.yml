@@ -6,6 +6,14 @@ on:
         description: MarketForge manifest path
         default: suite.json
         type: string
+      record_candidate:
+        description: Record immutable RC baseline after successful qualification
+        type: boolean
+        default: false
+      approved_run_id:
+        description: Successful trial Build Suite run ID (required to record RC)
+        type: string
+        default: ''
   workflow_call:
     inputs:
       manifest:
@@ -17,9 +25,12 @@ on:
       lock_artifact:
         type: string
         default: ''
-    secrets:
-      SUITE_READ_TOKEN:
-        required: false
+      record_candidate:
+        type: boolean
+        default: false
+      approved_run_id:
+        type: string
+        default: ''
     secrets:
       SUITE_READ_TOKEN:
         required: false
@@ -65,16 +76,37 @@ jobs:
         with:
           ref: ${{ inputs.source_commit || github.sha }}
           persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.config.outputs.tool_python }}
+          architecture: x64
       - name: Local-contract checks before expensive builds
         run: |
           python -I -m unittest discover -s tests -v
           python -I -m unittest discover -s tests -p installer_integration.py -v
+          python -I -m unittest discover -s tests -p release_integration.py -v
       - id: plan
         uses: ./.github/actions/prepare-suite
         with:
           manifest: ${{ inputs.manifest || 'suite.json' }}
           lock-artifact: ${{ inputs.lock_artifact || '' }}
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+      - name: Check approved trial before expensive builds
+        if: inputs.record_candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_RUN_ID: ${{ inputs.approved_run_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          python -I tools/rc_approval.py fetch --output approved-trial
+          python -I tools/rc_approval.py compare --approved approved-trial --lock .marketforge/lock.json
+      - uses: actions/upload-artifact@v7
+        if: inputs.record_candidate
+        with:
+          name: marketforge-approved-trial
+          path: approved-trial/*
+          if-no-files-found: error
+          retention-days: ${{ steps.plan.outputs.retention }}
       - uses: actions/upload-artifact@v7
         with:
           name: marketforge-suite-lock
@@ -165,7 +197,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.baseline.outputs.package_matrix) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -208,7 +240,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.baseline.outputs.package_matrix) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -226,6 +258,9 @@ jobs:
         with:
           name: marketforge-installers-${{ matrix.os }}
           path: installer-input
+      - name: Provide a disposable X11 desktop for installed GUI qualification
+        if: runner.os == 'Linux'
+        run: sudo -n apt-get install -y xvfb xauth
       - name: Install, run, reinstall and uninstall the delivered package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -275,13 +310,33 @@ jobs:
           path: suite-artifacts/marketforge-dsl
       - name: Verify completeness, version identity and combine packages
         run: python -I tools/marketforge.py collect --artifacts suite-artifacts --output suite-validation
-      - name: Retain successful RC baseline in Git
-        if: contains(needs.baseline.outputs.version, '-rc')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -I tools/marketforge.py record
+      - uses: actions/download-artifact@v7
+        if: inputs.record_candidate
+        with:
+          name: marketforge-approved-trial
+          path: approved-trial
+      - name: Compare qualified dependencies with approved trial
+        if: inputs.record_candidate
+        run: python -I tools/rc_approval.py compare --approved approved-trial --lock .marketforge/lock.json --bundle suite-validation
+      - name: Preserve compact trial approval evidence
+        if: ${{ !inputs.record_candidate && !inputs.lock_artifact && contains(needs.baseline.outputs.version, '-rc') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: marketforge-trial-approval
+          retention-days: ${{ needs.baseline.outputs.retention }}
+          if-no-files-found: error
+          path: |
+            suite-validation/suite.lock.json
+            suite-validation/python-dependencies.json
+            suite-validation/native-backend-provenance.json
+            suite-validation/summary.json
       - uses: actions/upload-artifact@v7
         with:
           name: marketforge-suite-${{ needs.baseline.outputs.version }}
           path: suite-validation/**
           retention-days: ${{ needs.baseline.outputs.retention }}
+      - name: Retain successful RC baseline in Git
+        if: inputs.record_candidate && contains(needs.baseline.outputs.version, '-rc')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I tools/marketforge.py record

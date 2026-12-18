@@ -21,7 +21,7 @@ def cases(sdk, ea, windows):
     if windows:
         # Native integrations consume the plain runtime table, not the global
         # MQL wrappers (GetLastError/GetTickCount are also real Win32 functions).
-        result.append(("windows/native-runtime-table", '#include <windows.h>\n#include <mt5sim/ea_api.h>\n', False, None))
+        result.append(("windows/native-runtime-table", '#include <windows.h>\n#include <mt5sim/program_api.h>\n', False, None))
         result.append(("windows/reject-native-global-mix", '#include <windows.h>\n#include <mt5sim/mql5/common.hpp>\n', True, None))
         result.append(("windows/reject-native-file-mix", '#include <windows.h>\n#include <mt5sim/mql5/files.hpp>\n', True, None))
     return result
@@ -32,10 +32,10 @@ def check(sdk, ea, inference, includes, output, compiler, windows):
     include_dirs = [sdk, inference, *includes]
     if windows:
         flags = [compiler, '/nologo', '/std:c++latest', '/EHsc', '/Zs', '/utf-8', '/bigobj',
-                 '/DNOMINMAX', '/DWIN32_LEAN_AND_MEAN', '/DMT5SIM_BUILDING_EA=1']
+                 '/DNOMINMAX', '/DWIN32_LEAN_AND_MEAN', '/DMT5SIM_BUILDING_PROGRAM=1']
         flags += ['/I' + str(p) for p in include_dirs]
     else:
-        flags = [compiler, '-std=c++23', '-fsyntax-only', '-DMT5SIM_BUILDING_EA=1']
+        flags = [compiler, '-std=c++23', '-fsyntax-only', '-DMT5SIM_BUILDING_PROGRAM=1']
         flags += ['-I' + str(p) for p in include_dirs]
     rows = []
     for index, (name, text, negative, source) in enumerate(cases(sdk, ea, windows)):

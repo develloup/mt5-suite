@@ -19,7 +19,7 @@ reader=load('suite_reader',ROOT/'tools/read_suite.py');mf=check.mf
 class RunnerAndInstallationTests(unittest.TestCase):
     def manifest(self):
         value=mf.read(ROOT/'suite.json');value['version']='v1.0.0-rc1'
-        value['verification']={'upgrade_from':None};return value
+        value['verification']={'upgrade_from':None};value.pop('inference_backends',None);value.pop('runtime_layout',None);return value
 
     def lock(self):return mf.freeze(self.manifest(),'a'*40,lambda repo,ref:'b'*40)
 
@@ -68,10 +68,11 @@ class RunnerAndInstallationTests(unittest.TestCase):
         result=check.cmd_command('C:/Windows/cmd.exe','C:/Program Files/MarketForge/bin/mt5-probe.cmd','--version')
         self.assertEqual(result,'C:/Windows/cmd.exe /d /s /c ""C:/Program Files/MarketForge/bin/mt5-probe.cmd" --version"')
 
-    def test_environment_cleans_build_paths_and_retains_home(self):
-        with patch.dict(os.environ,{'HOME':'unchanged','PYTHONPATH':'source','LD_LIBRARY_PATH':'build','QT_PLUGIN_PATH':'sdk','VIRTUAL_ENV':'old'}):
+    def test_environment_cleans_build_paths_and_uses_disposable_home(self):
+        with patch.dict(os.environ,{'HOME':'unchanged','PYTHONPATH':'source','LD_LIBRARY_PATH':'build','QT_PLUGIN_PATH':'sdk','VIRTUAL_ENV':'old','MARKETFORGE_HOME':'dev','MARKETFORGE_INFERENCE_BACKEND':'pytorch'}):
             result=check.environment(Path('/tmp/validation'),False)
-        self.assertEqual(result['HOME'],'unchanged')
+        self.assertEqual(result['HOME'],str(Path('/tmp/validation')/'User data ü'))
+        self.assertNotIn('MARKETFORGE_HOME',result);self.assertNotIn('MARKETFORGE_INFERENCE_BACKEND',result)
         self.assertNotIn('PYTHONPATH',result);self.assertNotIn('LD_LIBRARY_PATH',result)
         self.assertNotIn('QT_PLUGIN_PATH',result);self.assertNotIn('VIRTUAL_ENV',result)
         self.assertIn('ü',result['XDG_DATA_HOME'])

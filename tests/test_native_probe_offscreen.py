@@ -94,6 +94,8 @@ class OffscreenDeploymentTests(unittest.TestCase):
         binary.mkdir(parents=True)
         platforms=sdk/'plugins/platforms';platforms.mkdir(parents=True)
         if include_source:(platforms/'qoffscreen.dll').write_bytes(b'pinned-offscreen')
+        styles=sdk/'plugins/styles';styles.mkdir()
+        (styles/'qmodernwindowsstyle.dll').write_bytes(b'pinned-native-style')
         redist=root/'redist';crt=redist/'x64/Microsoft.VC143.CRT';crt.mkdir(parents=True)
         (crt/'vcruntime140.dll').write_bytes(b'crt')
         licenses=root/'notices';licenses.mkdir();(licenses/'.complete').touch()
@@ -110,6 +112,7 @@ class OffscreenDeploymentTests(unittest.TestCase):
             runtime=self.deploy(Path(tmp),True)
             self.assertEqual((runtime/'bin/plugins/platforms/qoffscreen.dll').read_bytes(),b'pinned-offscreen')
             self.assertTrue((runtime/'bin/vcruntime140.dll').is_file())
+            self.assertEqual((runtime/'bin/plugins/styles/qmodernwindowsstyle.dll').read_bytes(),b'pinned-native-style')
             self.assertTrue((runtime/'bin/qt.conf').is_file())
 
     def test_missing_sdk_plugin_has_source_path(self):

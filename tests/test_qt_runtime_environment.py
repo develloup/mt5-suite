@@ -36,13 +36,15 @@ class QtRuntimeEnvironmentTests(unittest.TestCase):
         value=driver.config()
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);(root/'cpp').mkdir();shutil.copy2(ROOT/'cpp/vcpkg.json',root/'cpp/vcpkg.json')
+            driver.mf.write(root / ".marketforge/lock.json", driver.mf.freeze(driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40))
             qt_root=root/'pinned Qt'
             def command(args,**kwargs):
                 if args==['cmake','--version']:
                     self.assertIn(str(qt_root/'bin'),kwargs['env']['PATH'].split(';'))
                     return subprocess.CompletedProcess(args,42)
                 self.assertEqual(args,['git','rev-parse','HEAD'])
-                sha=value['dependencies'].get(Path(kwargs['cwd']).name,'a'*40)
+                name=Path(kwargs['cwd']).name
+                sha=value['dependencies'].get(name,value['sources'].get(name,{}).get('ref'))
                 return subprocess.CompletedProcess(args,0,stdout=sha+'\n')
             with patch.object(driver,'ROOT',root),patch.object(driver,'config',return_value=value),patch.object(driver.sys,'platform','win32'),patch.dict(os.environ,{'MARKETFORGE_QT_ROOT':str(qt_root)}),patch.object(driver.subprocess,'run',side_effect=command):
                 with self.assertRaisesRegex(RuntimeError,'Command failed [(]42[)]'):driver.build()

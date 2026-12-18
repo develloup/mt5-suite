@@ -34,17 +34,19 @@ class CppWorkflowTests(unittest.TestCase):
                 if command == ["cmake", "--version"]:
                     return subprocess.CompletedProcess(command, 42)
                 self.assertEqual(command, ["git", "rev-parse", "HEAD"])
-                sha = value["dependencies"].get(Path(kwargs["cwd"]).name, "a" * 40)
+                name = Path(kwargs["cwd"]).name
+                sha = value["dependencies"].get(name, value["sources"].get(name, {}).get("ref"))
                 return subprocess.CompletedProcess(command, 0, stdout=sha + "\n")
 
             (root / "cpp").mkdir()
             shutil.copy2(ROOT / "cpp/vcpkg.json", root / "cpp/vcpkg.json")
+            driver.mf.write(root / ".marketforge/lock.json", driver.mf.freeze(driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40))
             with patch.object(driver, "ROOT", root), patch.object(driver, "config", return_value=value), \
                     patch.object(driver.subprocess, "run", side_effect=execute):
                 with self.assertRaisesRegex(RuntimeError, "Command failed [(]42[)]"):
                     driver.build()
             timings = json.loads((root / "cpp-validation/reports/command-timings.json").read_text())
-            self.assertEqual(len(timings), 7)
+            self.assertEqual(len(timings), len(driver.KEYS) + 3)
             self.assertEqual(timings[-1]["returncode"], 42)
             self.assertTrue(all(row["seconds"] >= 0 for row in timings))
 
@@ -165,6 +167,7 @@ class CppWorkflowTests(unittest.TestCase):
             rows = dict(line.split("=", 1) for line in output.read_text().splitlines())
             self.assertEqual(rows["common_repository"], "develloup/mt5-trading-common-cpp")
             self.assertEqual(len(rows["lightgbm_ref"]), 40)
+            self.assertEqual(rows["indicator_repository"], "develloup/mt5-indicator-cpp")
 
     def test_fixture_contains_ticks_and_required_m1_partitions(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MarketForge Terminal
+Comment=MarketForge Python tools in the configured environment
+Exec=marketforge-terminal
+Icon=utilities-terminal
+Terminal=true
+Categories=Science;Finance;
