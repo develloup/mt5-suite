@@ -259,7 +259,7 @@ def verify_backend_rows(lock, report, windows):
             raise ValueError("Incorrect inference backend evidence: " + family)
 
 
-def validate(value, locked=False):
+def validate(value, locked=False, *, historical_receipt=False):
     if value.get('schema') != 1 or value.get('product') != 'MarketForge Suite':
         raise ValueError('Expected MarketForge Suite manifest schema 1')
     versions(value.get('version', ''))
@@ -284,7 +284,9 @@ def validate(value, locked=False):
         elif not isinstance(entry.get('ref'), str) or not entry['ref'].strip() or any(c in entry['ref'] for c in '\r\n'):
             raise ValueError('Missing ref/commit: ' + key)
     dsl = value.get('dsl_sources')
-    if not isinstance(dsl, dict) or set(dsl) != {'models', 'orchestrations'}:
+    if historical_receipt and historical and 'dsl_sources' not in value:
+        dsl = {}
+    elif not isinstance(dsl, dict) or set(dsl) != {'models', 'orchestrations'}:
         raise ValueError('Manifest must declare both DSL source repositories')
     for name, entry in dsl.items():
         if not isinstance(entry, dict) or set(entry) != ({'repository', 'path', 'commit'} if locked else

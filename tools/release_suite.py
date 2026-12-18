@@ -58,8 +58,8 @@ def expected_cells(lock):
             for minor in lock['python']['supported_versions'] for profile in ('base','full')]
 
 
-def stable_manifest(candidate,manifest_path,tooling_commit=None):
-    mf.validate(candidate,locked=True)
+def stable_manifest(candidate,manifest_path,tooling_commit=None, *, historical_receipt=False):
+    mf.validate(candidate,locked=True,historical_receipt=historical_receipt)
     version=mf.versions(candidate['version'])
     if not version['prerelease']:raise ValueError('Release Suite expects an RC version in the manifest')
     inventories=candidate.get('python_dependencies',{})
@@ -81,7 +81,7 @@ def stable_manifest(candidate,manifest_path,tooling_commit=None):
         if not mf.SHA.fullmatch(tooling_commit):raise ValueError('Tooling commit must be a full SHA')
         value['promotion']['tooling_commit']=tooling_commit
         value['promotion']['branch']+='-tooling-'+tooling_commit
-    return mf.validate(value)
+    return mf.validate(value,historical_receipt=historical_receipt)
 
 
 def peel_tag(api,repository,version):

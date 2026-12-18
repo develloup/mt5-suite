@@ -79,6 +79,30 @@ class NextReleaseTests(unittest.TestCase):
                                  {k:v for k,v in new.items() if k not in ('version','verification')})
                 self.assertTrue(result['changed'])
 
+    def test_historical_receipt_without_dsl(self):
+        api = API()
+        suffix = '?ref=' + 'c' * 40
+        receipt_path = PREFIX + '/contents/releases/v1.0.0.json' + suffix
+        manifest_path = PREFIX + '/contents/suite.json' + suffix
+        receipt = json.loads(base64.b64decode(api.responses[receipt_path]['content']))
+        candidate = receipt['candidate']
+        candidate.pop('dsl_sources')
+        stable = json.loads(base64.b64decode(api.responses[manifest_path]['content']))
+        stable.pop('dsl_sources')
+        stable['promotion']['candidate_digest'] = mf.digest(candidate)
+        api.responses[receipt_path] = content(receipt)
+        api.responses[manifest_path] = content(stable)
+        current = fixture('v1.1.0-rc1')
+        current['verification']['upgrade_from'] = 'v1.0.0'
+        new, result = nr.plan(api, REPO, current, 'minor')
+        self.assertEqual(new, current)
+        self.assertFalse(result['changed'])
+        with self.assertRaisesRegex(ValueError, 'DSL'):
+            mf.validate(candidate, locked=True)
+        candidate['version'] = 'v1.1.0-rc1'
+        with self.assertRaises(ValueError):
+            mf.validate(candidate, locked=True, historical_receipt=True)
+
     def test_numeric_version_order_and_pagination(self):
         api = API('v1.10.0')
         endpoint = PREFIX + '/releases?per_page=100&page='

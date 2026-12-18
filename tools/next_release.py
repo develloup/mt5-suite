@@ -54,7 +54,8 @@ def published_base(api, repository):
     # Verify the Suite-owned promotion recipe, not just the tag spelling.
     # No credentials for individual component repositories are needed here.
     stored = release.contents(api, repository, 'suite.json', sha)
-    expected = release.stable_manifest(candidate, 'suite.json', receipt.get('tooling_commit'))
+    expected = release.stable_manifest(candidate, 'suite.json', receipt.get('tooling_commit'),
+                                       historical_receipt=True)
     if stored != expected or stored['version'] != version:
         raise ValueError('Latest stable release has an inconsistent promotion manifest')
     return version
