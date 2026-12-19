@@ -1,5 +1,7 @@
 """Four-backend native release layout, identity and promotion contracts."""
 import copy
+import os
+import shutil
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -81,7 +83,11 @@ class BackendTests(unittest.TestCase):
                 (variant/"bin").mkdir(parents=True)
                 (native/"bin/dependency.dll").write_text(family)
                 (variant/"bin/mt5_inference.dll").write_text(family)
-                path = driver.stage_inference(runtime, native, variant, family, True, lambda *_, **__: None)
+                def resolve(command, **kwargs):
+                    scan = Path(next(x.split("=", 1)[1] for x in command if str(x).startswith("-DLIBRARIES="))).parent
+                    dest = Path(next(x.split("=", 1)[1] for x in command if str(x).startswith("-DDESTINATION=")))
+                    (dest / "dependency.dll").write_bytes((scan / "dependency.dll").read_bytes())
+                path = driver.stage_inference(runtime, native, variant, family, True, resolve)
                 self.assertEqual(path.read_text(), family)
             for family, path in mf.inference_paths(runtime, lock(), True).items():
                 self.assertEqual(path.read_text(), family)
@@ -108,11 +114,60 @@ class BackendTests(unittest.TestCase):
                 commands = []
                 def run(command, **kwargs):
                     commands.append(command)
+                    if command[0] == "cmake":
+                        scan = Path(next(x.split("=", 1)[1] for x in command if str(x).startswith("-DLIBRARIES="))).parent
+                        dest = Path(next(x.split("=", 1)[1] for x in command if str(x).startswith("-DDESTINATION=")))
+                        self.assertTrue((scan / names[1]).exists())
+                        (dest / names[0]).write_bytes((scan / names[0]).read_bytes())
                     return ""
                 driver.stage_inference(runtime, native, variant, "pytorch", windows, run)
                 self.assertTrue((target.parent / names[0]).exists())
                 self.assertFalse((target.parent / names[1]).exists())
                 self.assertNotIn(names[1], str(commands))
+
+    @unittest.skipUnless(sys.platform == "linux" and all(shutil.which(x) for x in ("cc", "cmake", "ldd")),
+                         "ELF dependency resolver required")
+    def test_real_elf_closure_ignores_unused_broken_sdk_library(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            native, variant, runtime = (root / name for name in ("native", "variant", "runtime"))
+            (native / "lib").mkdir(parents=True)
+            (variant / "lib").mkdir(parents=True)
+            def compile_library(name, text, directory, dependencies=()):
+                source = root / (name + ".c")
+                source.write_text(text)
+                subprocess.run(["cc", "-shared", "-fPIC", str(source), "-Wl,-rpath,$ORIGIN",
+                    "-Wl,-soname," + name, "-L" + str(native / "lib"),
+                    *["-l:" + dep for dep in dependencies], "-o", str(directory / name)], check=True)
+            compile_library("libleaf.so", "int leaf(void){return 42;}", native / "lib")
+            compile_library("libmiddle.so", "extern int leaf(void); int middle(void){return leaf();}",
+                            native / "lib", ("libleaf.so",))
+            compile_library("libtorch_python.so", "int python(void){return 1;}", native / "lib")
+            compile_library("libunused_test.so", "extern int python(void); int test(void){return python();}",
+                            native / "lib", ("libtorch_python.so",))
+            compile_library("libmt5_inference.so", "extern int middle(void); int inference(void){return middle();}",
+                            variant / "lib", ("libmiddle.so",))
+            (native / "lib/libtorch_python.so").unlink()
+            def run(command, **kwargs):
+                # Fixtures already have $ORIGIN; exercise real CMake and ldd
+                # even on development hosts without patchelf.
+                if command[0] == "patchelf" and not shutil.which("patchelf"):
+                    return ""
+                result = subprocess.run(list(map(str, command)), env=kwargs.get("env", os.environ),
+                                        capture_output=True, text=True, check=True)
+                return result.stdout
+            target = driver.stage_inference(runtime, native, variant, "pytorch", False, run)
+            self.assertEqual({p.name for p in target.parent.iterdir()},
+                             {"libmt5_inference.so", "libmiddle.so", "libleaf.so"})
+            # A real dependency on Python is not silently suppressed.
+            compile_library("libtorch_python.so", "int python(void){return 1;}", native / "lib")
+            compile_library("libmt5_inference.so", "extern int python(void); int inference(void){return python();}",
+                            variant / "lib", ("libtorch_python.so",))
+            with self.assertRaisesRegex(ValueError, "depends on Python bindings"):
+                driver.stage_inference(root / "rejected", native, variant, "pytorch", False, run)
+            shutil.rmtree(native)
+            shutil.rmtree(variant)
+            driver.check_linux_linkage(target, run)
 
     def test_provenance_becomes_immutable_rc_baseline(self):
         value = lock()

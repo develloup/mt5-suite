@@ -26,3 +26,9 @@ __pycache__/
 /dsl-sources/
 /dsl-python/
 /dsl-release/
+
+
+
+# Other files
+build-suite*.zip
+*.zip

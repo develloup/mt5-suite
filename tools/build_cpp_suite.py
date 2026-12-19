@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 KEYS = ("common", "inference", "simulator", "ea", "indicator")
@@ -32,31 +33,42 @@ def python_torch_binding(name):
     return bool(re.fullmatch(r"(?:lib)?torch_python(?:\.so(?:\..*)?|\.dll)", name, re.IGNORECASE))
 
 
-def stage_inference(runtime, native, variant, family, windows, run):
+def stage_inference(runtime, native, variant, family, windows, run, extra_search=()):
     target = mf.inference_paths(runtime, {"inference_backends": {}}, windows)[family]
     target.parent.mkdir(parents=True)
     source = variant / ("bin" if windows else "lib") / target.name
     shutil.copy2(source, target)
-    for folder in ("bin", "lib", "lib64"):
-        for library in sorted((native / folder).glob("*.dll" if windows else "*.so*")):
-            if family == "pytorch" and python_torch_binding(library.name):
-                continue
-            if not library.is_file():
-                continue
-            destination = target.parent / library.name
-            if destination.exists():
-                if mf.file_sha256(destination) != mf.file_sha256(library):
-                    raise ValueError(f"Conflicting {family} library: {library.name}")
-            else:
-                shutil.copy2(library, destination, follow_symlinks=True)
     shared = runtime / ("bin" if windows else "lib")
-    if windows and os.environ.get("VCToolsRedistDir"):
-        for crt in sorted((Path(os.environ["VCToolsRedistDir"]) / "x64").glob("Microsoft.VC*.CRT/*.dll")):
-            destination = target.parent / crt.name
-            if destination.exists() and mf.file_sha256(destination) != mf.file_sha256(crt):
-                raise ValueError(f"{family}: conflicting MSVC runtime {crt.name}")
-            if not destination.exists():
-                shutil.copy2(crt, destination)
+    # Candidates are not roots. Resolve only the installed inference library's
+    # dependency closure in a disposable, backend-private search tree.
+    with tempfile.TemporaryDirectory(prefix="inference-scan-", dir=target.parent.parent) as directory:
+        scan = Path(directory)
+        root = scan / target.name
+        shutil.copy2(source, root)
+        folders = [native / name for name in ("bin", "lib", "lib64")]
+        if windows and os.environ.get("VCToolsRedistDir"):
+            folders.extend(sorted((Path(os.environ["VCToolsRedistDir"]) / "x64").glob("Microsoft.VC*.CRT")))
+        for folder in folders:
+            for library in sorted(folder.glob("*.dll" if windows else "*.so*")):
+                if not library.is_file():
+                    continue
+                destination = scan / library.name
+                if destination.exists():
+                    if mf.file_sha256(destination) != mf.file_sha256(library):
+                        raise ValueError(f"Conflicting {family} library: {library.name}")
+                else:
+                    shutil.copy2(library, destination, follow_symlinks=True)
+        if not windows:
+            for path in scan.iterdir():
+                with path.open("rb") as stream:
+                    elf = stream.read(4) == b"\x7fELF"
+                if elf:
+                    run(["patchelf", "--set-rpath", "$ORIGIN:" + ":".join(str(p.resolve()) for p in (shared, *extra_search)), path])
+        run(["cmake", "-DLIBRARIES=" + str(root),
+             "-DSEARCH_DIRS=" + ";".join(map(str, [scan, shared, *extra_search])),
+             "-DPRIVATE_RUNTIME_DIR=" + str(scan),
+             "-DDESTINATION=" + str(target.parent), "-P", ROOT / "tools/package_cpp_runtime.cmake"],
+            env={k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")})
     def patch_runpaths():
         if not windows:
             for path in target.parent.iterdir():
@@ -66,14 +78,6 @@ def stage_inference(runtime, native, variant, family, windows, run):
                     if elf:
                         run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/" +
                              os.path.relpath(shared, path.parent), path])
-    patch_runpaths()
-    # Resolve each family separately. Never let another backend satisfy a DLL.
-    libraries = sorted(target.parent.glob("*.dll" if windows else "*.so*"))
-    run(["cmake", "-DLIBRARIES=" + ";".join(map(str, libraries)),
-         "-DSEARCH_DIRS=" + ";".join(map(str, [target.parent, shared])),
-         "-DPRIVATE_RUNTIME_DIR=" + str(target.parent),
-         "-DDESTINATION=" + str(target.parent), "-P", ROOT / "tools/package_cpp_runtime.cmake"],
-        env={k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD")})
     if family == "pytorch" and any(python_torch_binding(p.name) for p in target.parent.iterdir()):
         raise ValueError("Native PyTorch runtime unexpectedly depends on Python bindings")
     patch_runpaths()
@@ -409,6 +413,8 @@ def build():
         shutil.copy2(lightgbm / "LICENSE", lightgbm_sdk / "LICENSE")
         mf.write(lightgbm_sdk / "mt5-native-sdk.json", provenance["lightgbm"])
         variants = {}
+        runtime = output / "runtime"
+        staged = {}
         for family in mf.INFERENCE_FAMILIES:
             sdk_root = prefix / "native" / family
             if family != "lightgbm":
@@ -434,6 +440,9 @@ def build():
                 f"-DMT5_INFERENCE_NATIVE_SDK_ROOT={sdk_root if family != 'lightgbm' else ''}",
                 "-DMT5_INFERENCE_USE_LOCAL_TRADING_COMMON=OFF",
                 "-DMT5_INFERENCE_BUILD_ANALYZE=OFF", "-DMT5_INFERENCE_BUILD_CLI=ON"], env=variant_env)
+            print(f"Qualifying native runtime closure: {family}", flush=True)
+            staged[family] = stage_inference(runtime, sdk_root, variant_dir, family, windows, run,
+                extra_search=(prefix / "bin", prefix / "lib", dep_prefix / "bin", dep_prefix / "lib"))
         mf.validate_native_provenance(lock, provenance, windows)
         if "native_backend_provenance" in lock:
             platform_name = "windows" if windows else "linux"
@@ -536,10 +545,11 @@ def build():
             destination = runtime / "licenses" / notice.parent.name
             destination.mkdir(parents=True, exist_ok=True)
             shutil.copy2(notice, destination / "copyright")
-        staged = {}
         for family, variant in variants.items():
             sdk_root = prefix / "native" / family
-            staged[family] = stage_inference(runtime, sdk_root, variant, family, windows, run)
+            if not windows:
+                for library in staged[family].parent.glob("*.so*"):
+                    check_linux_linkage(library, run)
             notices = runtime / "licenses" / family
             notices.mkdir(parents=True, exist_ok=True)
             for name in ("LICENSE", "NOTICE", "LICENSE.txt", "NOTICE.txt"):
