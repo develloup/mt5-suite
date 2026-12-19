@@ -25,6 +25,24 @@ fixture = load("cpp_integration_fixture")
 
 
 class CppWorkflowTests(unittest.TestCase):
+    def test_native_notices_independent_of_binary_closure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sdk, runtime = root / "sdk", root / "runtime"
+            sdk.mkdir()
+            (sdk / "LICENSE").touch()
+            with self.assertRaisesRegex(ValueError, "Missing redistribution notices"):
+                driver.stage_native_notices(runtime, sdk, "pytorch")
+            (sdk / "LICENSE").write_text("upstream")
+            (sdk / "licenses").mkdir()
+            (sdk / "licenses/dependency.txt").write_text("third party")
+            (sdk / "unused.so").write_bytes(b"binary")
+            driver.stage_native_notices(runtime, sdk, "pytorch")
+            dest = runtime / "licenses/pytorch"
+            self.assertEqual((dest / "LICENSE").read_text(), "upstream")
+            self.assertEqual((dest / "licenses/dependency.txt").read_text(), "third party")
+            self.assertFalse((dest / "unused.so").exists())
+
     def test_failed_command_retains_timing_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

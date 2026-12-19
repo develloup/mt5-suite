@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "product": "MarketForge Suite",
-  "version": "v1.1.0-rc5",
+  "version": "v1.1.0-rc6",
   "python": {
     "supported_versions": [
       "3.12",

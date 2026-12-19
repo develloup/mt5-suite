@@ -33,6 +33,29 @@ def python_torch_binding(name):
     return bool(re.fullmatch(r"(?:lib)?torch_python(?:\.so(?:\..*)?|\.dll)", name, re.IGNORECASE))
 
 
+def stage_native_notices(runtime, sdk_root, family):
+    """Keep vendor notices independently of the selected binary closure."""
+    destination = runtime / "licenses" / family
+    names = {"license", "license.txt", "license.md", "notice", "notice.txt",
+             "notice.md", "copying", "copyright", "third_party_notices.txt"}
+    found = []
+    for path in sorted(sdk_root.rglob("*")):
+        relative = path.relative_to(sdk_root)
+        if not path.is_file() or not path.stat().st_size:
+            continue
+        if (path.name.lower() not in names and
+                not any(part.lower() in {"licenses", "license", "notices"}
+                        for part in relative.parts[:-1])):
+            continue
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+        found.append(relative.as_posix())
+    if not found:
+        raise ValueError(f"Missing redistribution notices for {family}: {sdk_root}")
+    print(f"Redistribution notices for {family}: {', '.join(found)}", flush=True)
+
+
 def stage_inference(runtime, native, variant, family, windows, run, extra_search=()):
     target = mf.inference_paths(runtime, {"inference_backends": {}}, windows)[family]
     target.parent.mkdir(parents=True)
@@ -378,10 +401,12 @@ def build():
             raise ValueError('Qt SDK incomplete: missing '+str(qt_root/'bin/Qt6Core.dll'))
         # Vendor SDKs need no vcpkg or native compilation. Fail early on
         # download errors and reuse the installed SDKs in the backend loop.
+        runtime = output / "runtime"
         for family in ("catboost", "pytorch"):
             run([sys.executable, sources["inference"] / "tools/build_native_dependencies.py",
                  "--preset", preset, "--backend", family, "--jobs", "2"],
                 cwd=sources["inference"], env=environment)
+            stage_native_notices(runtime, prefix / "native" / family, family)
         if windows:
             run(["cmd", "/c", str(vcpkg / "bootstrap-vcpkg.bat"), "-disableMetrics"])
         else:
@@ -413,7 +438,6 @@ def build():
         shutil.copy2(lightgbm / "LICENSE", lightgbm_sdk / "LICENSE")
         mf.write(lightgbm_sdk / "mt5-native-sdk.json", provenance["lightgbm"])
         variants = {}
-        runtime = output / "runtime"
         staged = {}
         for family in mf.INFERENCE_FAMILIES:
             sdk_root = prefix / "native" / family
@@ -428,6 +452,8 @@ def build():
                         raise ValueError(f"XGBoost compiler differs from production pair: {identity}")
                     summary["compilers"]["xgboost"] = identity
                 provenance[family] = mf.read(sdk_root / "mt5-native-sdk.json")
+            if family in ("lightgbm", "xgboost"):
+                stage_native_notices(runtime, sdk_root, family)
             variant_dir = prefix / "inference" / family
             variants[family] = variant_dir
             variant_env = backend_environment(environment, sdk_root, variant_dir, windows)
@@ -550,13 +576,7 @@ def build():
             if not windows:
                 for library in staged[family].parent.glob("*.so*"):
                     check_linux_linkage(library, run)
-            notices = runtime / "licenses" / family
-            notices.mkdir(parents=True, exist_ok=True)
-            for name in ("LICENSE", "NOTICE", "LICENSE.txt", "NOTICE.txt"):
-                if (sdk_root / name).is_file():
-                    shutil.copy2(sdk_root / name, notices / name)
-            if not any(notices.iterdir()):
-                raise ValueError(f"Missing redistribution notices for {family}")
+            stage_native_notices(runtime, sdk_root, family)
         inference_path = staged["lightgbm"]
         mf.write(runtime / "native-backend-provenance.json", provenance)
         if mf.managed_layout(lock):
