@@ -36,15 +36,44 @@ int main(int argc, char** argv)
 #endif
     const auto* api = get_api ? get_api() : nullptr;
     const auto type = indicator ? MT5SIM_PROGRAM_INDICATOR : MT5SIM_PROGRAM_EXPERT_ADVISOR;
-    bool ok = api && api->runtime_api_version == MT5SIM_RUNTIME_API_VERSION &&
-        api->program_type == type && api->set_runtime && api->on_init && api->on_deinit &&
-        (indicator ? (api->on_calculate || api->on_calculate_v40) : api->on_tick != nullptr);
+    bool ok = true;
+    const auto fail = [&](const char* reason) {
+        std::cerr << reason << ": " << path << '\n';
+        ok = false;
+    };
+    if (!get_api) {
+        fail("Missing exported symbol: mt5sim_get_program_api");
+    } else if (!api) {
+        fail("Program API returned nullptr");
+    } else if (api->runtime_api_version != MT5SIM_RUNTIME_API_VERSION) {
+        std::cerr << "Runtime ABI mismatch: expected " << MT5SIM_RUNTIME_API_VERSION
+                  << ", received " << api->runtime_api_version << '\n';
+        ok = false;
+    } else {
+        if (api->program_type != type) {
+            std::cerr << "Program type mismatch: expected " << type
+                      << ", received " << api->program_type << '\n';
+            ok = false;
+        }
+        if (!api->set_runtime) fail("Missing required callback: set_runtime");
+        if (!api->on_init) fail("Missing required callback: on_init");
+        if (!api->on_deinit) fail("Missing required callback: on_deinit");
+        if (indicator) {
+            if (!api->on_calculate && !api->on_calculate_v40)
+                fail("Missing required callback: on_calculate or on_calculate_v40");
+        } else if (!api->on_tick) {
+            fail("Missing required callback: on_tick");
+        }
+    }
     if (ok && indicator) {
         const Mt5SimIndicatorBar bars[]={{.close=1.5},{.close=2.5}};
         double values[2]{};
         Mt5SimIndicatorBufferView view{values,2};
-        ok=api->on_calculate && api->on_calculate(bars,2,0,&view,1)==2
-            && values[0]==1.5 && values[1]==2.5;
+        if (!api->on_calculate)
+            fail("Missing example indicator callback: on_calculate");
+        else if (api->on_calculate(bars,2,0,&view,1)!=2 ||
+                 values[0]!=1.5 || values[1]!=2.5)
+            fail("Example indicator calculation mismatch");
     }
     if (!ok)
         std::cerr << "Program API / ABI / event contract mismatch: " << path << '\n';

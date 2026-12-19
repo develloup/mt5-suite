@@ -23,6 +23,12 @@ def put(root,name,content=b'fixture'):
 class SDKTests(unittest.TestCase):
     def lock(self):return mf.freeze(mf.read(ROOT/'suite.json'),'a'*40,lambda *_:'b'*40)
 
+    def test_example_programs_enable_public_dll_export(self):
+        cmake = (ROOT/'packaging/sdk/examples/CMakeLists.txt').read_text()
+        loop = cmake.split('foreach(program example_ea example_indicator example_inference_ea)', 1)[1].split('endforeach()', 1)[0]
+        self.assertIn('add_library(${program} MODULE ${program}.cpp)', loop)
+        self.assertIn('target_compile_definitions(${program} PRIVATE MT5SIM_BUILDING_PROGRAM=1)', loop)
+
     def test_stage_uses_installed_exports_and_separate_inference_closures(self):
         for windows in (False,True):
             with self.subTest(windows=windows),tempfile.TemporaryDirectory() as d:
