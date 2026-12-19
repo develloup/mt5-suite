@@ -43,7 +43,7 @@ In that terminal:
     cmake --build --preset windows-msvc-release
     ctest --preset windows-msvc-release
 
-Or open the copied Examples folder in Visual Studio via File > Open > Folder, select the windows-msvc-release CMake preset and build Release. If opening Visual Studio independently, set MARKETFORGE_SDK_ROOT in a local CMakeUserPresets.json or launch Visual Studio from the developer terminal. Use /MD and Release or RelWithDebInfo, not /MDd.
+Or open the copied Examples folder in Visual Studio via File > Open > Folder, select the windows-msvc-release CMake preset and build Release. If opening Visual Studio independently, set MARKETFORGE_SDK_ROOT in a local CMakeUserPresets.json or launch Visual Studio from the developer terminal. The SDK supports only Release, with /MD on Windows. For multi-config generators set CMAKE_CONFIGURATION_TYPES=Release; for single-config generators set CMAKE_BUILD_TYPE=Release. Separate release debug symbols remain available.
 
 ## Projects and module installation
 

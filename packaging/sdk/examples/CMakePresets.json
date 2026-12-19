@@ -19,7 +19,7 @@
       "binaryDir": "${sourceDir}/out/windows-msvc-release",
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"},
       "cacheVariables": {
-        "CMAKE_CONFIGURATION_TYPES": "Release;RelWithDebInfo",
+        "CMAKE_CONFIGURATION_TYPES": "Release",
         "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL",
         "MARKETFORGE_SDK_ROOT": "$env{MARKETFORGE_SDK_ROOT}"
       }
