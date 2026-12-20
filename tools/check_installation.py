@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import stat
 import sys
 import traceback
 
@@ -48,6 +49,39 @@ def installer_file(folder,version,windows):
     return paths[0].resolve()
 
 
+def windows_programs():
+    # FOLDERID_Programs, current user, same shell context as NSIS $SMPROGRAMS.
+    import ctypes
+    import uuid
+    from ctypes import wintypes
+    folder=(ctypes.c_ubyte*16).from_buffer_copy(
+        uuid.UUID('A77F5D77-2E2B-44C3-A6A2-ABA601054A51').bytes_le)
+    result=ctypes.c_void_p()
+    get=ctypes.windll.shell32.SHGetKnownFolderPath
+    get.argtypes=[ctypes.c_void_p,wintypes.DWORD,wintypes.HANDLE,ctypes.POINTER(ctypes.c_void_p)]
+    get.restype=ctypes.c_long
+    free=ctypes.windll.ole32.CoTaskMemFree
+    free.argtypes=[ctypes.c_void_p];free.restype=None
+    try:
+        hr=get(ctypes.byref(folder),0,None,ctypes.byref(result))
+        if hr or not result.value:
+            raise OSError(f'SHGetKnownFolderPath(Programs) failed: 0x{hr & 0xffffffff:08x}')
+        return Path(ctypes.wstring_at(result.value))
+    finally:
+        if result.value:free(result)
+
+
+def remove_test_tree(path,windows):
+    def retry(function,name,error):
+        if not windows or not isinstance(error,PermissionError):raise error
+        info=os.lstat(name)
+        # Never change attributes through a junction or symbolic link.
+        if getattr(info,'st_file_attributes',0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:raise error
+        os.chmod(name,stat.S_IREAD|stat.S_IWRITE)
+        function(name)
+    shutil.rmtree(path,onexc=retry)
+
+
 def environment(output,windows):
     result={k:v for k,v in os.environ.items() if not k.startswith(('PYTHON','PIP_','QT_')) and k not in
             {'VIRTUAL_ENV','CONDA_PREFIX','LD_LIBRARY_PATH','LD_PRELOAD','QTDIR'}}
@@ -58,7 +92,7 @@ def environment(output,windows):
     result.pop('MARKETFORGE_HOME',None)
     result.pop('MARKETFORGE_INFERENCE_BACKEND',None)
     result['HOME']=str(output/'User data ü')
-    if windows:result['USERPROFILE']=result['HOME']
+    # Preserve the real Windows shell profile; only application data is isolated.
     result['XDG_CONFIG_HOME']=str(output/'User data ü'/'xdg-config')
     result['XDG_CACHE_HOME']=str(output/'User data ü'/'xdg-cache')
     return result
@@ -173,10 +207,13 @@ class Verification:
         except FileNotFoundError:
             if present:raise ValueError('Missing uninstall registration')
         # Windows known-folder location; APPDATA can be redirected independently.
-        menu=Path(os.environ['APPDATA'])/'Microsoft/Windows/Start Menu/Programs'/('MarketForge '+version)
+        menu=windows_programs()/('MarketForge '+version)
         managed=mf.managed_layout(self.lock) and tuple(map(int,mf.versions(version)['numeric'].split('.'))) >= (1,1,0)
         for name in ('Simulator','MarketForge Terminal' if managed else 'MarketForge Shell','Python einrichten','Deinstallieren'):
-            if (menu/(name+'.lnk')).is_file()!=present:raise ValueError('Incorrect Start Menu state: '+name)
+            shortcut=menu/(name+'.lnk')
+            if shortcut.is_file()!=present:
+                raise ValueError(f'Incorrect Start Menu state: {shortcut}; expected present={present}; '
+                                 f'entries={sorted(p.name for p in menu.iterdir()) if menu.is_dir() else []}')
         if present and managed:
             # The GUI shortcut must bypass both cmd/PowerShell and Python.
             ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
@@ -386,7 +423,6 @@ class Verification:
         home=self.user/'Upgrade profile ü';home.mkdir()
         self.env['HOME']=str(home)
         self.env['LOCALAPPDATA' if self.windows else 'XDG_DATA_HOME']=str(home)
-        if self.windows:self.env['USERPROFILE']=str(home)
         self.env['XDG_CONFIG_HOME']=str(home/'xdg-config')
         self.env['XDG_CACHE_HOME']=str(home/'xdg-cache')
         self.managed_user=home/('MarketForge' if self.windows else '.marketforge')
@@ -485,17 +521,23 @@ def main():
         for version in list(verification.pending)[::-1]:
             try:verification.uninstall(version)
             except Exception:cleanup.append(traceback.format_exc())
+        # Retain diagnostics and clean disposable data without masking the primary failure.
+        try:
+            for index,file in enumerate(verification.user.rglob('*-setup.log')):
+                shutil.copy2(file,output/f'python-setup-{index}.log')
+        except Exception:cleanup.append(traceback.format_exc())
+        for path in (verification.user,output/'previous'):
+            try:
+                if path.exists():remove_test_tree(path,verification.windows)
+            except Exception:cleanup.append(traceback.format_exc())
         if cleanup:verification.evidence['cleanup_errors']=cleanup;success=False
-        # Retain pip setup diagnostics from outside the application payload too.
-        for index,file in enumerate(verification.user.rglob('*-setup.log')):shutil.copy2(file,output/f'python-setup-{index}.log')
         verification.evidence['success']=success
         mf.write(output/'installation.json',verification.evidence)
         report={'success':success,'version':lock['version'],'lock_digest':mf.digest(lock)}
         mf.write(output/'summary.json',report);mf.write(output/'marketforge-versions.json',report)
-        # User data/venvs belong to the disposable runner, not the artifact upload.
-        if verification.user.exists():shutil.rmtree(verification.user)
-        if (output/'previous').exists():shutil.rmtree(output/'previous')
-        if cleanup:raise RuntimeError('Installer cleanup failed; see installation.json')
+        if cleanup and 'error' not in verification.evidence:
+            raise RuntimeError('Installer cleanup failed; see installation.json')
+
 
 
 if __name__=='__main__':main()

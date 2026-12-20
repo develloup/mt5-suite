@@ -78,6 +78,35 @@ class RunnerAndInstallationTests(unittest.TestCase):
         self.assertIn('ü',result['XDG_DATA_HOME'])
         self.assertEqual(result['QT_QPA_PLATFORM'],'offscreen')
 
+    def test_windows_environment_preserves_shell_profile(self):
+        with patch.dict(os.environ,{'USERPROFILE':'real-profile','APPDATA':'real-roaming'}):
+            env=check.environment(Path('/tmp/validation'),True)
+        self.assertEqual(env['USERPROFILE'],'real-profile')
+        self.assertEqual(env['APPDATA'],'real-roaming')
+        self.assertEqual(env['LOCALAPPDATA'],str(Path('/tmp/validation')/'User data ü'))
+
+    @unittest.skipUnless(sys.platform=='win32','Windows shell API')
+    def test_windows_programs_ignores_appdata_override(self):
+        original=check.windows_programs()
+        with patch.dict(os.environ,{'APPDATA':str(original/'not-the-shell-folder')}):
+            self.assertEqual(check.windows_programs(),original)
+        self.assertTrue(original.is_absolute())
+
+    def test_cleanup_failure_does_not_mask_primary_error(self):
+        class Broken(check.Verification):
+            def execute(self):raise ValueError('primary failure')
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d);lock=self.lock();lock['build']['tool_python']=f'{sys.version_info.major}.{sys.version_info.minor}'
+            mf.write(path/'lock.json',lock)
+            args=['check_installation','--lock',str(path/'lock.json'),'--installers',str(path/'in'),
+                  '--output',str(path/'out'),'--execute']
+            with patch.object(check,'Verification',Broken),patch.object(sys,'argv',args),patch.dict(os.environ,{'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted'}),patch.object(check,'remove_test_tree',side_effect=PermissionError('cleanup failure')):
+                with self.assertRaisesRegex(ValueError,'primary failure'):check.main()
+            report=mf.read(path/'out/installation.json')
+            self.assertFalse(report['success'])
+            self.assertIn('primary failure',report['error'])
+            self.assertIn('cleanup failure',report['cleanup_errors'][0])
+
     def test_missing_installer_and_wrong_version_fail_before_success(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ValueError):check.installer_file(Path(d),'v1.0.0',True)
