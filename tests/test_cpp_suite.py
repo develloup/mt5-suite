@@ -208,19 +208,31 @@ class CppWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = fixture.generate(Path(tmp))
             with closing(sqlite3.connect(store / "catalog.sqlite")) as db:
-                rows = db.execute("SELECT dataset,day,path FROM blocks").fetchall()
+                self.assertEqual(db.execute("PRAGMA application_id").fetchone()[0], 0x4D543532)
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+                rows = db.execute("SELECT s.dataset,s.day,c.path,c.offset,c.size,s.count FROM partition_slices s JOIN chunks c ON c.id=s.chunk_id").fetchall()
             datasets = {tuple(json.loads(row[0])) for row in rows}
             self.assertEqual(datasets, {("dukascopy", "EURUSD", "ticks", "base"),
                                         ("dukascopy", "EURUSD", "candles", "M1")})
-            for dataset, day, filename in rows:
+            totals = {}
+            for dataset, day, filename, offset, size, expected_count in rows:
                 data = (store / filename).read_bytes()
-                magic, version, schema, count, width, first, last, digest = struct.unpack("<8sIIQQqq32s", data[:80])
-                self.assertEqual(magic, b"MT5MDS01")
-                self.assertEqual(len(data), 80 + count * width)
+                magic, version, year, chunks, file_size = struct.unpack_from("<8sIIQQ", data)
+                self.assertEqual((magic, version, year, file_size), (b"MT5CPK01", 1, 2026, len(data)))
+                chunk = data[offset:offset+size]
+                magic, kind, layout, codec, count, encoded, stored, first, last, digest = struct.unpack_from("<8sIIIIQQqq32s", chunk)
+                self.assertEqual((magic, layout, codec, count), (b"MT5CHK01", 0, 0, expected_count))
+                self.assertEqual(kind, 1 if json.loads(dataset)[2] == "ticks" else 2)
+                self.assertEqual(encoded, count * (72 if kind == 1 else 184))
+                self.assertEqual(stored, len(chunk) - 88)
+                self.assertEqual(encoded, stored)
                 self.assertEqual(first // 86_400_000, day)
                 self.assertEqual(last // 86_400_000, day)
                 import hashlib
-                self.assertEqual(hashlib.sha256(data[80:]).digest(), digest)
+                self.assertEqual(hashlib.sha256(chunk[88:]).digest(), digest)
+                totals[dataset] = totals.get(dataset, 0) + count
+            self.assertEqual(sorted(totals.values()), [6000, 6000])
 
 
 if __name__ == "__main__":
