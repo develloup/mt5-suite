@@ -229,6 +229,8 @@ def build_deb(lock,payload,output,config):
                 target.write_text('#!/bin/sh\nexec /opt/marketforge/bin/'+file.name+' "$@"\n');target.chmod(0o755)
     desktop_files=[('usr/share/applications/marketforge.desktop','marketforge.desktop'),('usr/share/icons/hicolor/scalable/apps/marketforge.svg','marketforge.svg')]
     if mf.managed_layout(lock):desktop_files.append(('usr/share/applications/marketforge-terminal.desktop','marketforge-terminal.desktop'))
+    if 'mt5-data-manager' in config['entry_points']:
+        desktop_files.append(('usr/share/applications/marketforge-data-manager.desktop','marketforge-data-manager.desktop'))
     for relative,source in desktop_files:
         target=staging/relative;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/'packaging/linux'/source,target)
     control=staging/'DEBIAN';control.mkdir()
@@ -274,6 +276,8 @@ def build_windows(lock,payload,output):
     (build/'build.nsh').write_text('!define MF_VERSION "'+lock['version']+'"\n!define MF_WINDOWS_VERSION "'+mf.versions(lock['version'])['numeric']+'.0"\n!define MF_PAYLOAD "'+nsis_string(payload.resolve())+'"\n!define MF_OUTPUT "'+nsis_string(filename)+'"\n',encoding='utf-8')
     if mf.managed_layout(lock):
         with (build/'build.nsh').open('a',encoding='utf-8') as stream:stream.write('!define MF_MANAGED_LAYOUT\n')
+    if (payload/'bin/mt5-data-manager.cmd').is_file():
+        with (build/'build.nsh').open('a',encoding='utf-8') as stream:stream.write('!define MF_DATA_MANAGER\n')
     files=['Delete "$INSTDIR\\'+nsis_string(p.relative_to(payload).as_posix().replace('/','\\'))+'"' for p in sorted(payload.rglob('*')) if p.is_file()]
     folders=['RMDir "$INSTDIR\\'+nsis_string(p.relative_to(payload).as_posix().replace('/','\\'))+'"' for p in sorted(payload.rglob('*'),key=lambda p:len(p.parts),reverse=True) if p.is_dir()]
     (build/'uninstall-files.nsh').write_text('\n'.join(files+folders)+'\n',encoding='utf-8')

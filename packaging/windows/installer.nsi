@@ -52,6 +52,9 @@ Section "Simulator, Inference und EAs" Native
 !else
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\MarketForge Shell.lnk" "$INSTDIR\bin\marketforge-shell.cmd"
 !endif
+!ifdef MF_DATA_MANAGER
+  CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Data Manager.lnk" "$INSTDIR\bin\mt5-data-manager.cmd" "" "$SYSDIR\cmd.exe" 0
+!endif
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Python einrichten.lnk" "$INSTDIR\bin\marketforge-python-setup.cmd"
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Deinstallieren.lnk" "$INSTDIR\Uninstall.exe"
 SectionEnd
@@ -130,6 +133,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\Simulator.lnk"
   Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\MarketForge Shell.lnk"
   Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\MarketForge Terminal.lnk"
+  Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\Data Manager.lnk"
   Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\Python einrichten.lnk"
   Delete "$SMPROGRAMS\MarketForge ${MF_VERSION}\Deinstallieren.lnk"
   RMDir "$SMPROGRAMS\MarketForge ${MF_VERSION}"

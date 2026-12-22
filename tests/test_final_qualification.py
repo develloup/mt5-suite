@@ -48,6 +48,16 @@ class FinalQualificationTests(unittest.TestCase):
                           'desktop_gui':{'platform':'windows' if platform=='windows' else 'xcb',
                                          'style':'windows11' if platform=='windows' else 'fusion','window':'shown'}}
                 mf.verify_installation_evidence(lock,evidence,root,platform)
+                dm={**evidence,'environment':{'entry_points':['mt5-data-manager']},
+                    'checks':dict(checks)}
+                with self.assertRaisesRegex(ValueError,'Missing installed Data Manager GUI'):
+                    mf.verify_installation_evidence(lock,dm,root,platform)
+                dm['checks']['data_manager_gui']=True
+                dm['data_manager_gui']={**evidence['desktop_gui'],'inventory':True,'ticks':2,'candles':2}
+                mf.verify_installation_evidence(lock,dm,root,platform)
+                dm['data_manager_gui']['candles']=0
+                with self.assertRaisesRegex(ValueError,'Incomplete installed Data Manager GUI'):
+                    mf.verify_installation_evidence(lock,dm,root,platform)
                 for key in checks:
                     checks[key]=False
                     with self.assertRaisesRegex(ValueError,'Incomplete final installer'):

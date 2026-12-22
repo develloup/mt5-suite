@@ -107,3 +107,30 @@ python -I -m unittest discover -s tests -v
 ```
 
 Installer packaging and native runtime verification require the toolchains and environments described in [C++ CI](cpp-build.md) and [Suite verification](verification.md).
+
+## Python MarketForge Data Manager (v1.2)
+
+If the Common-Python wheel exports `mt5-data-manager`, the existing
+console-script packaging adds its version-aware launcher. The DEB
+additionally registers MarketForge Data Manager in the desktop menu;
+Windows Setup registers Data Manager in the versioned Start Menu and
+removes its shortcut on uninstall. The shortcut invokes the normal
+Python command wrapper, not the native simulator executable. If Python
+tools were omitted, run MarketForge Python Setup before starting it.
+No new independent Python installation, runner, or global PATH change
+is needed. The GUI uses the PyQt6 dependency of Common-Python and its
+available platform styles, not the simulator's bundled C++ Qt runtime.
+
+Use Settings to select the native provider archive, or start the command
+from MarketForge Terminal with explicit --native-dir and --store-dir.
+Node.js/npm/npx are needed only for network downloads and are installed
+separately. The existing managed per-user root and version-aware venv
+selection remain unchanged.
+
+Installer qualification runs tools/check_data_manager.py using the
+installed venv, a disposable workspace and INI settings. It opens the
+actual window with the Windows or XCB platform plugin, converts two
+synthetic ticks into a new temporary V2 store, reads ticks and M1
+candles back and verifies the refreshed inventory. No production data,
+real broker/network request or persisted user's GUI settings are used.
+The script is part of Suite verification, not the installed runtime.

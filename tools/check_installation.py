@@ -184,11 +184,20 @@ class Verification:
                         if fields.get('Exec')!=command or fields.get('Terminal')!=terminal:
                             raise ValueError('Wrong desktop launcher: '+desktop)
                     config=mf.read(root/'python/distribution.json')
+                    data_manager='mt5-data-manager' in config['entry_points']
+                    manager_desktop=Path('/usr/share/applications/marketforge-data-manager.desktop')
+                    if manager_desktop.is_file()!=data_manager:
+                        raise ValueError('Incorrect Data Manager desktop registration')
+                    if data_manager:
+                        fields=dict(line.split('=',1) for line in manager_desktop.read_text(encoding='utf-8').splitlines() if '=' in line)
+                        if fields.get('Exec')!='mt5-data-manager' or fields.get('Terminal')!='false':
+                            raise ValueError('Wrong Data Manager desktop launcher')
                     commands=('mt5sim-cpp','mt5sim-gui','mt5-inference-cli','marketforge-python-setup',
                               'marketforge-python-doctor','marketforge-terminal',*config['entry_points'])
                     public=[Path('/usr/share/applications/marketforge.desktop'),
                             Path('/usr/share/applications/marketforge-terminal.desktop'),
                             Path('/usr/share/icons/hicolor/scalable/apps/marketforge.svg')]
+                    if data_manager:public.append(manager_desktop)
                     for name in commands:
                         link=Path('/usr/bin',name)
                         if not link.is_symlink() or link.resolve()!=(root/'bin'/name).resolve() or not os.access(link,os.X_OK):
@@ -214,6 +223,10 @@ class Verification:
             if shortcut.is_file()!=present:
                 raise ValueError(f'Incorrect Start Menu state: {shortcut}; expected present={present}; '
                                  f'entries={sorted(p.name for p in menu.iterdir()) if menu.is_dir() else []}')
+        manager=menu/'Data Manager.lnk'
+        manager_present=present and 'mt5-data-manager' in mf.read(root/'python/distribution.json')['entry_points']
+        if manager.is_file()!=manager_present:
+            raise ValueError('Incorrect Data Manager Start Menu state')
         if present and managed:
             # The GUI shortcut must bypass both cmd/PowerShell and Python.
             ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
@@ -221,8 +234,10 @@ class Verification:
                     "$l=$s.CreateShortcut($env:MF_SHORTCUT);"
                     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
                     "@{target=$l.TargetPath;arguments=$l.Arguments}|ConvertTo-Json -Compress")
-            for name,target in [('Simulator',root/'bin/mt5sim-gui.exe'),
-                                ('MarketForge Terminal',root/'bin/marketforge-terminal.cmd')]:
+            targets=[('Simulator',root/'bin/mt5sim-gui.exe'),
+                     ('MarketForge Terminal',root/'bin/marketforge-terminal.cmd')]
+            if manager_present:targets.append(('Data Manager',root/'bin/mt5-data-manager.cmd'))
+            for name,target in targets:
                 values=json.loads(self.command([ps,'-NoProfile','-NonInteractive','-Command',script],
                                      env={**self.env,'MF_SHORTCUT':str(menu/(name+'.lnk'))},timeout=30))
                 if Path(values['target']).resolve()!=target.resolve() or values['arguments']:
@@ -344,6 +359,8 @@ class Verification:
                 if self.windows:args=cmd_command(os.environ['ComSpec'],launcher,option)
                 text=self.command(args,timeout=120)
                 if option=='--version':installed_version(text,self.lock['version'])
+        if 'mt5-data-manager' in config['entry_points']:
+            self.data_manager_gui(executable,config)
         if managed:
             launcher=root/'bin'/('marketforge-terminal.cmd' if self.windows else 'marketforge-terminal')
             args=cmd_command(os.environ['ComSpec'],launcher,'-Check') if self.windows else [launcher,'--check']
@@ -358,6 +375,21 @@ class Verification:
         self.venvs.append((target,snapshot))
         self.user_files[pointer]=pointer.read_bytes()
         return snapshot
+
+    def data_manager_gui(self,executable,config):
+        # Use the installed Python venv and actual platform plugin. The test
+        # script owns its temporary root and INI; no installed user data is used.
+        env={**self.env,'QT_QPA_PLATFORM':'windows' if self.windows else 'xcb'}
+        args=[executable,'-X','utf8','-I',ROOT/'tools/check_data_manager.py','--version',config['python_version']]
+        if not self.windows:args=['xvfb-run','-a',*args]
+        output=self.command(args,env=env,timeout=180)
+        prefix='[DATA_MANAGER_GUI] '
+        rows=[line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+        if len(rows)!=1:raise ValueError('Missing unique Data Manager GUI report')
+        report=json.loads(rows[0])
+        mf.verify_data_manager_gui(report,'windows' if self.windows else 'linux')
+        self.evidence['data_manager_gui']=report
+        self.checked['data_manager_gui']=True
 
     def uninstall(self,version):
         root=self.root(version)
@@ -374,7 +406,8 @@ class Verification:
         if not self.windows:
             public=self.public_files.get(version,[Path('/usr/bin/mt5sim-cpp'),Path('/usr/bin/marketforge-terminal'),
                                                 Path('/usr/share/applications/marketforge.desktop'),
-                                                Path('/usr/share/applications/marketforge-terminal.desktop')])
+                                                Path('/usr/share/applications/marketforge-terminal.desktop'),
+                                                Path('/usr/share/applications/marketforge-data-manager.desktop')])
             if any(path.exists() or path.is_symlink() for path in public):
                 raise ValueError('DEB uninstall left launchers/desktop entry')
         if version==self.lock['version'] and mf.managed_layout(self.lock):

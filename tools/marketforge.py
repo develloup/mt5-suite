@@ -187,6 +187,16 @@ def verify_installed_payload(root, windows=None):
     return file_sha256(manifest)
 
 
+def verify_data_manager_gui(report, platform):
+    expected='windows' if platform=='windows' else 'xcb'
+    if (report.get('platform')!=expected or report.get('window')!='shown'
+            or not report.get('style') or report.get('inventory') is not True
+            or report.get('ticks')!=2 or report.get('candles')!=2):
+        raise ValueError('Incomplete installed Data Manager GUI qualification: '+platform)
+    if platform=='windows' and report.get('style','').lower() not in ('windows11','windowsvista','windows'):
+        raise ValueError('Missing Data Manager Windows style')
+
+
 def verify_installation_evidence(lock, evidence, installer_folder, platform):
     _, identity = verify_installer_artifact(lock, installer_folder, platform)
     checks = evidence.get("checks", {})
@@ -215,6 +225,11 @@ def verify_installation_evidence(lock, evidence, installer_folder, platform):
         raise ValueError("Missing desktop platform GUI probe: " + platform)
     if platform == "windows" and gui.get("style", "").lower() not in ("windowsvista", "windows11"):
         raise ValueError("Missing native Windows style: " + platform)
+
+    if 'mt5-data-manager' in evidence.get('environment',{}).get('entry_points',[]):
+        if checks.get('data_manager_gui') is not True:
+            raise ValueError('Missing installed Data Manager GUI qualification: '+platform)
+        verify_data_manager_gui(evidence.get('data_manager_gui',{}),platform)
 
 
 def verify_sdk_evidence(lock, folder, summary, platform):
