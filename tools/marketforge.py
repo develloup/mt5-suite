@@ -87,7 +87,8 @@ def verify_managed_paths(root, user, output, family="lightgbm"):
     for key, path in wanted.items():
         if not paths.get(key) or Path(paths[key]).resolve() != path.resolve():
             raise ValueError("Incorrect managed runtime path: " + key)
-        if not path.is_dir():
+        # Bundled module paths are legacy lookup locations, not required directories.
+        if key not in ("bundled_experts", "bundled_indicators") and not path.is_dir():
             raise ValueError("Missing runtime directory: " + str(path))
     for directory in USER_DIRECTORIES:
         if not (user/directory).is_dir():
@@ -95,8 +96,6 @@ def verify_managed_paths(root, user, output, family="lightgbm"):
     for backend in INFERENCE_FAMILIES:
         if not (user/"Libraries/Inference"/backend).is_dir():
             raise ValueError("Missing user inference directory: " + backend)
-    if (user/"Dukascopy").exists():
-        raise ValueError("Raw Dukascopy archive must not be a required user directory")
     return paths
 
 
@@ -208,8 +207,15 @@ def verify_installation_evidence(lock, evidence, installer_folder, platform):
             or any(checks.get(k) is not True for k in required if k != "upgrade_data_preserved"
                    or lock.get("verification", {}).get("upgrade_from"))):
         raise ValueError("Incomplete final installer qualification: " + platform)
+    if platform == "windows":
+        windows_checks = ("installed_sdk", "example_sources", "windows_shortcuts", "developer_terminal", "developer_compiler", "custom_data_root", "example_selection")
+        if lock.get("verification", {}).get("upgrade_from"):
+            windows_checks += ("remove_old",)
+        if any(checks.get(k) is not True for k in windows_checks):
+            raise ValueError("Incomplete final installer qualification: Windows integration")
     phases = evidence.get("payloads", {})
     wanted = {"native_only", "fresh", "reinstall"}
+    if platform == "windows":wanted.add("custom_data_root")
     if lock.get("verification", {}).get("upgrade_from"):
         wanted.add("upgrade")
     if set(phases) != wanted or any(v != identity["payload_sha256"] for v in phases.values()):

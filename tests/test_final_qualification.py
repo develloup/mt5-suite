@@ -47,6 +47,10 @@ class FinalQualificationTests(unittest.TestCase):
                           'previous_installer':{'file':mf.installer_name(previous,platform),'sha256':'d'*64},
                           'desktop_gui':{'platform':'windows' if platform=='windows' else 'xcb',
                                          'style':'windows11' if platform=='windows' else 'fusion','window':'shown'}}
+                if platform=='windows':
+                    for key in ('installed_sdk','example_sources','windows_shortcuts','developer_terminal','developer_compiler','custom_data_root','remove_old','example_selection'):
+                        checks[key]=True
+                    evidence['payloads']['custom_data_root']='c'*64
                 mf.verify_installation_evidence(lock,evidence,root,platform)
                 dm={**evidence,'environment':{'entry_points':['mt5-data-manager']},
                     'checks':dict(checks)}
@@ -160,3 +164,39 @@ class FinalQualificationTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+class WindowsDistributionTests(unittest.TestCase):
+    def test_missing_sdk_or_source_is_rejected(self):
+        lock=FinalQualificationTests().lock()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)/'program';user=Path(directory)/'data';sdk=root/'sdk'
+            mf.write(sdk/'marketforge-sdk.json',{'version':lock['version'],'lock_digest':mf.digest(lock),
+                'platform':'windows','configuration':'Release','families':list(mf.INFERENCE_FAMILIES)})
+            mf.write(sdk/'SHA256SUMS.json',{})
+            with self.assertRaisesRegex(ValueError,'inventory mismatch'):
+                check.verify_windows_distribution(root,user,lock)
+            mf.write(sdk/'SHA256SUMS.json',{'marketforge-sdk.json':mf.file_sha256(sdk/'marketforge-sdk.json')})
+            with self.assertRaisesRegex(ValueError,'Missing installed SDK export'):
+                check.verify_windows_distribution(root,user,lock)
+
+    def test_example_selection_with_mandatory_sdk(self):
+        lock=FinalQualificationTests().lock()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)/'program';user=Path(directory)/'data';sdk=root/'sdk'
+            mf.write(sdk/'marketforge-sdk.json',{'version':lock['version'],'lock_digest':mf.digest(lock),
+                'platform':'windows','configuration':'Release','families':list(mf.INFERENCE_FAMILIES)})
+            for name in ('cmake/MarketForgeSDK.cmake','include/mt5sim/program_api.h',
+                         'lib/mt5sim_sdk_network.lib',*(f'inference/{f}/lib/mt5_inference.lib' for f in mf.INFERENCE_FAMILIES)):
+                path=sdk/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'fixture')
+            mf.write(sdk/'SHA256SUMS.json',{p.relative_to(sdk).as_posix():mf.file_sha256(p) for p in sdk.rglob('*') if p.is_file()})
+            for name in (*mf.USER_DIRECTORIES,'Dukascopy','HistData','Inferences','Orchestrations','Benchmark',
+                         'Logs/Installer','Logs/Simulator','Reports/Backtests','Output/Backtests'):
+                (user/name).mkdir(parents=True,exist_ok=True)
+            check.verify_windows_distribution(root,user,lock,())
+            base=user/'Experts'
+            for name in ('CMakeLists.txt','example.cpp','example.dll'):(base/name).write_bytes(b'fixture')
+            check.verify_windows_distribution(root,user,lock,('Experts',))
+            with self.assertRaisesRegex(ValueError,'Unselected example payload: Experts'):
+                check.verify_windows_distribution(root,user,lock,())
+            with self.assertRaisesRegex(ValueError,'Missing installed source project: Indicators'):
+                check.verify_windows_distribution(root,user,lock,('Experts','Indicators'))

@@ -57,7 +57,7 @@ def probe_library(path, root):
         raise ValueError(f"Invalid native version metadata from {path}: {exc}") from exc
 
 
-def verify(root, lock):
+def verify(root, lock, example_root=None):
     root = root.resolve()
     rows = []
     for name in ('mt5sim-cpp', 'mt5sim-gui', 'mt5-inference-cli'):
@@ -82,10 +82,10 @@ def verify(root, lock):
             files.append((path, "inference_cpp"))
     else:
         files += [(p, 'inference_cpp') for p in folder.glob('*mt5_inference*') if p.is_file() and (p.suffix == '.dll' or '.so' in p.name)]
-    files += [(p, 'ea_cpp') for p in (root / 'bin/eas').glob(suffix)]
+    files += [(p, 'ea_cpp') for p in (example_root / 'Experts' if example_root else root / 'bin/eas').glob(suffix)]
     required = {'common_cpp', 'inference_cpp', 'ea_cpp'}
     if 'indicator_cpp' in lock['components']:
-        files += [(p, 'indicator_cpp') for p in (root / 'bin/indicators').glob(suffix)]
+        files += [(p, 'indicator_cpp') for p in (example_root / 'Indicators' if example_root else root / 'bin/indicators').glob(suffix)]
         required.add('indicator_cpp')
         chart = root / 'bin' / ('mt5sim_chart_replay_host.dll' if sys.platform == 'win32' else 'mt5sim_chart_replay_host.so')
         if not chart.is_file():
@@ -98,13 +98,14 @@ def verify(root, lock):
         info = probe_library(path, root)
         if info['version'] != lock['version'] or info['component'] != component or info['commit'] != lock['components'][component]['commit'] or info.get('lock_digest') != hashlib.sha256(json.dumps(lock, sort_keys=True, separators=(',', ':')).encode()).hexdigest():
             raise ValueError('Incorrect library Suite version/source: ' + str(path))
-        rows.append({'file': str(path.relative_to(root)), **info, **({'backend': backend_files[path]} if path in backend_files else {})})
+        rows.append({'file': str(path.relative_to(example_root) if example_root and path.is_relative_to(example_root) else path.relative_to(root)), **info, **({'backend': backend_files[path]} if path in backend_files else {})})
     return rows
 
 
 if __name__ == '__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--runtime',type=Path,required=True);parser.add_argument('--lock',type=Path,required=True);parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--example-root', type=Path)
     args=parser.parse_args();lock=json.loads(args.lock.read_text(encoding='utf-8'))
     spec=importlib.util.spec_from_file_location('mf',Path(__file__).with_name('marketforge.py'));module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    rows=verify(args.runtime.resolve(),lock)
+    rows=verify(args.runtime.resolve(),lock,args.example_root.resolve() if args.example_root else None)
     args.output.write_text(json.dumps({'version':lock['version'],'lock_digest':module.digest(lock),'binaries':rows},indent=2),encoding='utf-8')

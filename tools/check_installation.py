@@ -31,8 +31,9 @@ def nsis_command(executable,arguments,directory,uninstall=False):
     # subprocess's list quoting would put quotes around this special last token.
     command=subprocess.list2cmdline([str(executable)])
     for argument in map(str,arguments):
-        if argument.startswith('/PYTHON='):
-            command+=' /PYTHON='+subprocess.list2cmdline([argument[len('/PYTHON='):]])
+        if argument.startswith(('/PYTHON=','/DATAROOT=')):
+            key,value=argument.split('=',1)
+            command+=' '+key+'='+subprocess.list2cmdline([value])
         else:command+=' '+subprocess.list2cmdline([argument])
     return command+(' _?=' if uninstall else ' /D=')+str(directory)
 
@@ -49,13 +50,14 @@ def installer_file(folder,version,windows):
     return paths[0].resolve()
 
 
-def windows_programs():
+def windows_programs(desktop=False):
     # FOLDERID_Programs, current user, same shell context as NSIS $SMPROGRAMS.
     import ctypes
     import uuid
     from ctypes import wintypes
     folder=(ctypes.c_ubyte*16).from_buffer_copy(
-        uuid.UUID('A77F5D77-2E2B-44C3-A6A2-ABA601054A51').bytes_le)
+        uuid.UUID('B4BFCC3A-DB2C-424C-B029-7FE99A87C641' if desktop else
+                  'A77F5D77-2E2B-44C3-A6A2-ABA601054A51').bytes_le)
     result=ctypes.c_void_p()
     get=ctypes.windll.shell32.SHGetKnownFolderPath
     get.argtypes=[ctypes.c_void_p,wintypes.DWORD,wintypes.HANDLE,ctypes.POINTER(ctypes.c_void_p)]
@@ -96,6 +98,42 @@ def environment(output,windows):
     result['XDG_CONFIG_HOME']=str(output/'User data ü'/'xdg-config')
     result['XDG_CACHE_HOME']=str(output/'User data ü'/'xdg-cache')
     return result
+
+
+def verify_windows_distribution(root,user,lock,examples=("Experts","Indicators","Inferences")):
+    sdk=root/'sdk'
+    identity=mf.read(sdk/'marketforge-sdk.json')
+    if (identity.get('version')!=lock['version'] or identity.get('lock_digest')!=mf.digest(lock)
+            or identity.get('platform')!='windows' or identity.get('configuration')!='Release'
+            or set(identity.get('families',[]))!=set(mf.INFERENCE_FAMILIES)):
+        raise ValueError('Wrong installed SDK identity')
+    inventory=mf.read(sdk/'SHA256SUMS.json')
+    if inventory!={p.relative_to(sdk).as_posix():mf.file_sha256(p) for p in sdk.rglob('*')
+                   if p.is_file() and p!=sdk/'SHA256SUMS.json'}:
+        raise ValueError('Installed SDK inventory mismatch')
+    for name in ('cmake/MarketForgeSDK.cmake','include/mt5sim/program_api.h',
+                 'lib/mt5sim_sdk_network.lib',*(f'inference/{family}/lib/mt5_inference.lib' for family in mf.INFERENCE_FAMILIES)):
+        if not (sdk/name).is_file():raise ValueError('Missing installed SDK export: '+name)
+    for folder in (*mf.USER_DIRECTORIES,'Dukascopy','HistData','Inferences','Orchestrations','Benchmark',
+                   'Logs/Installer','Logs/Simulator','Reports/Backtests','Output/Backtests'):
+        if not (user/folder).is_dir():raise ValueError('Missing installed data directory: '+folder)
+    for folder in ('Experts','Indicators','Inferences'):
+        base=user/folder
+        if folder not in examples:
+            if any(base.iterdir()):raise ValueError('Unselected example payload: '+folder)
+            continue
+        if not (base/'CMakeLists.txt').is_file() or not any(base.rglob('*.cpp')):
+            raise ValueError('Missing installed source project: '+folder)
+        if any(p.is_dir() and p.name.lower()=='examples' for p in base.rglob('*')):
+            raise ValueError('Unexpected Examples directory: '+folder)
+        if folder!='Inferences' and not any(base.glob('*.dll')):
+            raise ValueError('Missing installed module: '+folder)
+    for family in (mf.INFERENCE_FAMILIES if "Inferences" in examples else ()):
+        base=user/'Inferences'/family
+        if not (base/'CMakePresets.json').is_file() or not (base/'example_inference.dll').is_file() or not any(base.rglob('*.cpp')):
+            raise ValueError('Missing installed inference example: '+family)
+    for folder in ('eas','indicators'):
+        if (root/'bin'/folder).exists():raise ValueError('Example modules retained in program directory: '+folder)
 
 
 class Verification:
@@ -151,11 +189,11 @@ class Verification:
             return mf.linux_payload_root(self.lock)
         return Path('/opt/marketforge')
 
-    def install(self,file,version,native_only=False):
+    def install(self,file,version,native_only=False,extra=()):
         root=self.root(version);reinstall=version in self.pending;self.pending[version]=root
         if self.windows:
             options=['/S','/NOPYTHON'] if native_only else ['/S','/PYTHON='+sys.executable]
-            self.command(nsis_command(file,options,root),timeout=1200)
+            self.command(nsis_command(file,[*options,*extra],root),timeout=1200)
         else:
             self.command(['sudo','-n','apt-get','install','-y',*(['--reinstall'] if reinstall else []),*(['--no-install-recommends'] if native_only else []),file],timeout=600)
             if version == self.lock['version'] and mf.managed_layout(self.lock):
@@ -234,19 +272,33 @@ class Verification:
         manager_present=present and 'mt5-data-manager' in mf.read(root/'python/distribution.json')['entry_points']
         if manager.is_file()!=manager_present:
             raise ValueError('Incorrect Data Manager Start Menu state')
+        if version==self.lock['version'] and managed:
+            for name in ('MarketForge Developer Terminal','SDK','SDK Dokumentation','Installation','Daten'):
+                if (menu/(name+'.lnk')).is_file()!=present:
+                    raise ValueError('Incorrect additional Start Menu state: '+name)
+            for name in ('Simulator','Terminal','Developer Terminal','Data Manager'):
+                expected=manager_present if name=='Data Manager' else present
+                if (windows_programs(True)/('MarketForge '+version+' '+name+'.lnk')).is_file()!=expected:
+                    raise ValueError('Incorrect Desktop state: '+name)
         if present and managed:
-            # The GUI shortcut must bypass both cmd/PowerShell and Python.
+            # The current GUI launcher sets the registered root without Python.
             ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
             script=("$s=New-Object -ComObject WScript.Shell;"
                     "$l=$s.CreateShortcut($env:MF_SHORTCUT);"
                     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
                     "@{target=$l.TargetPath;arguments=$l.Arguments;icon=$l.IconLocation}|ConvertTo-Json -Compress")
-            targets=[('Simulator',root/'bin/mt5sim-gui.exe'),
+            targets=[('Simulator',root/'bin'/('marketforge-simulator.cmd' if version==self.lock['version'] else 'mt5sim-gui.exe')),
                      ('MarketForge Terminal',root/'bin/marketforge-terminal.cmd')]
+            if version==self.lock['version']:
+                targets.append(('MarketForge Developer Terminal',root/'bin/marketforge-developer-terminal.cmd'))
             if manager_present:targets.append(('Data Manager',root/'bin/mt5-data-manager.cmd'))
-            for name,target in targets:
+            shortcuts=[(menu/(name+'.lnk'),name,target) for name,target in targets]
+            if version==self.lock['version']:
+                desktop_names={'MarketForge Terminal':'Terminal','MarketForge Developer Terminal':'Developer Terminal'}
+                shortcuts.extend((windows_programs(True)/('MarketForge '+version+' '+desktop_names.get(name,name)+'.lnk'),name,target) for name,target in targets)
+            for shortcut,name,target in shortcuts:
                 values=json.loads(self.command([ps,'-NoProfile','-NonInteractive','-Command',script],
-                                     env={**self.env,'MF_SHORTCUT':str(menu/(name+'.lnk'))},timeout=30))
+                                     env={**self.env,'MF_SHORTCUT':str(shortcut)},timeout=30))
                 if Path(values['target']).resolve()!=target.resolve() or values['arguments']:
                     raise ValueError('Wrong Start Menu target: '+name)
                 if name=='Data Manager' and version==self.lock['version']:
@@ -255,6 +307,18 @@ class Verification:
                     if (not expected_icon.is_file() or not separator or index.strip()!='0'
                             or Path(location.strip().strip('"')).resolve()!=expected_icon.resolve()):
                         raise ValueError('Wrong Data Manager Start Menu icon')
+
+    def windows_distribution(self,root,user,examples=("Experts","Indicators","Inferences")):
+        """Inspect the actual installed SDK and optional source payload."""
+        import winreg
+        key='Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MarketForge-'+self.lock['version']
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key,0,winreg.KEY_READ|winreg.KEY_WOW64_64KEY) as handle:
+            if Path(winreg.QueryValueEx(handle,'DataRoot')[0]).resolve()!=user.resolve():
+                raise ValueError('Wrong registered data root')
+        verify_windows_distribution(root,user,self.lock,examples)
+        self.checked['installed_sdk']=True
+        self.checked['example_sources']=True
+        self.checked['windows_shortcuts']=True
 
     def native_only(self,root):
         # No Python setup and no inherited SDK/Python path. Verify a real
@@ -300,12 +364,14 @@ class Verification:
             system=Path(os.environ['SystemRoot']);clean['PATH']=os.pathsep.join(map(str,[binary,system/'System32',system]))
         else:clean['PATH']='/usr/bin:/bin'
         self.command([sys.executable,'-X','utf8','-I',ROOT/'tools/verify_cpp_versions.py','--runtime',root,
-                      '--lock',self.output/'verification.lock.json','--output',self.output/'installed-binaries.json'],env=clean)
+                      '--lock',self.output/'verification.lock.json','--output',self.output/'installed-binaries.json',
+                      *(['--example-root', self.managed_user] if self.windows else [])],env=clean)
         for name in ('mt5sim-cpp','mt5sim-gui','mt5-inference-cli'):
             installed_version(self.command([binary/(name+suffix),'--version'],env=clean),self.lock['version'])
         self.command([binary/('mt5sim-gui'+suffix),'--help'],env=clean)
         paths = mf.inference_paths(root, self.lock, self.windows)
-        model_ea=binary/'eas'/('model_inference_ea.dll' if self.windows else 'model_inference_ea.so')
+        expert_dir=self.managed_user/'Experts' if self.windows else binary/'eas'
+        model_ea=expert_dir/('model_inference_ea.dll' if self.windows else 'model_inference_ea.so')
         managed=mf.managed_layout(self.lock)
         for family, inference in paths.items():
             info = self.command([binary/('mt5-inference-cli'+suffix),'--library',inference,'--info'],
@@ -330,7 +396,7 @@ class Verification:
         library = paths["lightgbm"].parent
         explicit_library=[] if managed else ['--library-path',library]
         clean = clean if managed else mf.inference_environment(clean, paths["lightgbm"], self.windows)
-        modules=sorted((binary/'eas').glob('*.dll' if self.windows else '*.so'))
+        modules=sorted(expert_dir.glob('*.dll' if self.windows else '*.so'))
         if not modules:raise ValueError('No packaged EAs')
         for module in modules:self.command([binary/('mt5sim-cpp'+suffix),'ea','check',module,*explicit_library],env=clean)
         data=self.output/'replay-data';store=generate(data);report=self.output/'replay-report'
@@ -381,6 +447,15 @@ class Verification:
             for name,path in [('prefix',target),('virtual_env',target),('cwd',cache),('root',cache),('store',cache/'MarketData'),('models',cache/'Models')]:
                 if Path(terminal[name]).resolve()!=path.resolve():raise ValueError('Wrong terminal '+name)
             if not terminal['isolated']:raise ValueError('Terminal did not activate venv')
+            if self.windows:
+                developer=json.loads(self.command(cmd_command(os.environ['ComSpec'],root/'bin/marketforge-developer-terminal.cmd','-Check'),timeout=180).splitlines()[-1])
+                if not developer['msvc_ready'] or not developer['compiler_probe']:
+                    raise ValueError('Developer Terminal failed MSVC x64 compile/link/run qualification')
+                self.checked['developer_compiler']=True
+                for name,path in [('prefix',target),('virtual_env',target),('root',cache),('sdk',root/'sdk')]:
+                    if Path(developer[name]).resolve()!=path.resolve():raise ValueError('Wrong developer terminal '+name)
+                if not developer['isolated']:raise ValueError('Developer terminal did not activate venv')
+                self.checked['developer_terminal']=True
             self.checked['terminal']=True
         self.checked['python']=True
         self.evidence['environment']={'path':str(target),'identity':identity,'entry_points':sorted(config['entry_points'])}
@@ -506,6 +581,7 @@ class Verification:
             root=self.install(file,version,native_only=True)
             self.payload(root,'native_only')
             self.native_only(root)
+            if self.windows:self.windows_distribution(root,self.managed_user)
         root=self.install(file,version);self.checked['fresh_install']=True
         self.payload(root,'fresh')
         self.native(root);snapshot=self.python(root)
@@ -516,6 +592,41 @@ class Verification:
         installed_version(self.command([root/'bin'/('mt5sim-cpp.exe' if self.windows else 'mt5sim-cpp'),'--version']),version)
         self.checked['reinstall']=True
         self.uninstall(version);self.checked['uninstall']=True;self.retained();self.development_retained()
+        if self.windows and mf.managed_layout(self.lock):
+            custom=self.user/'Custom data ü'
+            root=self.install(file,version,native_only=True,extra=('/DATAROOT='+str(custom),))
+            self.windows_distribution(root,custom)
+            self.payload(root,'custom_data_root')
+            # Direct native invocation must honor registration, not the inherited
+            # development MT5_ROOT or a launcher-provided MARKETFORGE_HOME.
+            paths=self.command([root/'bin/mt5sim-cpp.exe','--marketforge-paths'])
+            mf.verify_managed_paths(root,custom,paths)
+            self.uninstall(version)
+            if not (custom/'Experts').is_dir():raise ValueError('Custom data removed during uninstall')
+            self.checked['custom_data_root']=True
+            # Fresh independent roots: retained examples must not mask exclusions.
+            for label,flags,selected in (
+                ('none',('/NOEXAMPLES',),()),
+                ('experts',('/NOINDICATORS','/NOINFERENCES'),('Experts',)),
+                ('indicators',('/NOEXPERTS','/NOINFERENCES'),('Indicators',)),
+                ('inferences',('/NOEXPERTS','/NOINDICATORS'),('Inferences',)),
+            ):
+                data=self.user/('Examples selection '+label)
+                root=self.install(file,version,native_only=True,extra=('/DATAROOT='+str(data),*flags))
+                self.windows_distribution(root,data,selected)
+                mf.verify_installed_payload(root)
+                markers={}
+                for name in ('Experts','Indicators','Inferences'):
+                    for filename in ('user-module.cpp','user-module.dll'):
+                        path=data/name/filename
+                        path.write_bytes(b'user-owned module\n')
+                        markers[path]=path.read_bytes()
+                self.install(file,version,native_only=True,extra=('/DATAROOT='+str(data),*flags))
+                self.uninstall(version)
+                if any(not p.is_file() or p.read_bytes()!=content for p,content in markers.items()):
+                    raise ValueError('User module changed during reinstall/uninstall: '+label)
+            self.checked['example_selection']=True
+
         old=self.evidence['upgrade_from']
         if old:
             folder=self.output/'previous';folder.mkdir()
@@ -537,7 +648,15 @@ class Verification:
             installed_version(self.command([root/'bin'/('mt5sim-cpp.exe' if self.windows else 'mt5sim-cpp'),'--version']),version)
             self.python(root);self.checked['upgrade']=True
             self.uninstall(version)
-            if self.windows:self.uninstall(old)
+            if self.windows:
+                # Reinstall with explicit removal after verifying parallel installation.
+                root=self.install(file,version,extra=('/REMOVEOLD',))
+                self.registration(old_root,old,False)
+                if (old_root/'bin/mt5sim-cpp.exe').exists():raise ValueError('Old executable retained after REMOVEOLD')
+                self.pending.pop(old,None)
+                self.retained()
+                self.checked['remove_old']=True
+                self.uninstall(version)
             else:self.pending.pop(old,None) # Debian replaced this older package.
             self.retained();self.development_retained()
             if folder.exists():shutil.rmtree(folder)

@@ -3,8 +3,10 @@ param(
   [ValidateSet('Probe','Setup','Terminal')][string]$Mode='Probe',
   [string]$Root='',
   [string]$Python='',
+  [string]$DataRoot='',
   [switch]$InstallPython,
   [switch]$Check,
+  [switch]$Developer,
   [ValidateSet('base','full')][string]$Profile='base'
 )
 $ErrorActionPreference='Stop'
@@ -14,6 +16,7 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
 }
 $Root=(Resolve-Path -LiteralPath $Root).Path
 $config=Get-Content -Raw -LiteralPath (Join-Path $Root 'python\distribution.json') | ConvertFrom-Json
+if ($DataRoot) { $env:MARKETFORGE_HOME=$DataRoot }
 # UTF-8 is explicit for native Python output, including non-ASCII user paths.
 $originalEncoding=[Console]::OutputEncoding
 $utf8=New-Object System.Text.UTF8Encoding $false
@@ -84,6 +87,7 @@ try {
   if ($Mode -eq 'Terminal') {
     $arguments=@('terminal')
     if ($Check) { $arguments+='--check' }
+    if ($Developer) { $arguments+='--developer' }
     & $selected -X utf8 -I (Join-Path $Root 'python\setup.py') --root $Root @arguments
     exit $LASTEXITCODE
   }

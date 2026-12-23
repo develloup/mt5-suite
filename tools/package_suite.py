@@ -163,6 +163,65 @@ def native_payload(lock,native,destination,platform):
                     raise ValueError("Simulator/MT5 backend closure differs: " + family)
 
 
+def relocate_example_modules(payload, examples):
+    for folder, native_folder in (('Experts', 'eas'), ('Indicators', 'indicators')):
+        source = payload/'bin'/native_folder
+        modules = sorted(source.glob('*.dll'))
+        if not modules or not (examples/folder).is_dir():
+            raise ValueError('Missing optional example modules or sources: '+folder)
+        if set(source.iterdir()) != set(modules):
+            raise ValueError('Unexpected files in native example directory: '+native_folder)
+        for module in modules:
+            target = examples/folder/module.name
+            if target.exists():
+                raise ValueError('Example module collision: '+str(target))
+            shutil.move(module, target)
+        source.rmdir()
+
+
+def stage_sdk(lock, native, payload, platform):
+    """Install the exact qualified SDK, never a separately resolved dependency."""
+    variant = mf.native_archive_specs(lock, platform)[0][1]
+    archives = list(native.rglob(f'marketforge-{lock["version"]}-sdk-{platform}-x64-{variant}.zip'))
+    summaries = list(native.rglob('summary.json'))
+    if len(archives) != 1 or len(summaries) != 1:
+        raise ValueError('Missing unique developer SDK archive or build summary')
+    mf.verify_sdk_evidence(lock, native, mf.read(summaries[0]), platform)
+    target = payload/'sdk'
+    if target.exists():
+        raise ValueError('SDK destination already exists')
+    extract(archives[0], target)
+    identity = mf.read(target/'marketforge-sdk.json')
+    if (mf.read(target/'suite.lock.json') != lock or
+            identity.get('version') != lock['version'] or
+            identity.get('lock_digest') != mf.digest(lock) or
+            identity.get('platform') != platform or
+            identity.get('configuration') != 'Release' or
+            set(identity.get('families', [])) != set(mf.INFERENCE_FAMILIES)):
+        raise ValueError('Developer SDK identity mismatch')
+    checks = mf.read(target/'SHA256SUMS.json')
+    actual = {p.relative_to(target).as_posix() for p in target.rglob('*')
+              if p.is_file() and p != target/'SHA256SUMS.json'}
+    if actual != set(checks) or any(sha(target/name) != value for name,value in checks.items()):
+        raise ValueError('Developer SDK checksum mismatch')
+    spec = importlib.util.spec_from_file_location('sdk_release', ROOT/'tools/sdk_release.py')
+    sdk = importlib.util.module_from_spec(spec); spec.loader.exec_module(sdk)
+    sdk.validate_layout(target, platform == 'windows')
+    # The standalone archive retains its tutorials and registration scripts.
+    # Installed examples are managed separately in the user data directories.
+    shutil.rmtree(target/'examples')
+    if platform == 'windows':
+        sources = target/'example-sources'
+        if not sources.is_dir():
+            raise ValueError('Missing pinned example source trees')
+        sources.rename(payload.parent/'example-data')
+        relocate_example_modules(payload, payload.parent/'example-data')
+    for name in ('Register-Developer-Terminal.ps1', 'Developer-Terminal.cmd', 'install-sdk.sh'):
+        (target/name).unlink(missing_ok=True)
+    mf.write(target/'SHA256SUMS.json', {p.relative_to(target).as_posix():sha(p)
+             for p in target.rglob('*') if p.is_file() and p != target/'SHA256SUMS.json'})
+
+
 def python_payload(lock,artifacts,destination,platform):
     runner=lock['build']['windows_runner' if platform=='windows' else 'linux_runner']
     inventories={};selected=None
@@ -209,6 +268,8 @@ def python_payload(lock,artifacts,destination,platform):
             **({'runtime_layout':lock['runtime_layout']} if mf.managed_layout(lock) else {}),'wheels':records,'entry_points':entry_points,'dependency_locks':inventories}
     mf.write(destination/'python/distribution.json',config)
     shutil.copy2(ROOT/'packaging/python/setup.py',destination/'python/setup.py')
+    if platform=='windows':
+        shutil.copy2(ROOT/'packaging/python/developer_probe.py',destination/'python/developer_probe.py')
     if platform=='windows':shutil.copy2(ROOT/'packaging/windows/python.ps1',destination/'python/python.ps1')
     return config
 
@@ -236,11 +297,25 @@ def launchers(payload,config,platform):
     else:
         managed = mf.managed_layout(config)
         state=('%MARKETFORGE_HOME%\\Config\\installations\\' if managed else '%LOCALAPPDATA%\\MarketForge\\installations\\')+config['version']+'-'+config['lock_digest'][:16]+'\\python-env.txt'
-        env_header = ('if not defined MARKETFORGE_HOME set "MARKETFORGE_HOME=%LOCALAPPDATA%\\MarketForge"\r\n'
+        env_header = ('if not defined MARKETFORGE_HOME (\r\n'
+                      '  for /f "tokens=2 delims=:" %%C in (\'chcp\') do set "MF_ROOT_CP=%%C"\r\n'
+                      '  chcp 65001 >nul\r\n'
+                      '  for /f "tokens=2,*" %%A in (\'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MarketForge-'+config['version']+'" /v DataRoot /reg:64 2^>nul\') do if "%%A"=="REG_SZ" set "MARKETFORGE_HOME=%%B"\r\n'
+                      ')\r\n'
+                      'if defined MF_ROOT_CP chcp %MF_ROOT_CP% >nul\r\n'
+                      'if not defined MARKETFORGE_HOME set "MARKETFORGE_HOME=%LOCALAPPDATA%\\MarketForge"\r\n'
                       'set "MT5_ROOT=%MARKETFORGE_HOME%"\r\n'
                       'set "MT5_STORE=%MARKETFORGE_HOME%\\MarketData"\r\n'
                       'set "MT5_MODELS_ROOT=%MARKETFORGE_HOME%\\Models"\r\n'
+                      'set "MT5_ORCHESTRATIONS_ROOT=%MARKETFORGE_HOME%\\Orchestrations"\r\n'
+                      'set "MT5_LOGS_ROOT=%MARKETFORGE_HOME%\\Logs"\r\n'
+                      'set "MT5_REPORTS_ROOT=%MARKETFORGE_HOME%\\Reports"\r\n'
+                      'set "MT5_OUTPUT_ROOT=%MARKETFORGE_HOME%\\Output"\r\n'
+                      'set "MT5_BENCHMARK_ROOT=%MARKETFORGE_HOME%\\Benchmark"\r\n'
                       'set "MT5_PROJECTS="\r\n') if managed else ''
+
+        if managed:
+            (directory/'marketforge-simulator.cmd').write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'+env_header+'start "" "%~dp0mt5sim-gui.exe" %*\r\n')
 
         for name in config['entry_points']:
             (directory/(name+'.cmd')).write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'+env_header+'if not exist "'+state+'" (\r\n  echo Run marketforge-python-setup first. 1>&2\r\n  exit /b 1\r\n)\r\nfor /f "tokens=2 delims=:" %%C in (\'chcp\') do set "MF_OLD_CP=%%C"\r\nchcp 65001 >nul\r\nfor /f "usebackq delims=" %%P in ("'+state+'") do set "MF_VENV=%%P"\r\nchcp %MF_OLD_CP% >nul\r\n"%MF_VENV%\\Scripts\\'+name+'.exe" %*\r\nexit /b %errorlevel%\r\n')
@@ -250,9 +325,19 @@ def launchers(payload,config,platform):
                 '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
                 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Terminal -Root "%~dp0.." %*\r\n'
                 'exit /b %errorlevel%\r\n')
+            (directory/'marketforge-developer-terminal.cmd').write_text(
+                '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
+                'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Terminal -Developer -Root "%~dp0.." %*\r\n'
+                'exit /b %errorlevel%\r\n')
+            shutil.copy2(ROOT/'packaging/windows/developer-init.cmd', directory/'marketforge-developer-init.cmd')
             (directory/'marketforge-shell.cmd').write_text(
                 '@echo off\r\n"%~dp0marketforge-terminal.cmd" %*\r\n')
         else:
+            (directory/'marketforge-developer-terminal.cmd').write_text(
+                '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
+                'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Terminal -Developer -Root "%~dp0.." %*\r\n'
+                'exit /b %errorlevel%\r\n')
+            shutil.copy2(ROOT/'packaging/windows/developer-init.cmd', directory/'marketforge-developer-init.cmd')
             (directory/'marketforge-shell.cmd').write_text('@echo off\r\nset "PATH=%~dp0;%PATH%"\r\ncmd.exe /K\r\n')
 
 
@@ -326,12 +411,20 @@ def build_windows(lock,payload,output):
         if not (payload/DATA_MANAGER_ICO).is_file():
             raise ValueError('Missing Windows Data Manager icon')
         with (build/'build.nsh').open('a',encoding='utf-8') as stream:stream.write('!define MF_DATA_MANAGER\n')
+    if (payload/'sdk/marketforge-sdk.json').is_file():
+        with (build/'build.nsh').open('a',encoding='utf-8') as stream:stream.write('!define MF_SDK\n')
+    example_data = payload.parent/'example-data'
+    if example_data.is_dir():
+        with (build/'build.nsh').open('a', encoding='utf-8') as stream:
+            stream.write('!define MF_EXAMPLE_DATA \"'+nsis_string(example_data.resolve())+'\"\n')
     files=['Delete "$INSTDIR\\'+nsis_string(p.relative_to(payload).as_posix().replace('/','\\'))+'"' for p in sorted(payload.rglob('*')) if p.is_file()]
     folders=['RMDir "$INSTDIR\\'+nsis_string(p.relative_to(payload).as_posix().replace('/','\\'))+'"' for p in sorted(payload.rglob('*'),key=lambda p:len(p.parts),reverse=True) if p.is_dir()]
     (build/'uninstall-files.nsh').write_text('\n'.join(files+folders)+'\n',encoding='utf-8')
     subprocess.run([compiler,str((build/'installer.nsi').resolve())],cwd=build,check=True)
     with filename.open('rb') as stream:
         if stream.read(2)!=b'MZ':raise ValueError('NSIS did not produce a Windows executable')
+    if filename.stat().st_size >= 2**31:
+        raise ValueError('Windows installer exceeds the GitHub release asset limit (2 GiB)')
     return filename
 
 
@@ -340,9 +433,14 @@ def package(lock,native,python,output,platform):
     if output.exists():raise ValueError('Use a NEW packaging output directory')
     output.mkdir(parents=True);(output/'dist').mkdir();payload=output/'payload'
     native_payload(lock,native,payload,platform)
+    if "inference_backends" in lock:
+        stage_sdk(lock,native,payload,platform)
     config=python_payload(lock,python,payload,platform);launchers(payload,config,platform)
     stage_data_manager_icon(payload,config,platform)
     mf.write(payload/'installation.json',{'product':lock['product'],'version':lock['version'],'platform':platform,'lock_digest':mf.digest(lock)})
+    if platform == 'windows' and (output/'example-data').is_dir():
+        (payload/'SHA256SUMS.json').unlink()
+        mf.write(payload/'SHA256SUMS.json', mf.payload_inventory(payload))
     if mf.managed_layout(lock):
         mf.write(payload/'installed-payload.json',mf.payload_inventory(payload))
     built=build_deb(lock,payload,output,config) if platform=='linux' else build_windows(lock,payload,output)

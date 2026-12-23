@@ -107,3 +107,49 @@ actual artifact sizes and cleanup results. Cleanup does not touch other runs or
 release assets. Rerunning individual jobs after cleanup may require a fresh
 workflow run. Peak storage still includes the assembled bundle and its inputs;
 this policy cannot guarantee that an account quota will accommodate that peak.
+
+### Windows installed development environment (P36)
+
+The Windows installer qualification checks the installed SDK identity, file
+inventory and exports, source trees and DLLs in the user directories, all four
+inference example variants, Desktop and Start Menu registration, and the
+Developer Terminal's selected Python environment and SDK path. A separate
+native-only installation uses a custom data root with spaces and Unicode.
+The upgrade test first preserves the previous installation, then explicitly
+requests `/REMOVEOLD` and verifies that the previous executable and registration
+are gone while tracked user files remain intact. These checks are required in
+Windows qualification evidence; the Linux evidence contract is unchanged.
+The terminal check is noninteractive and does not prove MSVC initialization.
+
+### Windows example selection
+
+The SDK is mandatory regardless of example selection. The installer accepts
+`/NOEXAMPLES` to deselect all examples, or independent `/NOEXPERTS`,
+`/NOINDICATORS`, `/NOINFERENCES` switches. Combine with `/S /NOPYTHON`
+for unattended native-only installation. `/DATAROOT="D:\MarketForge"`
+selects the data directory; `/REMOVEOLD` explicitly requests removal of
+other registered versions. Existing data is not migrated automatically.
+
+Final Windows qualification exercises no examples and each individual example
+component in separate fresh data roots, verifies the mandatory SDK and empty
+unselected directories, and checks that user-owned source and DLL files survive
+reinstallation and uninstallation. These checks do not require market data.
+The Windows installer must be smaller than 2 GiB for release asset upload;
+NSIS compilation can impose an earlier size limit.
+
+Windows developer qualification runs the same MSVC discovery and initialization
+batch file as the interactive Developer Terminal. The noninteractive `-Check`
+probe compiles, links and executes a small x64 C++ program with `/MD` in a
+temporary directory. Missing MSVC remains a supported interactive user state,
+but cannot satisfy the release runner's `developer_compiler` evidence. Desktop
+and Start Menu shortcut targets are inspected through WScript.Shell; this does
+not simulate clicking an interactive desktop shortcut.
+
+### Managed workspace isolation
+
+Installed native applications select `MARKETFORGE_HOME`, then the Windows
+registration matching the executable installation directory, then the platform
+default. An inherited `MT5_ROOT` from a different development workspace does
+not redirect the installed application or its dependent data paths. Explicit
+CLI workspace arguments remain supported. The custom-data-root qualification
+invokes the native executable directly, without a launcher override.

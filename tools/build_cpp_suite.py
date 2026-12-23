@@ -663,11 +663,37 @@ def build():
         sdk_release.stage(prefix, dep_prefix, runtime, variants, sdk, lock,
                           summary["compilers"]["simulator"], mf, run, windows)
         sdk_release.symbols(runtime, sdk, output / "build", windows, run)
+        if windows:
+            source_spec = importlib.util.spec_from_file_location("example_sources", ROOT / "tools/example_sources.py")
+            example_sources = importlib.util.module_from_spec(source_spec)
+            source_spec.loader.exec_module(example_sources)
+            example_sources.export(sources, sdk / "example-sources")
+            for folder in ("Experts", "Indicators"):
+                example_sources.configure_program_project(sdk / "example-sources" / folder, sdk)
         relocated = output / "relocated SDK"
         sdk.rename(relocated)
         summary["sdk_verification"] = sdk_release.verify(relocated, output / "sdk-examples", runtime,
             fixture_root, fixture_store, run, clean, windows, mf, compiler_pair=pair)
+        if windows:
+            # Compile the exported producer projects against the relocated SDK.
+            # Keep their original source layout and all producer module targets.
+            for folder in ("Experts", "Indicators"):
+                project = relocated / "example-sources" / folder
+                build = output / "sdk-examples" / ("producer-" + folder)
+                env = {**os.environ, "MARKETFORGE_SDK_ROOT": str(relocated)}
+                run(["cmake", "--preset", "windows-msvc-release", "-B", build], cwd=project, env=env)
+                run(["cmake", "--build", build, "--config", "Release", "--parallel", "2"], cwd=project, env=env)
         relocated.rename(sdk)
+        if windows:
+            for family in mf.INFERENCE_FAMILIES:
+                target = sdk / "example-sources" / "Inferences" / family
+                shutil.copytree(sdk / "examples", target)
+                presets = mf.read(target / "CMakePresets.json")
+                for preset in presets["configurePresets"]:
+                    preset["cacheVariables"]["MARKETFORGE_INFERENCE_BACKEND"] = family
+                mf.write(target / "CMakePresets.json", presets)
+                provider = output / "sdk-examples" / ("build-" + family) / "Release" / "example_inference.dll"
+                shutil.copy2(provider, target / provider.name)
         if windows:
             for family, path in staged.items():
                 mt5 = output / ("mt5-" + family)

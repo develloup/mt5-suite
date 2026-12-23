@@ -41,7 +41,8 @@ class ManagedRuntimeTests(unittest.TestCase):
                 self.assertEqual(bootstrap.initialize_user(value),selected)
                 for name in mf.USER_DIRECTORIES:self.assertTrue((selected/name).is_dir())
                 for family in mf.INFERENCE_FAMILIES:self.assertTrue((selected/'Libraries/Inference'/family).is_dir())
-                self.assertFalse((selected/'Dukascopy').exists())
+                for name in ('Dukascopy','HistData','Inferences','Orchestrations','Benchmark'):
+                    self.assertTrue((selected/name).is_dir())
                 marker=selected/'Experts'/'custom.txt';marker.write_text('keep')
                 bootstrap.initialize_user(value);self.assertEqual(marker.read_text(),'keep')
                 self.assertEqual(bootstrap.venv_root(value),selected/'.venv'/bootstrap.key(value))
@@ -56,6 +57,20 @@ class ManagedRuntimeTests(unittest.TestCase):
                 self.assertEqual((dev/'marker').read_text(),'development')
                 os.environ['MARKETFORGE_HOME']='relative'
                 with self.assertRaisesRegex(ValueError,'absolute'):bootstrap.cache_root(value)
+
+    def test_registered_root_and_output_paths(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {}, clear=True):
+            root=Path(d)/'Registered data ü'
+            with patch.object(bootstrap, 'registered_data_root', return_value=str(root)):
+                self.assertEqual(bootstrap.initialize_user(config()),root)
+                for category,names in bootstrap.OUTPUT_DIRECTORIES.items():
+                    for name in names:self.assertTrue((root/category/name).is_dir())
+                env=bootstrap.clean_environment(config())
+                for variable,category in [('MT5_LOGS_ROOT','Logs'),('MT5_REPORTS_ROOT','Reports'),
+                                          ('MT5_OUTPUT_ROOT','Output'),('MT5_BENCHMARK_ROOT','Benchmark')]:
+                    self.assertEqual(env[variable],str(root/category))
+                os.environ['MARKETFORGE_HOME']=str(root/'override')
+                self.assertEqual(bootstrap.cache_root(config()),root/'override')
 
     def test_managed_pointer_rejects_foreign_venv(self):
         with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'MARKETFORGE_HOME':d}):
@@ -78,7 +93,7 @@ class ManagedRuntimeTests(unittest.TestCase):
             mf.verify_managed_paths(package_root,user,output)
             with self.assertRaisesRegex(ValueError,'Incorrect managed inference'):
                 mf.verify_managed_paths(package_root,user,output,'pytorch')
-            (user/'Logs').rmdir()
+            shutil.rmtree(user/'Logs')
             with self.assertRaisesRegex(ValueError,'Missing runtime directory'):
                 mf.verify_managed_paths(package_root,user,output)
 
@@ -90,6 +105,10 @@ class ManagedRuntimeTests(unittest.TestCase):
             self.assertIn('%MARKETFORGE_HOME%\\Config\\installations\\',text)
             self.assertIn('set "MT5_STORE=%MARKETFORGE_HOME%\\MarketData"',text)
             self.assertNotIn('Exchange/Metatrader5',text)
+            self.assertIn('/v DataRoot /reg:64',text)
+            gui=(root/'bin/marketforge-simulator.cmd').read_text()
+            self.assertIn('/v DataRoot /reg:64',gui)
+            self.assertIn('start "" "%~dp0mt5sim-gui.exe"',gui)
 
     @unittest.skipUnless(sys.platform=='linux' and shutil.which('dpkg-deb'),'DEB tooling required')
     def test_deb_staged_public_executables_and_relocatable_python_launcher(self):

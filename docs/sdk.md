@@ -1,6 +1,6 @@
 # MarketForge C++ SDK
 
-The optional versioned SDK ZIP is separate from the normal MarketForge installation. Use the SDK for exactly the installed Suite version and platform (including the release-candidate suffix). Producer repositories, a vcpkg checkout, Python and Qt development headers are not needed to develop an EA, indicator or inference C API consumer.
+The SDK is installed as a mandatory part of MarketForge under `<installation>/sdk`. The versioned standalone SDK ZIP is also available for independent use. Use the SDK for exactly the installed Suite version and platform (including the release-candidate suffix). Producer repositories, a vcpkg checkout, Python and Qt development headers are not needed to develop an EA, indicator or inference C API consumer.
 
 ## Contents
 
@@ -12,7 +12,7 @@ The optional versioned SDK ZIP is separate from the normal MarketForge installat
 
 ## Linux (GCC 14 or 15 x64)
 
-Extract the SDK archive into a fresh directory. It is usable directly; set MARKETFORGE_SDK_ROOT to that directory. For an optional conventional system-wide SDK installation, run the supplied script from the extracted tree with sufficient permissions:
+For a standalone installation, extract the SDK archive into a fresh directory. It is usable directly; set MARKETFORGE_SDK_ROOT to that directory. For an optional conventional system-wide SDK installation, run the supplied script from the extracted tree with sufficient permissions:
 
     ./install-sdk.sh --prefix /usr/local
 
@@ -33,7 +33,7 @@ Install Visual Studio 2022 or compatible MSVC Build Tools with **Desktop develop
 
     %LOCALAPPDATA%\MarketForge\SDK\v1.1.0-rc1
 
-The SDK can also be extracted elsewhere. Run Register-Developer-Terminal.ps1 from that SDK using PowerShell (or run Developer-Terminal.cmd directly). Registration adds a versioned **MarketForge Developer Terminal** Start Menu shortcut and copies the examples once to the user's MarketForge\Projects\<version>\Examples without replacing existing projects.
+For the regular Windows installation, open MarketForge Developer Terminal from the Start Menu or desktop. It activates the configured Python environment, sets MARKETFORGE_SDK_ROOT to the installed SDK, and discovers MSVC x64 at each launch. If MSVC is missing, install the C++ Build Tools and reopen the terminal; no MarketForge reinstall is needed. The SDK shortcut opens the installed SDK directory. The standalone SDK can also be extracted elsewhere. Run Register-Developer-Terminal.ps1 from that SDK using PowerShell (or run Developer-Terminal.cmd directly). Registration adds a versioned **MarketForge Developer Terminal** Start Menu shortcut and copies the examples once to the user's MarketForge\Projects\<version>\Examples without replacing existing projects.
 The terminal locates MSVC using vswhere, activates the x64 developer prompt and sets MARKETFORGE_SDK_ROOT only in that process. No Python activation.
 
 In that terminal:
@@ -56,3 +56,16 @@ To copy examples to the simulator, configure with an explicit -DMARKETFORGE_PROG
 The public Program API and simulator runtime API versions must match the host. For debug symbols, Windows PDBs are in symbols/<component>; Linux symbols retain runtime-relative paths below symbols/. They correspond to the Release build.
 
 The Suite compiles these standalone projects from a relocated SDK, checks their exported ABI and indicator output, and executes the inference EA through the packaged simulator for each of the four inference families.
+
+### Windows data directory
+
+The installer offers a separate data directory and records it per installed
+version in the current user's uninstall registration (`DataRoot`). Silent
+installation accepts `/DATAROOT="D:\MarketForge Data"`. The managed launchers
+use an explicit `MARKETFORGE_HOME` override, then the registered directory,
+then the default under LOCALAPPDATA. Python setup invoked by the installer
+uses the selected directory explicitly. Existing data are not moved or deleted.
+The simulator shortcut uses a native-program launcher (no Python required).
+Direct native executable calls should use the MarketForge Terminal or set
+`MARKETFORGE_HOME` explicitly. Output directory environment variables are
+provided to tools; individual tool adoption is a separate component change.

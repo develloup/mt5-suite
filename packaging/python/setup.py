@@ -46,9 +46,33 @@ def managed(config):
     return config is not None and config.get('runtime_layout') == 'marketforge-v1'
 
 
+def registered_data_root(config):
+    if sys.platform != 'win32' or not config or not config.get('version'):
+        return None
+    import winreg
+    key = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\MarketForge-' + config['version']
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0,
+                            winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as handle:
+            value, kind = winreg.QueryValueEx(handle, 'DataRoot')
+            if kind != winreg.REG_SZ or not value:
+                raise ValueError('Invalid registered MarketForge data root')
+            return value
+    except FileNotFoundError:
+        return None
+
+
+OUTPUT_DIRECTORIES = {
+    'Logs': ('Installer', 'Simulator', 'DataManager', 'Download', 'Conversion',
+             'Pipeline', 'Research', 'Orchestrator', 'Inference'),
+    'Reports': ('Backtests', 'MarketData', 'Research', 'Training', 'Orchestrations'),
+    'Output': ('Backtests', 'Datasets', 'Features', 'Predictions', 'Signals'),
+}
+
+
 def cache_root(config=None):
     if managed(config):
-        override=os.environ.get('MARKETFORGE_HOME')
+        override=os.environ.get('MARKETFORGE_HOME') or registered_data_root(config)
         if override:
             root=Path(override)
         elif sys.platform=='win32':
@@ -70,8 +94,12 @@ def initialize_user(config):
     root=cache_root(config)
     if managed(config):
         for name in ('Experts','Indicators','Libraries','MarketData','Models','Files','Output',
-                     'Reports','Logs','History','Config','Runtime'):
+                     'Reports','Logs','History','Config','Runtime','Dukascopy','HistData',
+                     'Inferences','Orchestrations','Benchmark'):
             (root/name).mkdir(parents=True,exist_ok=True)
+        for category, names in OUTPUT_DIRECTORIES.items():
+            for name in names:
+                (root/category/name).mkdir(parents=True,exist_ok=True)
         for family in ('lightgbm','xgboost','catboost','pytorch'):
             (root/'Libraries/Inference'/family).mkdir(parents=True,exist_ok=True)
     return root
@@ -97,7 +125,9 @@ def clean_environment(config=None):
     if managed(config):
         root=cache_root(config)
         env.update(MARKETFORGE_HOME=str(root),MT5_ROOT=str(root),MT5_STORE=str(root/'MarketData'),
-                   MT5_MODELS_ROOT=str(root/'Models'))
+                   MT5_MODELS_ROOT=str(root/'Models'), MT5_ORCHESTRATIONS_ROOT=str(root/'Orchestrations'),
+                   MT5_LOGS_ROOT=str(root/'Logs'), MT5_REPORTS_ROOT=str(root/'Reports'),
+                   MT5_OUTPUT_ROOT=str(root/'Output'), MT5_BENCHMARK_ROOT=str(root/'Benchmark'))
         env.pop('MT5_PROJECTS',None)
     return env
 
@@ -156,7 +186,7 @@ def setup(root,config,profile):
         if target.exists():raise ValueError('Environment was created concurrently; retry setup')
         created=True
         print('Creating a NEW per-user environment:',target,flush=True)
-        venv.EnvBuilder(with_pip=True,system_site_packages=False).create(target)
+        venv.EnvBuilder(with_pip=True,system_site_packages=False,prompt="MarketForge").create(target)
         constraints=parent/(minor+'-'+profile+'-constraints.txt')
         cell='marketforge-python-'+config['runner']+'-'+minor+'-'+profile
         inventory=config['dependency_locks'].get(cell)
@@ -222,7 +252,7 @@ def run(root,config,entry,args):
     return subprocess.call([str(executable),*args],env=clean_environment(config))
 
 
-def terminal(root,config,check=False):
+def terminal(root,config,check=False,developer=False):
     """Start an isolated, pre-activated shell without modifying user shell profiles."""
     if not managed(config):raise ValueError('MarketForge Terminal requires a managed installation')
     user=initialize_user(config)
@@ -239,23 +269,42 @@ def terminal(root,config,check=False):
                if p and os.path.normcase(os.path.normpath(p)) not in excluded]
     env['PATH']=os.pathsep.join([str(scripts),str(root/'bin'),*inherited])
     env['VIRTUAL_ENV']=str(target)
-    env['VIRTUAL_ENV_PROMPT']='(marketforge) '
+    env['VIRTUAL_ENV_PROMPT']='(MarketForge) '
     if os.name=='nt':env['NoDefaultCurrentDirectoryInExePath']='1'
+    if developer:
+        if os.name!='nt':raise ValueError('Developer Terminal is currently supported on Windows')
+        sdk=root/'sdk'
+        identity=read(sdk/'marketforge-sdk.json')
+        if identity.get('version')!=config['version'] or identity.get('lock_digest')!=config['lock_digest']:
+            raise ValueError('Installed SDK belongs to another Suite baseline')
+        env['MARKETFORGE_SDK_ROOT']=str(sdk)
+        env['CMAKE_PREFIX_PATH']=os.pathsep.join(map(str,(sdk,sdk/'dependencies')))
+        env['MF_DEVELOPER_INIT']=str(root/'bin/marketforge-developer-init.cmd')
+    else:
+        env.pop('MARKETFORGE_SDK_ROOT',None)
     if check:
         # Exercise PATH resolution and the environment of the actual venv.
         code=("import json,os,sys; print(json.dumps(dict(prefix=sys.prefix,"
               "virtual_env=os.environ.get('VIRTUAL_ENV'),cwd=os.getcwd(),"
               "root=os.environ.get('MT5_ROOT'),store=os.environ.get('MT5_STORE'),"
-              "models=os.environ.get('MT5_MODELS_ROOT'),isolated=sys.prefix!=sys.base_prefix)))")
+              "models=os.environ.get('MT5_MODELS_ROOT'),sdk=os.environ.get('MARKETFORGE_SDK_ROOT'),isolated=sys.prefix!=sys.base_prefix)))")
         selected=shutil.which('python.exe' if os.name=='nt' else 'python',path=env['PATH'])
         if not selected or os.path.normcase(os.path.abspath(selected))!=os.path.normcase(os.path.abspath(python)):raise ValueError('Terminal PATH does not select the configured Python')
+        if developer:
+            # Run the same initialization as the interactive shell, in the
+            # same cmd process as the probe. Keep stdout machine-readable.
+            env['MF_DEVELOPER_PROBE']=str(root/'python/developer_probe.py')
+            cmd=Path(os.environ['SystemRoot'])/'System32/cmd.exe'
+            args=subprocess.list2cmdline([str(cmd),'/d','/c'])+' call "%MF_DEVELOPER_INIT%" 1>&2 && python.exe -X utf8 -I "%MF_DEVELOPER_PROBE%"'
+            return subprocess.call(args,cwd=user,env=env)
         return subprocess.call([str(python),'-X','utf8','-I','-c',code],cwd=user,env=env)
     if os.name=='nt':
-        env['PROMPT']='(marketforge) $P$G'
+        env['PROMPT']='(MarketForge) $P$G'
         cmd=Path(os.environ['SystemRoot'])/'System32/cmd.exe'
         args=[str(cmd),'/d','/k']
+        if developer:args=subprocess.list2cmdline(args)+' call "%MF_DEVELOPER_INIT%"'
     else:
-        env['PS1']='(marketforge) \\u@\\h:\\w\\$ '
+        env['PS1']='(MarketForge) \\u@\\h:\\w\\$ '
         env.pop('BASH_ENV',None)
         env.pop('ENV',None)
         args=['/bin/bash','--noprofile','--norc','-i']
@@ -283,14 +332,14 @@ def main():
     sub=parser.add_subparsers(dest='command',required=True)
     install=sub.add_parser('setup');install.add_argument('--profile',choices=('base','full'),default='base')
     sub.add_parser('doctor')
-    shell=sub.add_parser('terminal');shell.add_argument('--check',action='store_true')
+    shell=sub.add_parser('terminal');shell.add_argument('--check',action='store_true');shell.add_argument('--developer',action='store_true')
     launch=sub.add_parser('run');launch.add_argument('entry');launch.add_argument('arguments',nargs=argparse.REMAINDER)
     args=parser.parse_args();root=args.root.resolve();config=configuration(root)
     if args.command=='setup':setup(root,config,args.profile)
     elif args.command=='doctor':print(json.dumps({'version':config['version'],'python':sys.executable,'environment_pointer':str(pointer(config)),
                                                 'configured':pointer(config).is_file(),
                                                 'external_runtime':external_runtime_status(read(root/'suite.lock.json'))},indent=2))
-    elif args.command=='terminal':return terminal(root,config,args.check)
+    elif args.command=='terminal':return terminal(root,config,args.check,args.developer)
     else:return run(root,config,args.entry,args.arguments)
     return 0
 
