@@ -37,6 +37,56 @@ class InstalledSDKTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'invalid developer SDK archive'):
                 pack.stage_sdk(lock,native,payload,'windows')
 
+    def test_complete_sdk_staging_preserves_archive_and_relocates_modules(self):
+        lock=mf.freeze(mf.read(ROOT/'suite.json'),'a'*40,lambda *_:'b'*40)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); native=root/'native'; native.mkdir()
+            payload=root/'payload'; source=root/'source'; source.mkdir()
+            files=['bin/mt5_trading_common.dll','lib/mt5_trading_common.lib',
+                   'include/mt5sim/program_api.h','include/mt5trading/common/project_paths.hpp',
+                   'include/mt5trading/common/managed_paths.hpp',
+                   'lib/cmake/MT5Sim/MT5SimConfig.cmake',
+                   'lib/cmake/MT5TradingCommon/MT5TradingCommonConfig.cmake',
+                   'cmake/MarketForgeSDK.cmake','examples/CMakePresets.json',
+                   'lib/mt5sim_sdk_network.lib','Developer-Terminal.cmd']
+            for family in mf.INFERENCE_FAMILIES:
+                files.extend(f'inference/{family}/{name}' for name in (
+                    'include/mt5/inference/runtime_api.h',
+                    'lib/cmake/mt5-inference/mt5-inference-config.cmake',
+                    'bin/mt5_inference.dll','lib/mt5_inference.lib'))
+                files.append(f'example-sources/Inferences/{family}/demo.cpp')
+            for folder,native_dir in [('Experts','eas'),('Indicators','indicators')]:
+                files.append(f'example-sources/{folder}/demo.cpp')
+                module=payload/'bin'/native_dir/'demo.dll'
+                module.parent.mkdir(parents=True); module.write_bytes(folder.encode())
+            for name in files:
+                path=source/name; path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_text(name,encoding='utf-8')
+            mf.write(source/'suite.lock.json',lock)
+            mf.write(source/'marketforge-sdk.json',{'version':lock['version'],
+                'lock_digest':mf.digest(lock),'platform':'windows',
+                'configuration':'Release','families':list(mf.INFERENCE_FAMILIES)})
+            mf.write(source/'SHA256SUMS.json',mf.payload_inventory(source))
+            archive=Path(shutil.make_archive(str(native/f"marketforge-{lock['version']}-sdk-windows-x64-all-backends"),'zip',source))
+            original=pack.sha(archive)
+            mf.write(native/'summary.json',{'sdk_verification':{f:{'examples':True,'host_replay':True}
+                for f in mf.INFERENCE_FAMILIES},'sdk_archive_sha256':original})
+            pack.stage_sdk(lock,native,payload,'windows')
+            sdk=payload/'sdk'; examples=root/'example-data'
+            self.assertEqual(pack.sha(archive),original)
+            inventory=mf.payload_inventory(sdk)
+            inventory.pop('SHA256SUMS.json')
+            self.assertEqual(mf.read(sdk/'SHA256SUMS.json'),inventory)
+            for name in ('examples','example-sources','Developer-Terminal.cmd'):
+                self.assertFalse((sdk/name).exists())
+            for folder,native_dir in [('Experts','eas'),('Indicators','indicators')]:
+                self.assertFalse((payload/'bin'/native_dir).exists())
+                self.assertEqual((examples/folder/'demo.dll').read_bytes(),folder.encode())
+                self.assertTrue((examples/folder/'demo.cpp').is_file())
+            for family in mf.INFERENCE_FAMILIES:
+                self.assertTrue((examples/'Inferences'/family/'demo.cpp').is_file())
+                self.assertTrue((sdk/'inference'/family/'bin/mt5_inference.dll').is_file())
+
     def test_windows_developer_launcher_and_shortcuts(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
