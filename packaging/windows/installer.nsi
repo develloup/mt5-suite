@@ -53,7 +53,7 @@ Section "Simulator, Inference und EAs" Native
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\MarketForge Shell.lnk" "$INSTDIR\bin\marketforge-shell.cmd"
 !endif
 !ifdef MF_DATA_MANAGER
-  CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Data Manager.lnk" "$INSTDIR\bin\mt5-data-manager.cmd" "" "$SYSDIR\cmd.exe" 0
+  CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Data Manager.lnk" "$INSTDIR\bin\mt5-data-manager.cmd" "" "$INSTDIR\share\icons\marketforge-data-manager.ico" 0
 !endif
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Python einrichten.lnk" "$INSTDIR\bin\marketforge-python-setup.cmd"
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Deinstallieren.lnk" "$INSTDIR\Uninstall.exe"

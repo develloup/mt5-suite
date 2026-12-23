@@ -53,7 +53,7 @@ class FinalQualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'Missing installed Data Manager GUI'):
                     mf.verify_installation_evidence(lock,dm,root,platform)
                 dm['checks']['data_manager_gui']=True
-                dm['data_manager_gui']={**evidence['desktop_gui'],'inventory':True,'ticks':2,'candles':2}
+                dm['data_manager_gui']={**evidence['desktop_gui'],'inventory':True,'ticks':4,'candles':2,'icon':True}
                 mf.verify_installation_evidence(lock,dm,root,platform)
                 dm['data_manager_gui']['candles']=0
                 with self.assertRaisesRegex(ValueError,'Incomplete installed Data Manager GUI'):

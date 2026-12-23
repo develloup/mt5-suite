@@ -1,12 +1,16 @@
-"""DM7 distribution contract: version-aware launchers, desktop registration, evidence."""
+"""Data Manager distribution: version-aware launchers, icons, registration and evidence."""
+from collections import Counter
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -21,6 +25,63 @@ check=load('installation_check',ROOT/'tools/check_installation.py')
 
 
 class DataManagerDistributionTests(unittest.TestCase):
+    SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"/>\n'
+
+    def wheel(self,payload,config,svg=SVG):
+        folder=payload/'python/wheels';folder.mkdir(parents=True,exist_ok=True)
+        filename='mt5_trading_common-1.2.0-py3-none-any.whl'
+        config['wheels']=[{'component':'common_py','name':'mt5-trading-common','file':filename}]
+        with zipfile.ZipFile(folder/filename,'w') as archive:
+            if svg is not None:archive.writestr(pack.DATA_MANAGER_SVG_MEMBER,svg)
+
+    def test_windows_ico_sizes(self):
+        blob=pack.WINDOWS_ICON.read_bytes()
+        self.assertRegex(pack.WINDOWS_ICON.with_suffix('.svg.sha256').read_text().strip(),
+                         r'^[0-9a-f]{64}$')
+        self.assertEqual(struct.unpack_from('<HHH',blob),(0,1,7))
+        offset=6+16*7
+        for i,size in enumerate((16,24,32,48,64,128,256)):
+            w,h,colors,reserved,planes,bits,length,start=struct.unpack_from('<BBBBHHII',blob,6+i*16)
+            self.assertEqual((w or 256,h or 256,colors,reserved,planes,bits),
+                             (size,size,0,0,1,32))
+            self.assertEqual(start,offset)
+            png=blob[start:start+length]
+            self.assertEqual(len(png),length)
+            self.assertEqual(png[:8],b'\x89PNG\r\n\x1a\n')
+            self.assertEqual(struct.unpack_from('>II',png,16),(size,size))
+            self.assertEqual(png[25],6)  # RGBA
+            offset=start+length
+        self.assertEqual(offset,len(blob))
+
+    def test_missing_or_changed_wheel_icon_is_rejected(self):
+        with tempfile.TemporaryDirectory() as d:
+            payload=Path(d);_,config=self.config()
+            self.wheel(payload,config,None)
+            for platform in ('linux','windows'):
+                with self.assertRaisesRegex(ValueError,'unique Data Manager SVG'):
+                    pack.stage_data_manager_icon(payload,config,platform)
+            self.wheel(payload,config)
+            with self.assertRaisesRegex(ValueError,'regenerate Windows ICO'):
+                pack.stage_data_manager_icon(payload,config,'windows')
+            self.assertFalse((payload/pack.DATA_MANAGER_ICO).exists())
+            config['entry_points']['mt5-data-manager']='foreign-package'
+            with self.assertRaisesRegex(ValueError,'Common-Python'):
+                pack.stage_data_manager_icon(payload,config,'linux')
+
+    def test_synthetic_ticks_satisfy_minimum_per_candle(self):
+        fixture = load('data_manager_fixture', ROOT/'tools/check_data_manager.py')
+        records = fixture.synthetic_ticks()
+        times = records['timestamp']
+        self.assertEqual(len(times), fixture.FIXTURE_TICKS)
+        self.assertEqual(times, sorted(set(times)))
+        buckets = Counter(ts // 60000 for ts in times)
+        self.assertEqual(len(buckets), fixture.FIXTURE_CANDLES)
+        self.assertEqual(list(buckets.values()), [2, 2])
+        for bid, ask in zip(records['bidPrice'], records['askPrice'], strict=True):
+            self.assertGreater(bid, 0)
+            self.assertAlmostEqual(ask - bid, 0.0001)
+
+
     def config(self,manager=True):
         lock=mf.read(ROOT/'suite.json')
         config={'runtime_layout':mf.MANAGED_LAYOUT,'version':lock['version'],
@@ -39,13 +100,20 @@ class DataManagerDistributionTests(unittest.TestCase):
                 for name in ('mt5sim-gui','mt5sim-cpp','mt5-inference-cli'):
                     binary=payload/'bin'/name;binary.write_text('#!/bin/sh\nexit 0\n');binary.chmod(0o755)
                 pack.launchers(payload,config,'linux')
+                if manager:self.wheel(payload,config)
+                pack.stage_data_manager_icon(payload,config,'linux')
                 pack.build_deb(lock,payload,output,config)
                 installed=output/'deb-inspection'
                 desktop=installed/'usr/share/applications/marketforge-data-manager.desktop'
                 launcher=installed/'usr/bin/mt5-data-manager'
                 self.assertEqual(desktop.is_file(),manager)
                 self.assertEqual(os.access(launcher,os.X_OK),manager)
+                icon=installed/'usr/share/icons/hicolor/scalable/apps/marketforge-data-manager.svg'
+                self.assertEqual(icon.is_file(),manager)
+                self.assertEqual((payload/pack.DATA_MANAGER_SVG).is_file(),manager)
                 if manager:
+                    self.assertEqual(icon.read_bytes(),self.SVG)
+                    self.assertIn('Icon=marketforge-data-manager',desktop.read_text())
                     self.assertIn('Exec=mt5-data-manager',desktop.read_text())
                     self.assertIn('Terminal=false',desktop.read_text())
                     self.assertTrue(launcher.is_symlink())
@@ -60,6 +128,16 @@ class DataManagerDistributionTests(unittest.TestCase):
                 payload=Path(d)/'payload';(payload/'bin').mkdir(parents=True)
                 lock,config=self.config(manager)
                 pack.launchers(payload,config,'windows')
+                if manager:self.wheel(payload,config,self.SVG.replace(b'\n',b'\r\n'))
+                # Synthetic fixture SVG has its own digest; the production ICO
+                # is exercised separately for structure and source mismatch.
+                ico=Path(d)/'fixture.ico'
+                shutil.copy2(pack.WINDOWS_ICON,ico)
+                ico.with_suffix('.svg.sha256').write_text(hashlib.sha256(self.SVG).hexdigest())
+                with patch.object(pack,'WINDOWS_ICON',ico):
+                    pack.stage_data_manager_icon(payload,config,'windows')
+                self.assertEqual((payload/pack.DATA_MANAGER_ICO).is_file(),manager)
+                if manager:self.assertEqual((payload/pack.DATA_MANAGER_ICO).read_bytes(),ico.read_bytes())
                 def fake_compile(args,**kwargs):
                     (output/'dist'/mf.installer_name(lock['version'],'windows')).write_bytes(b'MZ')
                 with patch.object(pack.shutil,'which',return_value='makensis'), \
@@ -74,15 +152,19 @@ class DataManagerDistributionTests(unittest.TestCase):
                     self.assertIn('Scripts\\mt5-data-manager.exe',text)
                 nsi=(output/'nsis/installer.nsi').read_text()
                 self.assertIn('!ifdef MF_DATA_MANAGER',nsi)
+                shortcut=next(line for line in nsi.splitlines() if 'CreateShortCut ' in line and 'Data Manager.lnk' in line)
+                self.assertIn(r'"$INSTDIR\share\icons\marketforge-data-manager.ico" 0',shortcut)
+                uninstall=(output/'nsis/uninstall-files.nsh').read_text()
+                self.assertEqual(r'Delete "$INSTDIR\share\icons\marketforge-data-manager.ico"' in uninstall,manager)
                 self.assertIn('Data Manager.lnk" "$INSTDIR\\bin\\mt5-data-manager.cmd"',nsi)
                 self.assertIn('Delete "$SMPROGRAMS\\MarketForge ${MF_VERSION}\\Data Manager.lnk"',nsi)
 
     def test_installed_gui_check_requires_platform_inventory_and_records(self):
         report={'platform':'windows','style':'windows11','window':'shown',
-                'ticks':2,'candles':2,'inventory':True}
+                'ticks':4,'candles':2,'inventory':True,'icon':True}
         mf.verify_data_manager_gui(report,'windows')
         for field,value in (('platform','offscreen'),('style','fusion'),('window','hidden'),
-                            ('ticks',0),('candles',0),('inventory',False)):
+                            ('ticks',0),('ticks',2),('candles',0),('inventory',False),('icon',False)):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 mf.verify_data_manager_gui({**report,field:value},'windows')
         mf.verify_data_manager_gui({**report,'platform':'xcb','style':'fusion'},'linux')
@@ -91,7 +173,7 @@ class DataManagerDistributionTests(unittest.TestCase):
         for windows in (False,True):
             report={'platform':'windows' if windows else 'xcb',
                     'style':'windowsvista' if windows else 'fusion','window':'shown',
-                    'ticks':2,'candles':2,'inventory':True}
+                    'ticks':4,'candles':2,'inventory':True,'icon':True}
             class Fixture:
                 env={'QT_QPA_PLATFORM':'offscreen'}
                 evidence={}

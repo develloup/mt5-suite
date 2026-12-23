@@ -114,7 +114,24 @@ If the Common-Python wheel exports `mt5-data-manager`, the existing
 console-script packaging adds its version-aware launcher. The DEB
 additionally registers MarketForge Data Manager in the desktop menu;
 Windows Setup registers Data Manager in the versioned Start Menu and
-removes its shortcut on uninstall. The shortcut invokes the normal
+removes its shortcut on uninstall. The DEB extracts the SVG from the
+validated Common-Python wheel (DM10) and registers it in the hicolor apps
+directory. Windows Setup delivers a multi-resolution ICO derived from the
+same SVG and assigns it to the Start Menu shortcut. Both icon paths are
+removed with the application. Neither icon is installed if the wheel does
+not export the Data Manager command.
+
+The SVG is maintained only in Common-Python. If it changes, regenerate
+the checked-in Windows ICO and source SHA-256 using Inkscape on a developer
+machine, then commit both generated files in the Suite:
+
+```bash
+python tools/generate_data_manager_ico.py ../mt5-trading-common-py/src/mt5_trading_common/market_data_manager/gui/icons/mt5-data-manager.svg
+```
+
+The Windows packaging step rejects an ICO whose recorded SVG digest does
+not match the selected wheel (line endings normalized to LF); no Inkscape, PyQt or additional dependencies
+are required on the installer packaging runner. The shortcut invokes the normal
 Python command wrapper, not the native simulator executable. If Python
 tools were omitted, run MarketForge Python Setup before starting it.
 No new independent Python installation, runner, or global PATH change
@@ -129,8 +146,9 @@ selection remain unchanged.
 
 Installer qualification runs tools/check_data_manager.py using the
 installed venv, a disposable workspace and INI settings. It opens the
-actual window with the Windows or XCB platform plugin, converts two
+actual window with the Windows or XCB platform plugin, converts four
 synthetic ticks into a new temporary V2 store, reads ticks and M1
-candles back and verifies the refreshed inventory. No production data,
+candles back and verifies the refreshed inventory and the application icon.
+The installer checks also verify the registered desktop/shortcut icon. No production data,
 real broker/network request or persisted user's GUI settings are used.
 The script is part of Suite verification, not the installed runtime.

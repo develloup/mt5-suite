@@ -39,6 +39,17 @@ unknown backend must be rejected. The LightGBM EA replay must complete
 with trades. SDK relocation and standalone consumer validation remain
 required for every family.
 
+### Market data independence
+
+Release qualification uses deterministic, disposable synthetic market data,
+not live provider downloads or existing user MarketStores. The Data Manager
+fixture supplies two valid ticks per M1 bucket and requires exactly four
+stored ticks and two candles, refreshed inventory and unchanged native input.
+Software failures on valid fixtures remain release-blocking. Missing, sparse
+or invalid external market data and provider outages are operational data
+quality issues, not release gates. Do not suppress qualification failures
+with blanket error handling or weaken production data validation.
+
 ## Upgrades
 
 `verification.upgrade_from` in `suite.json` selects an optional previous release for an actual upgrade test. Without a configured prior version the workflow must not claim an upgrade was tested. When configured, the installer path verifies the upgrade and associated program/runtime identities. For managed releases the upgrade starts from a separate fresh profile so an existing current-version venv cannot mask errors. The previous installer digest, old environment marker and pointer, and user data are checked and retained. Linux must remove the old /opt executable when upgrading to /usr; Windows intentionally keeps the previous version registered until its separate uninstall. The downloaded previous installer is not re-uploaded as a validation artifact.

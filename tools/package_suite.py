@@ -3,6 +3,7 @@
 import argparse
 import configparser
 import email.parser
+import hashlib
 import importlib.util
 import json
 import os
@@ -13,6 +14,7 @@ import stat
 import subprocess
 import sys
 import zipfile
+from xml.etree import ElementTree
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('marketforge',ROOT/'tools/marketforge.py')
@@ -21,7 +23,44 @@ qt_spec=importlib.util.spec_from_file_location('marketforge_qt',ROOT/'tools/qt_r
 qt=importlib.util.module_from_spec(qt_spec);qt_spec.loader.exec_module(qt)
 
 
+DATA_MANAGER_SVG_MEMBER = 'mt5_trading_common/market_data_manager/gui/icons/mt5-data-manager.svg'
+DATA_MANAGER_SVG = 'share/icons/marketforge-data-manager.svg'
+DATA_MANAGER_ICO = 'share/icons/marketforge-data-manager.ico'
+WINDOWS_ICON = ROOT/'packaging/windows/marketforge-data-manager.ico'
+
+
 def sha(path):return mf.file_sha256(path)
+
+
+def stage_data_manager_icon(payload, config, platform):
+    """Use the exact Common wheel's SVG; never use the generic suite icon."""
+    if 'mt5-data-manager' not in config['entry_points']:
+        return
+    records=[record for record in config['wheels'] if record['component']=='common_py']
+    if (len(records)!=1 or records[0]['name']!=config['entry_points']['mt5-data-manager']):
+        raise ValueError('Data Manager entry point must be provided by Common-Python')
+    wheel=payload/'python/wheels'/records[0]['file']
+    with zipfile.ZipFile(wheel) as archive:
+        if archive.namelist().count(DATA_MANAGER_SVG_MEMBER)!=1:
+            raise ValueError('Common-Python wheel must contain the unique Data Manager SVG (DM10)')
+        svg=archive.read(DATA_MANAGER_SVG_MEMBER)
+    if ElementTree.fromstring(svg).tag!='{http://www.w3.org/2000/svg}svg':
+        raise ValueError('Invalid Data Manager SVG')
+    if platform=='linux':
+        target=payload/DATA_MANAGER_SVG
+        target.parent.mkdir(parents=True,exist_ok=True)
+        target.write_bytes(svg)
+    elif platform=='windows':
+        expected=WINDOWS_ICON.with_suffix('.svg.sha256').read_text(encoding='ascii').strip()
+        # Git may use CRLF for a Windows checkout of the same XML source.
+        normalized=svg.replace(b'\r\n',b'\n').replace(b'\r',b'\n')
+        if hashlib.sha256(normalized).hexdigest()!=expected:
+            raise ValueError('Data Manager SVG changed; regenerate Windows ICO with tools/generate_data_manager_ico.py')
+        target=payload/DATA_MANAGER_ICO
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(WINDOWS_ICON,target)
+    else:
+        raise ValueError('Unknown Data Manager icon platform: '+platform)
 
 
 def extract(archive,destination):
@@ -231,6 +270,9 @@ def build_deb(lock,payload,output,config):
     if mf.managed_layout(lock):desktop_files.append(('usr/share/applications/marketforge-terminal.desktop','marketforge-terminal.desktop'))
     if 'mt5-data-manager' in config['entry_points']:
         desktop_files.append(('usr/share/applications/marketforge-data-manager.desktop','marketforge-data-manager.desktop'))
+        target=staging/'usr/share/icons/hicolor/scalable/apps/marketforge-data-manager.svg'
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(root/DATA_MANAGER_SVG,target)
     for relative,source in desktop_files:
         target=staging/relative;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/'packaging/linux'/source,target)
     control=staging/'DEBIAN';control.mkdir()
@@ -252,6 +294,10 @@ def build_deb(lock,payload,output,config):
     if mf.managed_layout(lock):names.append('marketforge-terminal')
     for name in names:
         if not os.access(extracted/'usr/bin'/name,os.X_OK):raise ValueError('Missing executable DEB launcher: '+name)
+    if 'mt5-data-manager' in config['entry_points']:
+        installed_icon=extracted/'usr/share/icons/hicolor/scalable/apps/marketforge-data-manager.svg'
+        if not installed_icon.is_file() or sha(installed_icon)!=sha(payload/DATA_MANAGER_SVG):
+            raise ValueError('Missing or incorrect DEB Data Manager icon')
     return filename
 
 
@@ -277,6 +323,8 @@ def build_windows(lock,payload,output):
     if mf.managed_layout(lock):
         with (build/'build.nsh').open('a',encoding='utf-8') as stream:stream.write('!define MF_MANAGED_LAYOUT\n')
     if (payload/'bin/mt5-data-manager.cmd').is_file():
+        if not (payload/DATA_MANAGER_ICO).is_file():
+            raise ValueError('Missing Windows Data Manager icon')
         with (build/'build.nsh').open('a',encoding='utf-8') as stream:stream.write('!define MF_DATA_MANAGER\n')
     files=['Delete "$INSTDIR\\'+nsis_string(p.relative_to(payload).as_posix().replace('/','\\'))+'"' for p in sorted(payload.rglob('*')) if p.is_file()]
     folders=['RMDir "$INSTDIR\\'+nsis_string(p.relative_to(payload).as_posix().replace('/','\\'))+'"' for p in sorted(payload.rglob('*'),key=lambda p:len(p.parts),reverse=True) if p.is_dir()]
@@ -293,6 +341,7 @@ def package(lock,native,python,output,platform):
     output.mkdir(parents=True);(output/'dist').mkdir();payload=output/'payload'
     native_payload(lock,native,payload,platform)
     config=python_payload(lock,python,payload,platform);launchers(payload,config,platform)
+    stage_data_manager_icon(payload,config,platform)
     mf.write(payload/'installation.json',{'product':lock['product'],'version':lock['version'],'platform':platform,'lock_digest':mf.digest(lock)})
     if mf.managed_layout(lock):
         mf.write(payload/'installed-payload.json',mf.payload_inventory(payload))

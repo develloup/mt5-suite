@@ -188,16 +188,23 @@ class Verification:
                     manager_desktop=Path('/usr/share/applications/marketforge-data-manager.desktop')
                     if manager_desktop.is_file()!=data_manager:
                         raise ValueError('Incorrect Data Manager desktop registration')
+                    manager_icon=Path('/usr/share/icons/hicolor/scalable/apps/marketforge-data-manager.svg')
+                    packaged_icon=root/'share/icons/marketforge-data-manager.svg'
+                    if manager_icon.is_file()!=data_manager or packaged_icon.is_file()!=data_manager:
+                        raise ValueError('Incorrect Data Manager desktop icon registration')
                     if data_manager:
                         fields=dict(line.split('=',1) for line in manager_desktop.read_text(encoding='utf-8').splitlines() if '=' in line)
-                        if fields.get('Exec')!='mt5-data-manager' or fields.get('Terminal')!='false':
+                        if (fields.get('Exec')!='mt5-data-manager' or fields.get('Terminal')!='false'
+                                or fields.get('Icon')!='marketforge-data-manager'):
                             raise ValueError('Wrong Data Manager desktop launcher')
+                        if mf.file_sha256(manager_icon)!=mf.file_sha256(packaged_icon):
+                            raise ValueError('Wrong Data Manager desktop icon')
                     commands=('mt5sim-cpp','mt5sim-gui','mt5-inference-cli','marketforge-python-setup',
                               'marketforge-python-doctor','marketforge-terminal',*config['entry_points'])
                     public=[Path('/usr/share/applications/marketforge.desktop'),
                             Path('/usr/share/applications/marketforge-terminal.desktop'),
                             Path('/usr/share/icons/hicolor/scalable/apps/marketforge.svg')]
-                    if data_manager:public.append(manager_desktop)
+                    if data_manager:public.extend((manager_desktop,manager_icon))
                     for name in commands:
                         link=Path('/usr/bin',name)
                         if not link.is_symlink() or link.resolve()!=(root/'bin'/name).resolve() or not os.access(link,os.X_OK):
@@ -233,7 +240,7 @@ class Verification:
             script=("$s=New-Object -ComObject WScript.Shell;"
                     "$l=$s.CreateShortcut($env:MF_SHORTCUT);"
                     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
-                    "@{target=$l.TargetPath;arguments=$l.Arguments}|ConvertTo-Json -Compress")
+                    "@{target=$l.TargetPath;arguments=$l.Arguments;icon=$l.IconLocation}|ConvertTo-Json -Compress")
             targets=[('Simulator',root/'bin/mt5sim-gui.exe'),
                      ('MarketForge Terminal',root/'bin/marketforge-terminal.cmd')]
             if manager_present:targets.append(('Data Manager',root/'bin/mt5-data-manager.cmd'))
@@ -242,6 +249,12 @@ class Verification:
                                      env={**self.env,'MF_SHORTCUT':str(menu/(name+'.lnk'))},timeout=30))
                 if Path(values['target']).resolve()!=target.resolve() or values['arguments']:
                     raise ValueError('Wrong Start Menu target: '+name)
+                if name=='Data Manager' and version==self.lock['version']:
+                    expected_icon=root/'share/icons/marketforge-data-manager.ico'
+                    location,separator,index=values.get('icon','').rpartition(',')
+                    if (not expected_icon.is_file() or not separator or index.strip()!='0'
+                            or Path(location.strip().strip('"')).resolve()!=expected_icon.resolve()):
+                        raise ValueError('Wrong Data Manager Start Menu icon')
 
     def native_only(self,root):
         # No Python setup and no inherited SDK/Python path. Verify a real
@@ -407,7 +420,8 @@ class Verification:
             public=self.public_files.get(version,[Path('/usr/bin/mt5sim-cpp'),Path('/usr/bin/marketforge-terminal'),
                                                 Path('/usr/share/applications/marketforge.desktop'),
                                                 Path('/usr/share/applications/marketforge-terminal.desktop'),
-                                                Path('/usr/share/applications/marketforge-data-manager.desktop')])
+                                                Path('/usr/share/applications/marketforge-data-manager.desktop'),
+                                                Path('/usr/share/icons/hicolor/scalable/apps/marketforge-data-manager.svg')])
             if any(path.exists() or path.is_symlink() for path in public):
                 raise ValueError('DEB uninstall left launchers/desktop entry')
         if version==self.lock['version'] and mf.managed_layout(self.lock):

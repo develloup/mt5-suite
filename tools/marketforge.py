@@ -191,7 +191,8 @@ def verify_data_manager_gui(report, platform):
     expected='windows' if platform=='windows' else 'xcb'
     if (report.get('platform')!=expected or report.get('window')!='shown'
             or not report.get('style') or report.get('inventory') is not True
-            or report.get('ticks')!=2 or report.get('candles')!=2):
+            or report.get('icon') is not True
+            or report.get('ticks')!=4 or report.get('candles')!=2):
         raise ValueError('Incomplete installed Data Manager GUI qualification: '+platform)
     if platform=='windows' and report.get('style','').lower() not in ('windows11','windowsvista','windows'):
         raise ValueError('Missing Data Manager Windows style')

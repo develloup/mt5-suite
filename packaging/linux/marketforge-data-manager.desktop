@@ -4,6 +4,6 @@ Name=MarketForge Data Manager
 Comment=Download, inspect and synchronize market data
 Exec=mt5-data-manager
 TryExec=mt5-data-manager
-Icon=marketforge
+Icon=marketforge-data-manager
 Terminal=false
 Categories=Science;Finance;
