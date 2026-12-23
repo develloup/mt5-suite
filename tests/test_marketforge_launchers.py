@@ -21,6 +21,7 @@ def load(name,path):
 
 package=load('package_suite',ROOT/'tools/package_suite.py')
 bootstrap=load('bootstrap',ROOT/'packaging/python/setup.py')
+check=load('installation_check',ROOT/'tools/check_installation.py')
 qt=package.qt
 mf=package.mf
 
@@ -73,8 +74,10 @@ class LauncherTests(unittest.TestCase):
                 mf.write(target/'marketforge-environment.json',{'version':config['version'],'lock_digest':config['lock_digest']})
                 if os.name=='nt':
                     shutil.copy2(ROOT/'packaging/windows/python.ps1',root/'python/python.ps1')
-                    args=[os.environ['ComSpec'],'/d','/s','/c',
-                          f'""{root / "bin/marketforge-terminal.cmd"}" -Check"']
+                    # Preserve cmd.exe quoting: subprocess must receive a raw
+                    # command line, not a list converted with CRT quoting.
+                    args=check.cmd_command(os.environ['ComSpec'],
+                                           root/'bin/marketforge-terminal.cmd','-Check')
                     # Also exercise direct invocation without an explicit root.
                     direct=[str(Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'),
                             '-NoProfile','-ExecutionPolicy','Bypass','-File',str(root/'python/python.ps1'),
@@ -86,7 +89,11 @@ class LauncherTests(unittest.TestCase):
                     (shim/('python'+config['supported_versions'][0])).symlink_to(sys.executable)
                     os.environ['PATH']=str(shim)+os.pathsep+os.environ['PATH']
                     args=[str(root/'bin/marketforge-terminal'),'--check']
-                data=json.loads(subprocess.check_output([str(x) for x in args],text=True,encoding='utf-8'))
+                result=subprocess.run(args,text=True,encoding='utf-8',errors='replace',
+                                      capture_output=True,timeout=120)
+                self.assertEqual(result.returncode,0,
+                                 f'Command: {args!r}\nstdout: {result.stdout}\nstderr: {result.stderr}')
+                data=json.loads(result.stdout)
                 for name,path in [('prefix',target),('virtual_env',target),('cwd',user),('root',user),('store',user/'MarketData'),('models',user/'Models')]:
                     self.assertEqual(Path(data[name]).resolve(),path.resolve())
                 self.assertTrue(data['isolated'])
