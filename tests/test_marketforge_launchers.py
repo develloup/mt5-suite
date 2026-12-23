@@ -60,7 +60,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_real_activated_terminal_and_no_developer_path_changes(self):
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d)/'installed package';config=self.config(root)
+            root=Path(d)/'installed package ü';config=self.config(root)
             package.launchers(root,config,'windows' if os.name=='nt' else 'linux')
             user=Path(d)/'User data ü'
             development=Path(d)/'dev';development.mkdir()
@@ -72,9 +72,15 @@ class LauncherTests(unittest.TestCase):
                 ptr=bootstrap.pointer(config);ptr.parent.mkdir(parents=True);ptr.write_text(str(target),encoding='utf-8')
                 mf.write(target/'marketforge-environment.json',{'version':config['version'],'lock_digest':config['lock_digest']})
                 if os.name=='nt':
-                    # The exact Windows shortcut/PowerShell chain is exercised on
-                    # the installer runner; this test exercises the real venv.
-                    args=[sys.executable,'-X','utf8','-I',root/'python/setup.py','terminal','--check']
+                    shutil.copy2(ROOT/'packaging/windows/python.ps1',root/'python/python.ps1')
+                    args=[os.environ['ComSpec'],'/d','/s','/c',
+                          f'""{root / "bin/marketforge-terminal.cmd"}" -Check"']
+                    # Also exercise direct invocation without an explicit root.
+                    direct=[str(Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'),
+                            '-NoProfile','-ExecutionPolicy','Bypass','-File',str(root/'python/python.ps1'),
+                            '-Mode','Terminal','-Python',sys.executable,'-Check']
+                    direct_data=json.loads(subprocess.check_output(direct,text=True,encoding='utf-8'))
+                    self.assertEqual(Path(direct_data['prefix']).resolve(),target.resolve())
                 else:
                     shim=Path(d)/'python-bin';shim.mkdir()
                     (shim/('python'+config['supported_versions'][0])).symlink_to(sys.executable)
@@ -98,7 +104,13 @@ class LauncherTests(unittest.TestCase):
             root=Path(d);config=self.config(root)
             package.launchers(root,config,'windows')
             terminal=(root/'bin/marketforge-terminal.cmd').read_text()
-            self.assertIn('-Mode Terminal',terminal)
+            self.assertIn('-Mode Terminal -Root "%~dp0.." %*',terminal)
+            setup=(root/'bin/marketforge-python-setup.cmd').read_text()
+            self.assertIn('-Mode Setup -Root "%~dp0.." %*',setup)
+            script=(ROOT/'packaging/windows/python.ps1').read_text()
+            parameters,body=script.split("$ErrorActionPreference='Stop'",1)
+            self.assertNotIn('$PSScriptRoot',parameters)
+            self.assertIn('Split-Path -Parent $PSScriptRoot',body)
             self.assertNotIn('-Mode Setup',terminal)
             installer=(ROOT/'packaging/windows/installer.nsi').read_text()
             self.assertIn('Simulator.lnk" "$INSTDIR\\bin\\mt5sim-gui.exe"',installer)

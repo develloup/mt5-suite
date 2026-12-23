@@ -244,11 +244,11 @@ def launchers(payload,config,platform):
 
         for name in config['entry_points']:
             (directory/(name+'.cmd')).write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'+env_header+'if not exist "'+state+'" (\r\n  echo Run marketforge-python-setup first. 1>&2\r\n  exit /b 1\r\n)\r\nfor /f "tokens=2 delims=:" %%C in (\'chcp\') do set "MF_OLD_CP=%%C"\r\nchcp 65001 >nul\r\nfor /f "usebackq delims=" %%P in ("'+state+'") do set "MF_VENV=%%P"\r\nchcp %MF_OLD_CP% >nul\r\n"%MF_VENV%\\Scripts\\'+name+'.exe" %*\r\nexit /b %errorlevel%\r\n')
-        (directory/'marketforge-python-setup.cmd').write_text('@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Setup %*\r\nexit /b %errorlevel%\r\n')
+        (directory/'marketforge-python-setup.cmd').write_text('@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Setup -Root "%~dp0.." %*\r\nexit /b %errorlevel%\r\n')
         if managed:
             (directory/'marketforge-terminal.cmd').write_text(
                 '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
-                'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Terminal %*\r\n'
+                'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Terminal -Root "%~dp0.." %*\r\n'
                 'exit /b %errorlevel%\r\n')
             (directory/'marketforge-shell.cmd').write_text(
                 '@echo off\r\n"%~dp0marketforge-terminal.cmd" %*\r\n')

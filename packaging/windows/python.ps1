@@ -1,13 +1,18 @@
 [CmdletBinding()]
 param(
   [ValidateSet('Probe','Setup','Terminal')][string]$Mode='Probe',
-  [string]$Root=(Split-Path -Parent $PSScriptRoot),
+  [string]$Root='',
   [string]$Python='',
   [switch]$InstallPython,
   [switch]$Check,
   [ValidateSet('base','full')][string]$Profile='base'
 )
 $ErrorActionPreference='Stop'
+# Resolve the script location after parameter binding (Windows PowerShell 5.1).
+if ([string]::IsNullOrWhiteSpace($Root)) {
+  $Root=Split-Path -Parent $PSScriptRoot
+}
+$Root=(Resolve-Path -LiteralPath $Root).Path
 $config=Get-Content -Raw -LiteralPath (Join-Path $Root 'python\distribution.json') | ConvertFrom-Json
 # UTF-8 is explicit for native Python output, including non-ASCII user paths.
 $originalEncoding=[Console]::OutputEncoding
