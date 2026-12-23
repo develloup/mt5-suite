@@ -18,6 +18,7 @@ VIAddVersionKey "ProductName" "MarketForge Suite"
 VIAddVersionKey "ProductVersion" "${MF_VERSION}"
 VIAddVersionKey "FileVersion" "${MF_VERSION}"
 VIAddVersionKey "FileDescription" "MarketForge Suite Setup"
+Var UserDataRoot
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "MarketForge Suite: Simulator, Inference und Python-Werkzeuge.$\r$\n$\r$\nDie Installation erfolgt fuer diesen Benutzer. Vorhandenes Python wird verwendet; eine eigene Python-Laufzeit ist nicht enthalten."
 !insertmacro MUI_PAGE_WELCOME
@@ -34,7 +35,6 @@ VIAddVersionKey "FileDescription" "MarketForge Suite Setup"
 !insertmacro MUI_LANGUAGE "German"
 Var PythonOption
 Var BootstrapOption
-Var UserDataRoot
 Var OldIndex
 Var OldKey
 Var OldRoot
