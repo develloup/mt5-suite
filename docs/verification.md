@@ -164,6 +164,15 @@ longer repeat the general Suite unit tests per cell. Installer fixture and
 release fixture tests run before the expensive component builds as well as
 existing release-specific checks. A failed gate blocks both build branches.
 
+On Windows the installer fixture integration also compiles and executes a small
+NSIS probe against the same path validation and diagnostic functions used in
+the delivered installer. It checks fresh nonexistent roots, sibling paths,
+case-insensitive equality, nested roots, trailing separators, and normalization
+of `..`, without installing any payload or changing user registration. Missing
+NSIS tooling on the Windows runner is an error, not a skipped test. This probe
+checks lexical path separation, not filesystem aliases or junctions; the full
+installer qualification remains mandatory.
+
 ### Installed Python/C++ MarketStore round trip
 
 The installed Data Manager qualification starts with an empty Dukascopy root

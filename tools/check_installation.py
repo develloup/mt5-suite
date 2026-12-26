@@ -144,6 +144,7 @@ class Verification:
         self.managed_user=self.user/('MarketForge' if self.windows else '.marketforge')
         self.legacy_user=self.user/('MarketForge' if self.windows else 'marketforge')
         self.sentinel=self.user/'models-and-results.txt';self.sentinel.write_text('preserve user data\n')
+        self.install_attempt=0
         self.development_files={}
         if mf.managed_layout(lock):
             # Leave a simulated development tree in the environment. The
@@ -193,12 +194,13 @@ class Verification:
         root=self.root(version);reinstall=version in self.pending;self.pending[version]=root
         if self.windows:
             options=['/S','/NOPYTHON'] if native_only else ['/S','/PYTHON='+sys.executable]
-            diagnostic=self.output/'nsis-install.log'
+            self.install_attempt+=1
+            diagnostic=self.output/f'nsis-install-{self.install_attempt:03d}.log'
             try:
                 self.command(nsis_command(file,[*options,*extra],root),timeout=1200,
                              env={**self.env,'MARKETFORGE_INSTALL_DIAGNOSTIC':str(diagnostic)})
             except RuntimeError as error:
-                detail=diagnostic.read_text(encoding='mbcs',errors='replace') if diagnostic.exists() else 'No NSIS diagnostic written'
+                detail=diagnostic.read_text(encoding='utf-16-le',errors='replace') if diagnostic.exists() else 'No NSIS diagnostic written'
                 raise RuntimeError(f'{error}\nNSIS diagnostic:\n{detail[-8000:]}') from error
         else:
             self.command(['sudo','-n','apt-get','install','-y',*(['--reinstall'] if reinstall else []),*(['--no-install-recommends'] if native_only else []),file],timeout=600)

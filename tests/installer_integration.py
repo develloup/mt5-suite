@@ -1,6 +1,7 @@
 import configparser
 import importlib.util
 import json
+import ntpath
 import os
 from pathlib import Path
 import shutil
@@ -95,7 +96,59 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(len(list((installed/'opt/marketforge/python/wheels').glob('*.whl'))),5)
             self.assertTrue(mf.read(root/'package/summary.json')['success'])
 
-    @unittest.skipUnless(shutil.which('makensis') or shutil.which('makensis.exe'),'NSIS compiler required')
+    @unittest.skipUnless(sys.platform=='win32', 'Real NSIS execution requires Windows')
+    def test_nsis_path_validation_executes_before_release_builds(self):
+        # Compile and execute the same functions used by the delivered installer.
+        # No Python setup, native build, registry entry, shortcut or data directory.
+        # Windows preflight must fail if makensis is missing, not skip this test.
+        compiler=pack.nsis_compiler()
+        with tempfile.TemporaryDirectory(prefix='MarketForge path probe ') as d:
+            root=Path(d)
+            shutil.copy2(ROOT/'packaging/windows/installer-preflight.nsh',root)
+            script=root/'nsis-root-probe.nsi'
+            shutil.copy2(ROOT/'tests/fixtures/nsis-root-probe.nsi',script)
+            result=subprocess.run([compiler,str(script)],cwd=root,capture_output=True,
+                                  text=True,encoding='utf-8',errors='replace',timeout=120)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            executable=root/'nsis-root-probe.exe'
+            base=root/'Neue Wurzel ü'
+            program=base/'Programme'/'MarketForge'/'v1.1.0'
+            data=base/'Benutzerdaten ü'/'MarketForge'
+            cases=(
+                ('fresh',str(program),str(data),True),
+                ('sibling-prefix',str(program),str(program)+'-data',True),
+                ('different-subtrees',str(program),str(data)+"\\",True),
+                ('normalized-sibling',str(program),str(program/'..'/'other'),True),
+                ('same',str(program),str(program),False),
+                ('same-case-insensitive',str(program),str(program).upper(),False),
+                ('same-trailing-separator',str(program),str(program)+"\\",False),
+                ('data-inside-program',str(program),str(program/'data'/'new'),False),
+                ('program-inside-data',str(program),str(program.parent),False),
+                ('dotdot-overlap',str(program),str(data/'..'/'..'/'Programme'/'MarketForge'/'v1.1.0'),False),
+                ('empty-data',str(program),'',False),
+            )
+            for label,program_path,data_path,accepted in cases:
+                with self.subTest(case=label):
+                    diagnostic=root/(label+'.log')
+                    env={**os.environ,'MF_TEST_PROGRAM_ROOT':program_path,
+                         'MF_TEST_DATA_ROOT':data_path,'MF_TEST_DIAGNOSTIC':str(diagnostic)}
+                    # No path may be created just to normalize or validate it.
+                    result=subprocess.run([str(executable),'/S'],cwd=root,env=env,timeout=60)
+                    self.assertTrue(diagnostic.is_file(),'NSIS failed to write diagnostics')
+                    lines=diagnostic.read_text(encoding='utf-16-le').splitlines()
+                    self.assertEqual(lines[0],f'preflight: program={program_path} data={data_path}')
+                    self.assertEqual(len(lines),3 if label=='empty-data' else 2,lines)
+                    self.assertEqual(result.returncode,0 if accepted else 1,lines)
+                    if accepted:
+                        self.assertTrue(lines[-1].startswith('validated: program='),lines)
+                        actual_program,actual_data=lines[-1].removeprefix('validated: program=').split(' data=',1)
+                        self.assertEqual(ntpath.normpath(actual_program),ntpath.normpath(program_path))
+                        self.assertEqual(ntpath.normpath(actual_data),ntpath.normpath(data_path))
+                    else:
+                        self.assertEqual(lines[-1],f'invalid data root: program={program_path} data={data_path}')
+                    self.assertFalse(base.exists(),'Preflight created a program/data directory')
+
+    @unittest.skipUnless(sys.platform=='win32' or shutil.which('makensis') or shutil.which('makensis.exe'),'NSIS compiler required')
     def test_real_windows_installer_compiles_and_preserves_user_data(self):
         with tempfile.TemporaryDirectory(prefix='MarketForge ü space ') as d:
             root=Path(d);lock,native,python=self.fixture(root,'windows')

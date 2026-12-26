@@ -389,20 +389,26 @@ def build_deb(lock,payload,output,config):
 def nsis_string(value):return str(value).replace('$','$$').replace('"','$\\"')
 
 
-def build_windows(lock,payload,output):
+def nsis_compiler():
     compiler=shutil.which('makensis') or shutil.which('makensis.exe')
     if not compiler:
         for parent in [os.environ.get('ProgramFiles(x86)',''),os.environ.get('ProgramFiles','')]:
             path=Path(parent)/'NSIS/makensis.exe'
             if path.is_file():compiler=str(path);break
     if not compiler:raise ValueError('NSIS makensis is required (preinstalled on windows-2022)')
+    return compiler
+
+
+def build_windows(lock,payload,output):
+    compiler=nsis_compiler()
     if sys.platform=='win32':
         powershell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
         check="$tokens=$null;$errors=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:MF_PS_FILE,[ref]$tokens,[ref]$errors);if($errors.Count){$errors | ForEach-Object {Write-Error $_};exit 1}"
         subprocess.run([str(powershell),'-NoProfile','-NonInteractive','-Command',check],check=True,
                        env={**os.environ,'MF_PS_FILE':str(payload/'python/python.ps1')})
     build=output/'nsis';build.mkdir()
-    shutil.copy2(ROOT/'packaging/windows/installer.nsi',build/'installer.nsi')
+    for name in ('installer.nsi','installer-preflight.nsh'):
+        shutil.copy2(ROOT/'packaging/windows'/name,build/name)
     filename=(output/'dist'/f'marketforge-{lock["version"]}-windows-x64-setup.exe').resolve()
     (build/'build.nsh').write_text('!define MF_VERSION "'+lock['version']+'"\n!define MF_WINDOWS_VERSION "'+mf.versions(lock['version'])['numeric']+'.0"\n!define MF_PAYLOAD "'+nsis_string(payload.resolve())+'"\n!define MF_OUTPUT "'+nsis_string(filename)+'"\n',encoding='utf-8')
     if mf.managed_layout(lock):

@@ -195,6 +195,9 @@ class DataManagerDistributionTests(unittest.TestCase):
                     self.assertIn('python-env.txt',text)
                     self.assertIn('Scripts\\mt5-data-manager.exe',text)
                 nsi=(output/'nsis/installer.nsi').read_text()
+                self.assertIn('!include "installer-preflight.nsh"',nsi)
+                self.assertEqual((output/'nsis/installer-preflight.nsh').read_bytes(),
+                                 (ROOT/'packaging/windows/installer-preflight.nsh').read_bytes())
                 self.assertIn('!ifdef MF_DATA_MANAGER',nsi)
                 shortcut=next(line for line in nsi.splitlines() if 'CreateShortCut ' in line and 'Data Manager.lnk' in line)
                 self.assertIn(r'"$INSTDIR\share\icons\marketforge-data-manager.ico" 0',shortcut)

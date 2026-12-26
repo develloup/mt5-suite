@@ -301,56 +301,7 @@ Section /o "Andere installierte MarketForge-Versionen entfernen" RemoveOld
   ${EndIf}
 SectionEnd
 
-Function InstallDiagnostic
-  Exch $9
-  Push $8
-  ${If} $DiagnosticFile != ""
-    ClearErrors
-    FileOpen $8 "$DiagnosticFile" a
-    ${IfNot} ${Errors}
-      FileWrite $8 "$9$\r$\n"
-      FileClose $8
-    ${EndIf}
-  ${EndIf}
-  Pop $8
-  Pop $9
-FunctionEnd
-Function ValidateDataRoot
-  ; Reject equal or nested roots in either direction before writing files.
-  GetFullPathName $UserDataRoot "$UserDataRoot"
-  GetFullPathName $INSTDIR "$INSTDIR"
-  StrCpy $0 $UserDataRoot
-  ${Do}
-    ${If} $0 == $INSTDIR
-      Goto invalid_data_root
-    ${EndIf}
-    ${GetParent} "$0" $1
-    ${If} $1 == $0
-    ${OrIf} $1 == ""
-      ${ExitDo}
-    ${EndIf}
-    StrCpy $0 $1
-  ${Loop}
-  StrCpy $0 $INSTDIR
-  ${Do}
-    ${If} $0 == $UserDataRoot
-      Goto invalid_data_root
-    ${EndIf}
-    ${GetParent} "$0" $1
-    ${If} $1 == $0
-    ${OrIf} $1 == ""
-      ${ExitDo}
-    ${EndIf}
-    StrCpy $0 $1
-  ${Loop}
-  Return
-  invalid_data_root:
-    Push "invalid data root: program=$INSTDIR data=$UserDataRoot"
-    Call InstallDiagnostic
-    SetErrorLevel 1
-    MessageBox MB_OK|MB_ICONSTOP "Programm- und Datenverzeichnis muessen getrennt sein." /SD IDOK
-    Abort
-FunctionEnd
+!include "installer-preflight.nsh"
 Function PreflightPython
   ${If} ${SectionIsSelected} ${PythonTools}
     InitPluginsDir
