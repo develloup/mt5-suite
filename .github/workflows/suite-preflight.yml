@@ -1,0 +1,44 @@
+name: Suite Preflight
+on:
+  workflow_call:
+    inputs:
+      source_commit:
+        type: string
+        required: true
+      linux_runner:
+        type: string
+        required: true
+      windows_runner:
+        type: string
+        required: true
+      tool_python:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  contracts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ${{ inputs.linux_runner }}
+          - ${{ inputs.windows_runner }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.tool_python }}
+          architecture: x64
+      - name: Test all Suite contracts
+        run: python -I -m unittest discover -s tests -v
+      - name: Test installer fixture integration
+        run: python -I -m unittest discover -s tests -p installer_integration.py -v
+      - name: Test release fixture integration
+        if: runner.os == 'Linux'
+        run: python -I -m unittest discover -s tests -p release_integration.py -v

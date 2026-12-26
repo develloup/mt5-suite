@@ -37,8 +37,20 @@ jobs:
     with:
       manifest: ${{ inputs.manifest || 'suite.json' }}
       source_commit: ${{ inputs.source_commit || github.sha }}
-  plan:
+  suite-contracts:
     needs: config
+    if: inputs.release_id == ''
+    uses: ./.github/workflows/suite-preflight.yml
+    with:
+      source_commit: ${{ inputs.source_commit || github.sha }}
+      linux_runner: ${{ needs.config.outputs.linux_runner }}
+      windows_runner: ${{ needs.config.outputs.windows_runner }}
+      tool_python: ${{ needs.config.outputs.tool_python }}
+  plan:
+    needs: [config, suite-contracts]
+    # Release builds have already passed the controller's common gate.
+    # Standalone builds must pass their own; a failed/cancelled gate cannot proceed.
+    if: ${{ !cancelled() && needs.config.result == 'success' && (needs.suite-contracts.result == 'success' || (inputs.release_id != '' && needs.suite-contracts.result == 'skipped')) }}
     runs-on: ${{ needs.config.outputs.linux_runner }}
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -138,8 +150,6 @@ jobs:
         run: python -I tools/standalone_lock.py restore
       - name: Render locked build configuration
         run: python -I tools/marketforge.py plan
-      - name: Test Suite and validation tools
-        run: python -I -m unittest discover -s tests -v
       - name: Check existing Python release cell
         id: reuse
         if: inputs.release_id != ''

@@ -195,6 +195,10 @@ def verify_data_manager_gui(report, platform):
         raise ValueError('Incomplete installed Data Manager GUI qualification: '+platform)
     if platform=='windows' and report.get('style','').lower() not in ('windows11','windowsvista','windows'):
         raise ValueError('Missing Data Manager Windows style')
+    if (report.get('decimal_separator') != ',' or
+            any(report.get(key) is not True for key in ('json_parquet', 'ohlc', 'metadata_preserved', 'repeat_sync')) or
+            report.get('native_replay') != {'status': 'completed', 'ticks': 4, 'bars': 2}):
+        raise ValueError('Incomplete Python/C++ MarketStore integration: '+platform)
 
 
 def verify_installation_evidence(lock, evidence, installer_folder, platform):

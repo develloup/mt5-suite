@@ -445,7 +445,7 @@ class Verification:
                 text=self.command(args,timeout=120)
                 if option=='--version':installed_version(text,self.lock['version'])
         if 'mt5-data-manager' in config['entry_points']:
-            self.data_manager_gui(executable,config)
+            self.data_manager_gui(executable,config,root)
         if managed:
             launcher=root/'bin'/('marketforge-terminal.cmd' if self.windows else 'marketforge-terminal')
             args=cmd_command(os.environ['ComSpec'],launcher,'-Check') if self.windows else [launcher,'--check']
@@ -470,13 +470,17 @@ class Verification:
         self.user_files[pointer]=pointer.read_bytes()
         return snapshot
 
-    def data_manager_gui(self,executable,config):
+    def data_manager_gui(self,executable,config,root):
         # Use the installed Python venv and actual platform plugin. The test
         # script owns its temporary root and INI; no installed user data is used.
         env={**self.env,'QT_QPA_PLATFORM':'windows' if self.windows else 'xcb'}
-        args=[executable,'-X','utf8','-I',ROOT/'tools/check_data_manager.py','--version',config['python_version']]
+        suffix='.exe' if self.windows else ''
+        expert_dir=self.managed_user/'Experts' if self.windows else root/'bin/eas'
+        ea=expert_dir/('demo_ea.dll' if self.windows else 'demo_ea.so')
+        args=[executable,'-X','utf8','-I',ROOT/'tools/check_data_manager.py','--version',config['python_version'],
+              '--simulator',root/'bin'/('mt5sim-cpp'+suffix),'--ea',ea]
         if not self.windows:args=['xvfb-run','-a',*args]
-        output=self.command(args,env=env,timeout=180)
+        output=self.command(args,env=env,timeout=300)
         prefix='[DATA_MANAGER_GUI] '
         rows=[line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
         if len(rows)!=1:raise ValueError('Missing unique Data Manager GUI report')

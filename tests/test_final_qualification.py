@@ -57,8 +57,14 @@ class FinalQualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'Missing installed Data Manager GUI'):
                     mf.verify_installation_evidence(lock,dm,root,platform)
                 dm['checks']['data_manager_gui']=True
-                dm['data_manager_gui']={**evidence['desktop_gui'],'inventory':True,'ticks':4,'candles':2,'icon':True}
+                dm['data_manager_gui']={**evidence['desktop_gui'],'inventory':True,'ticks':4,'candles':2,'icon':True,
+                                        'decimal_separator':',','json_parquet':True,'ohlc':True,'metadata_preserved':True,
+                                        'repeat_sync':True,'native_replay':{'status':'completed','ticks':4,'bars':2}}
                 mf.verify_installation_evidence(lock,dm,root,platform)
+                dm['data_manager_gui']['native_replay']['bars']=1
+                with self.assertRaisesRegex(ValueError,r'Incomplete Python/C\+\+ MarketStore integration'):
+                    mf.verify_installation_evidence(lock,dm,root,platform)
+                dm['data_manager_gui']['native_replay']['bars']=2
                 dm['data_manager_gui']['candles']=0
                 with self.assertRaisesRegex(ValueError,'Incomplete installed Data Manager GUI'):
                     mf.verify_installation_evidence(lock,dm,root,platform)

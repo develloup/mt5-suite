@@ -153,3 +153,29 @@ default. An inherited `MT5_ROOT` from a different development workspace does
 not redirect the installed application or its dependent data paths. Explicit
 CLI workspace arguments remain supported. The custom-data-root qualification
 invokes the native executable directly, without a launcher override.
+
+### Common Suite preflight
+
+Before a release draft is prepared, the common Suite contracts run on both
+manifest-selected operating systems using the configured tooling interpreter
+and exact Suite commit. Standalone Python and C++ builds run the same gate.
+Component build matrices retain their own wheel/native qualification; they no
+longer repeat the general Suite unit tests per cell. Installer fixture and
+release fixture tests run before the expensive component builds as well as
+existing release-specific checks. A failed gate blocks both build branches.
+
+### Installed Python/C++ MarketStore round trip
+
+The installed Data Manager qualification starts with an empty Dukascopy root
+and a MarketData directory containing only `instruments.local.json`. A normal
+GUI synchronization uses a deterministic Node-format JSON response (only the
+external Node invocation is replaced) under a real German numeric locale.
+The real parser, Parquet writer, coverage database and MarketStore converter
+must preserve all four timestamps, bid/ask prices and volumes and both M1
+candles' bid/ask OHLC values and volume. The same synchronization is repeated; it must
+not download or modify the raw data or instrument configuration again.
+The installed C++ simulator then replays that exact Python-generated store
+with the shipped demo EA: the input report must identify the disposable root,
+store and provider, the result must complete, and four ticks and two M1 bars
+must be processed. Release evidence must include every check. No real
+provider data or network access is required by this qualification.

@@ -49,6 +49,14 @@ jobs:
     with:
       manifest: ${{ inputs.manifest || 'suite.json' }}
       source_commit: ${{ inputs.source_commit || github.sha }}
+  suite-contracts:
+    needs: config
+    uses: ./.github/workflows/suite-preflight.yml
+    with:
+      source_commit: ${{ inputs.source_commit || github.sha }}
+      linux_runner: ${{ needs.config.outputs.linux_runner }}
+      windows_runner: ${{ needs.config.outputs.windows_runner }}
+      tool_python: ${{ needs.config.outputs.tool_python }}
   preflight:
     needs: config
     runs-on: ${{ needs.config.outputs.linux_runner }}
@@ -57,13 +65,17 @@ jobs:
         with:
           ref: ${{ inputs.source_commit || github.sha }}
           persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.config.outputs.tool_python }}
+          architecture: x64
       - name: Diagnose selected storage backend
         env:
           GH_TOKEN: ${{ github.token }}
           MF_ARTIFACT_BACKEND: github-release
         run: python -I tools/build_preflight.py
   draft:
-    needs: [config, preflight]
+    needs: [config, preflight, suite-contracts]
     runs-on: ${{ needs.config.outputs.linux_runner }}
     permissions:
       contents: write
@@ -303,7 +315,9 @@ jobs:
           python -I tools/release_assembly.py fetch
       - name: Provide a disposable X11 desktop for installed GUI qualification
         if: steps.resume.outputs.reused != 'true' && runner.os == 'Linux'
-        run: sudo -n apt-get install -y xvfb xauth
+        run: |
+          sudo -n apt-get install -y xvfb xauth locales
+          sudo -n locale-gen de_DE.UTF-8
       - name: Install, run, reinstall and uninstall the delivered package
         if: steps.resume.outputs.reused != 'true'
         env:
