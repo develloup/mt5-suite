@@ -1,0 +1,57 @@
+name: Diagnose Windows Installation
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: Existing release ID (read only)
+        required: true
+        type: string
+      version:
+        description: Exact release version
+        required: true
+        type: string
+      suite_commit:
+        description: Frozen Suite commit of that release
+        required: true
+        type: string
+      lock_asset_digest:
+        description: Exact sha256 digest of the lock asset
+        required: true
+        type: string
+      windows_runner:
+        description: Windows runner of the frozen release
+        default: windows-2022
+        required: true
+        type: string
+      tool_python:
+        description: Tool Python version of the frozen release
+        default: '3.14'
+        required: true
+        type: string
+permissions:
+  # Draft releases are restricted to users with push access. Grant the same
+  # permission as verify-release; the fetch code only issues GET requests.
+  contents: write
+jobs:
+  diagnose:
+    runs-on: ${{ inputs.windows_runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.tool_python }}
+          architecture: x64
+      - name: Retrieve the existing draft installer (GET only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RUNNER: ${{ inputs.windows_runner }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.version }}
+          MF_COMMIT: ${{ inputs.suite_commit }}
+          MF_LOCK_ASSET_DIGEST: ${{ inputs.lock_asset_digest }}
+        run: python -X utf8 -I tools/diagnose_windows_installation.py
+      - name: Diagnose the exact installer without release credentials
+        run: python -X utf8 -I tools/check_installation.py --execute --diagnose-native --installers installer-input --output installation-validation

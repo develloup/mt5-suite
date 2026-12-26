@@ -107,6 +107,72 @@ class RunnerAndInstallationTests(unittest.TestCase):
             self.assertIn('primary failure',report['error'])
             self.assertIn('cleanup failure',report['cleanup_errors'][0])
 
+    def test_native_ea_failure_reports_backend_and_is_not_masked_by_diagnostics(self):
+        verification=object.__new__(check.Verification);verification.windows=True
+        root=Path('program');module=Path('user/Experts/model_inference_ea.dll')
+        inference=root/'Libraries/Inference/pytorch/mt5_inference.dll'
+        env={'MARKETFORGE_INFERENCE_BACKEND':'pytorch'}
+        with patch.object(verification,'command',side_effect=RuntimeError('0xC0000409')) as run, \
+             patch.object(verification,'diagnose_ea_failure') as diagnose:
+            with self.assertRaisesRegex(RuntimeError,'backend=pytorch.*0xC0000409'):
+                verification.native_ea_check(root,module,'pytorch',inference,env)
+            run.assert_called_once_with([root/'bin/mt5sim-cpp.exe','ea','check',module],env=env)
+            diagnose.assert_called_once_with(root/'bin/mt5sim-cpp.exe',module,'pytorch',inference,env)
+        with patch.object(verification,'command',side_effect=RuntimeError('original failure')), \
+             patch.object(verification,'diagnose_ea_failure',side_effect=ValueError('diagnostic failure')):
+            with self.assertRaisesRegex(RuntimeError,'original failure'):
+                verification.native_ea_check(root,module,'pytorch',inference,env)
+
+    def test_ea_diagnostics_keep_original_dll_and_backend(self):
+        with tempfile.TemporaryDirectory() as d:
+            verification=object.__new__(check.Verification);verification.output=Path(d)
+            verification.managed_user=Path(d)/'User data ü/MarketForge'
+            module=verification.managed_user/'Experts/model_inference_ea.dll'
+            module.parent.mkdir(parents=True);module.write_bytes(b'original DLL')
+            root=Path(d)/'program';exe=root/'bin/mt5sim-cpp.exe'
+            inference=root/'Libraries/Inference/lightgbm/mt5_inference.dll'
+            env={'MARKETFORGE_INFERENCE_BACKEND':'lightgbm','PATH':'system'}
+            with patch.dict(os.environ,{'SystemRoot':'C:/Windows'}), \
+                 patch.object(verification,'command',return_value='OK') as run:
+                verification.diagnose_ea_failure(exe,module,'lightgbm',inference,env)
+            cases=run.call_args_list[1:]
+            self.assertEqual(len(cases),5)
+            self.assertEqual(cases[0].args[0][3].read_bytes(),module.read_bytes())
+            self.assertEqual(cases[1].args[0][3].read_bytes(),module.read_bytes())
+            self.assertEqual(cases[2].kwargs['env']['MARKETFORGE_HOME'],str(verification.managed_user))
+            self.assertEqual(cases[3].args[0][-2:],['--library-path',inference.parent])
+            self.assertEqual(cases[4].kwargs['env']['PATH'],str(inference.parent)+';system')
+            self.assertTrue(all(c.kwargs['env']['MARKETFORGE_INFERENCE_BACKEND']=='lightgbm' for c in cases))
+            self.assertEqual(env,{'MARKETFORGE_INFERENCE_BACKEND':'lightgbm','PATH':'system'})
+
+    def test_diagnostic_workflow_is_read_only_and_never_qualifies_release(self):
+        workflow=(ROOT/'.github/workflows/diagnose-windows-installation.yml').read_text()
+        self.assertIn('contents: write',workflow) # draft visibility
+        self.assertEqual(workflow.count('GH_TOKEN:'),1)
+        self.assertIn('--execute --diagnose-native',workflow)
+        self.assertIn('tools/diagnose_windows_installation.py',workflow)
+        source=(ROOT/'tools/diagnose_windows_installation.py').read_text()
+        self.assertIn('get_lock(store,lock_path,',source)
+        self.assertIn('fetch(store,lock,',source)
+        self.assertNotIn('subprocess',source)
+        self.assertNotIn('publish(',source)
+
+    @unittest.skipUnless(sys.platform=='win32','Windows-only installer diagnostic mode')
+    def test_diagnostic_success_cannot_be_published_as_qualification(self):
+        class Diagnostic(check.Verification):
+            def execute_native_diagnostics(self):pass
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d);lock=self.lock();lock['build']['tool_python']=f'{sys.version_info.major}.{sys.version_info.minor}'
+            mf.write(path/'lock.json',lock)
+            args=['check_installation','--lock',str(path/'lock.json'),'--installers',str(path/'in'),
+                  '--output',str(path/'out'),'--execute','--diagnose-native']
+            with patch.object(check,'Verification',Diagnostic),patch.object(sys,'argv',args), \
+                 patch.dict(os.environ,{'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted'}):
+                check.main()
+            report=mf.read(path/'out/installation.json')
+            self.assertTrue(report['diagnostics_only']);self.assertFalse(report['success'])
+            self.assertFalse(mf.read(path/'out/summary.json')['success'])
+
     def test_missing_installer_and_wrong_version_fail_before_success(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ValueError):check.installer_file(Path(d),'v1.0.0',True)

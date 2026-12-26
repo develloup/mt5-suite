@@ -178,7 +178,7 @@ class Verification:
             if not result.returncode or expect_error not in result.stdout:
                 raise RuntimeError(f'Expected failure {expect_error!r}; got {result.returncode}: {result.stdout[-4000:]}')
             return result.stdout
-        if result.returncode:raise RuntimeError(f'Command failed ({result.returncode}): {args!r}; see {self.output / "commands.log"}\n{result.stdout[-4000:]}')
+        if result.returncode:raise RuntimeError(f'Command failed ({result.returncode}, 0x{result.returncode & 0xffffffff:08X}): {args!r}; see {self.output / "commands.log"}\n{result.stdout[-4000:]}')
         return result.stdout
 
     def root(self,version):
@@ -365,6 +365,56 @@ class Verification:
         if pointer.exists() or (user/'.venv').exists():raise ValueError('GUI startup created a Python environment')
         self.checked['native_only_gui']=True
 
+    def native_ea_check(self,root,module,family,inference,selected):
+        executable=root/'bin'/('mt5sim-cpp.exe' if self.windows else 'mt5sim-cpp')
+        print(f'Native EA check: backend={family}, module={module}',flush=True)
+        try:
+            self.command([executable,'ea','check',module],env=selected)
+        except Exception as error:
+            if self.windows:
+                # Diagnostic variants must not turn a failed production invocation
+                # into a successful qualification or obscure the original error.
+                try:self.diagnose_ea_failure(executable,module,family,inference,selected)
+                except Exception as diagnostic:print(f'EA diagnostics failed: {diagnostic}',flush=True)
+            raise RuntimeError(f'Installed EA check failed for backend={family}: {error}') from error
+
+    def diagnose_ea_failure(self,executable,module,family,inference,selected):
+        print(f'EA failure diagnostics: backend={family}, module_sha256={mf.file_sha256(module)}',flush=True)
+        print(f'Selected inference DLL: {inference}',flush=True)
+        # Read Windows crash reports before launching further probes. This is
+        # best-effort: WER can be disabled or report asynchronously.
+        ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+        script=("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+                "$events=Get-WinEvent -FilterHashtable @{LogName='Application';ID=1000,1001;"
+                "StartTime=(Get-Date).AddMinutes(-10)} -ErrorAction SilentlyContinue; "
+                "$events | Where-Object {$_.Message -match 'mt5sim-cpp\\.exe'} | "
+                "Select-Object -First 4 TimeCreated,Id,Message | Format-List | Out-String -Width 200")
+        try:
+            events=self.command([ps,'-NoProfile','-NonInteractive','-Command',script],timeout=30)
+            print('Windows Application events:\n'+(events.strip() or '(no matching event)'),flush=True)
+        except Exception as error:print(f'Windows Application events unavailable: {error}',flush=True)
+        base=self.output/'ea-diagnostics'
+        copies=[]
+        for name in ('User data u','User data ü'):
+            copy=base/name/'MarketForge'/'Experts'/module.name
+            copy.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(module,copy)
+            if mf.file_sha256(copy)!=mf.file_sha256(module):raise ValueError('Diagnostic DLL copy differs')
+            copies.append(copy)
+        cases=[
+            ('ascii EA path',copies[0],[],selected),
+            ('unicode EA path',copies[1],[],selected),
+            ('explicit managed root',module,[],{**selected,'MARKETFORGE_HOME':str(self.managed_user)}),
+            ('explicit backend directory',module,['--library-path',inference.parent],selected),
+            ('backend directory on PATH',module,[],mf.inference_environment(selected,inference,True)),
+        ]
+        for label,path,args,env in cases:
+            print(f'EA diagnostic {family}: {label}',flush=True)
+            try:
+                output=self.command([executable,'ea','check',path,*args],env=env,timeout=90)
+                print(f'EA diagnostic PASS: {label}\n{output.strip()}',flush=True)
+            except Exception as error:print(f'EA diagnostic FAIL: {label}: {error}',flush=True)
+
     def native(self,root):
         suffix='.exe' if self.windows else '';binary=root/'bin';library=root/('bin' if self.windows else 'lib')
         clean=self.env.copy()
@@ -389,7 +439,7 @@ class Verification:
                 selected={**clean,'MARKETFORGE_INFERENCE_BACKEND':family}
                 path_info=self.command([binary/('mt5sim-cpp'+suffix),'--marketforge-paths'],env=selected)
                 mf.verify_managed_paths(root,self.managed_user,path_info,family)
-                self.command([binary/('mt5sim-cpp'+suffix),'ea','check',model_ea],env=selected)
+                self.native_ea_check(root,model_ea,family,inference,selected)
         if managed:
             executable=binary/('mt5sim-cpp'+suffix)
             self.command([executable,'ea','check',model_ea,
@@ -582,7 +632,7 @@ class Verification:
         sentinel=cache/'before-upgrade.txt';sentinel.write_bytes(b'previous user data\n')
         self.user_files[sentinel]=sentinel.read_bytes()
 
-    def execute(self):
+    def fresh_install(self):
         version=self.lock['version'];file=installer_file(self.installers,version,self.windows)
         if mf.managed_layout(self.lock):
             file,identity=mf.verify_installer_artifact(self.lock,self.installers,'windows' if self.windows else 'linux')
@@ -596,6 +646,15 @@ class Verification:
             if self.windows:self.windows_distribution(root,self.managed_user)
         root=self.install(file,version);self.checked['fresh_install']=True
         self.payload(root,'fresh')
+        return file,root
+
+    def execute_native_diagnostics(self):
+        if not self.windows:raise ValueError("Native installer diagnostics require Windows")
+        _,root=self.fresh_install()
+        self.native(root)
+
+    def execute(self):
+        version=self.lock['version'];file,root=self.fresh_install()
         self.native(root);snapshot=self.python(root)
         self.install(file,version)
         self.payload(root,'reinstall')
@@ -679,7 +738,10 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lock',type=Path,default=ROOT/'.marketforge/lock.json')
     parser.add_argument('--installers',type=Path,required=True);parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--execute',action='store_true');args=parser.parse_args();lock=mf.validate(mf.read(args.lock),locked=True)
+    parser.add_argument('--execute',action='store_true')
+    parser.add_argument('--diagnose-native',action='store_true',help='Run only Windows fresh installation and native checks; never produce successful release evidence')
+    args=parser.parse_args();lock=mf.validate(mf.read(args.lock),locked=True)
+    if args.diagnose_native and (not args.execute or sys.platform!='win32'):parser.error('--diagnose-native requires --execute on Windows')
     if not args.execute:
         print(json.dumps({'version':lock['version'],'runner':lock['build']['windows_runner' if sys.platform=='win32' else 'linux_runner'],
                           'checks':REQUIRED+(("native_only_gui","terminal","default_user_root","development_isolation","payload_integrity","desktop_gui","inference_selection","upgrade_data_preserved") if mf.managed_layout(lock) else ()),'upgrade_from':lock.get('verification',{}).get('upgrade_from'),'execute':False},indent=2));return
@@ -691,7 +753,11 @@ def main():
     if output.exists():raise ValueError('Use a NEW verification output directory')
     output.mkdir(parents=True);verification=Verification(lock,args.installers.resolve(),output);success=False
     try:
-        verification.execute();success=True
+        if args.diagnose_native:
+            verification.evidence['diagnostics_only']=True
+            verification.execute_native_diagnostics()
+            print("Native diagnostics completed; no release qualification evidence is produced",flush=True)
+        else:verification.execute();success=True
     except BaseException:
         verification.evidence['error']=traceback.format_exc();raise
     finally:
