@@ -2,6 +2,9 @@ name: Suite Preflight
 on:
   workflow_call:
     inputs:
+      run_tests:
+        type: boolean
+        default: true
       source_commit:
         type: string
         required: true
@@ -27,18 +30,26 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
+      # Keep the job successful, not skipped, when the controller has run the gate.
+      - name: Acknowledge controller preflight
+        if: ${{ !inputs.run_tests }}
+        run: echo "Suite contracts already qualified by the release controller"
       - uses: actions/checkout@v7
+        if: inputs.run_tests
         with:
           ref: ${{ inputs.source_commit }}
           persist-credentials: false
       - uses: actions/setup-python@v7
+        if: inputs.run_tests
         with:
           python-version: ${{ inputs.tool_python }}
           architecture: x64
       - name: Test all Suite contracts
+        if: inputs.run_tests
         run: python -I -m unittest discover -s tests -v
       - name: Test installer fixture integration
+        if: inputs.run_tests
         run: python -I -m unittest discover -s tests -p installer_integration.py -v
       - name: Test release fixture integration
-        if: runner.os == 'Linux'
+        if: inputs.run_tests && runner.os == 'Linux'
         run: python -I -m unittest discover -s tests -p release_integration.py -v

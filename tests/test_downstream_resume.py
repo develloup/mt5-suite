@@ -19,6 +19,15 @@ class DownstreamResumeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dr.inputs(lock, 'dsl', 'win')
 
+    def test_missing_dependencies_are_reported_together(self):
+        lock = {'build': {'linux_runner': 'linux', 'windows_runner': 'win', 'tool_python': '3.14'},
+                'python': {'supported_versions': ['3.14'], 'profiles': ['base', 'full']}}
+        store = Mock()
+        store.assets.return_value = {dr.ASSET: {}}
+        with self.assertRaisesRegex(ValueError, 'missing marketforge-cpp-win.zip, marketforge-python-win-3.14-base.zip, marketforge-python-win-3.14-full.zip'):
+            dr.context(store, lock, 'installer', 'win', '.')
+        store.verify_metadata.assert_not_called()
+
     def test_group_decisions_and_context(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

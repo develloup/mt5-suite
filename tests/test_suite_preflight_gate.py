@@ -17,12 +17,32 @@ class SuitePreflightGateTests(unittest.TestCase):
         for name in ('build-python.yml', 'build-cpp.yml'):
             with self.subTest(workflow=name):
                 text = (WORKFLOWS / name).read_text()
-                self.assertIn("if: inputs.release_id == ''\n    uses: ./.github/workflows/suite-preflight.yml", text)
-                self.assertIn('needs: [config, suite-contracts]', text)
-                self.assertIn("needs.suite-contracts.result == 'success'", text)
-                self.assertIn("inputs.release_id != '' && needs.suite-contracts.result == 'skipped'", text)
-                self.assertIn("needs.config.result == 'success'", text)
+                gate = text.split('  suite-contracts:\n', 1)[1].split('  plan:\n', 1)[0]
+                plan = text.split('  plan:\n', 1)[1].split('    outputs:', 1)[0]
+                self.assertNotIn('    if:', gate)
+                self.assertIn("run_tests: ${{ inputs.release_id == '' }}", gate)
+                self.assertIn('needs: [config, suite-contracts]', plan)
+                self.assertNotIn('    if:', plan)
                 self.assertNotIn('unittest discover -s tests', text)
+                language = name.removeprefix('build-').removesuffix('.yml')
+                build = text.split(f'  {language}:\n', 1)[1].split('    steps:', 1)[0]
+                self.assertIn('needs: plan', build)
+                self.assertNotIn('    if:', build)
+                completion = text.split('  build-complete:\n', 1)[1]
+                self.assertIn(f'needs: [plan, {language}]', completion)
+                self.assertIn('if: ${{ !cancelled() }}', completion)
+                self.assertIn('"$PLAN_RESULT" != success', completion)
+                self.assertIn('"$BUILD_RESULT" != success', completion)
+                self.assertIn('exit 1', completion)
+
+    def test_preflight_bypass_is_step_level_only(self):
+        text = (WORKFLOWS / 'suite-preflight.yml').read_text()
+        self.assertIn('run_tests:\n        type: boolean\n        default: true', text)
+        job, steps = text.split('    steps:\n', 1)
+        self.assertNotIn('    if:', job)
+        self.assertIn('if: ${{ !inputs.run_tests }}', steps)
+        self.assertEqual(steps.count('if: inputs.run_tests\n'), 4)
+        self.assertIn("if: inputs.run_tests && runner.os == 'Linux'", steps)
 
     def test_common_gate_uses_both_manifest_runners_and_pinned_commit(self):
         text = (WORKFLOWS / 'suite-preflight.yml').read_text()

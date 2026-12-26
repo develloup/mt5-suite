@@ -36,7 +36,11 @@ def context(store, lock, mode, runner, root):
     lock_path = Path(root) / '.marketforge/lock.json'
     rows = store.assets()
     deps = {}
-    for name in [ASSET, *inputs(lock, mode, runner)]:
+    required = [ASSET, *inputs(lock, mode, runner)]
+    missing = [name for name in required if name not in rows]
+    if missing:
+        raise ValueError(f"Incomplete release inputs for {mode}/{runner}: missing {', '.join(missing)}")
+    for name in required:
         row = rows[name]
         store.verify_metadata(row, name, row['size'], row['digest'])
         deps[name] = row['digest']

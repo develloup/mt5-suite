@@ -39,18 +39,15 @@ jobs:
       source_commit: ${{ inputs.source_commit || github.sha }}
   suite-contracts:
     needs: config
-    if: inputs.release_id == ''
     uses: ./.github/workflows/suite-preflight.yml
     with:
       source_commit: ${{ inputs.source_commit || github.sha }}
       linux_runner: ${{ needs.config.outputs.linux_runner }}
       windows_runner: ${{ needs.config.outputs.windows_runner }}
+      run_tests: ${{ inputs.release_id == '' }}
       tool_python: ${{ needs.config.outputs.tool_python }}
   plan:
     needs: [config, suite-contracts]
-    # Release builds have already passed the controller's common gate.
-    # Standalone builds must pass their own; a failed/cancelled gate cannot proceed.
-    if: ${{ !cancelled() && needs.config.result == 'success' && (needs.suite-contracts.result == 'success' || (inputs.release_id != '' && needs.suite-contracts.result == 'skipped')) }}
     runs-on: ${{ needs.config.outputs.linux_runner }}
     outputs:
       version: ${{ steps.plan.outputs.version }}
@@ -246,3 +243,17 @@ jobs:
           MF_COMMIT: ${{ inputs.source_commit }}
           MF_ASSET_NAME: marketforge-python-${{ matrix.os }}-${{ matrix.python }}-${{ matrix.profile }}.zip
         run: python -I tools/python_release_bundle.py
+  build-complete:
+    needs: [plan, python]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.plan.outputs.linux_runner || 'ubuntu-latest' }}
+    steps:
+      - name: Require successful planning and every build cell
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          BUILD_RESULT: ${{ needs.python.result }}
+        run: |
+          if [ "$PLAN_RESULT" != success ] || [ "$BUILD_RESULT" != success ]; then
+            echo "::error::Incomplete python build: plan=$PLAN_RESULT matrix=$BUILD_RESULT"
+            exit 1
+          fi
