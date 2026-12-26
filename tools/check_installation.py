@@ -177,7 +177,7 @@ class Verification:
             if not result.returncode or expect_error not in result.stdout:
                 raise RuntimeError(f'Expected failure {expect_error!r}; got {result.returncode}: {result.stdout[-4000:]}')
             return result.stdout
-        if result.returncode:raise RuntimeError(f'Command failed ({result.returncode}); see {self.output / "commands.log"}\n{result.stdout[-4000:]}')
+        if result.returncode:raise RuntimeError(f'Command failed ({result.returncode}): {args!r}; see {self.output / "commands.log"}\n{result.stdout[-4000:]}')
         return result.stdout
 
     def root(self,version):
@@ -193,7 +193,13 @@ class Verification:
         root=self.root(version);reinstall=version in self.pending;self.pending[version]=root
         if self.windows:
             options=['/S','/NOPYTHON'] if native_only else ['/S','/PYTHON='+sys.executable]
-            self.command(nsis_command(file,[*options,*extra],root),timeout=1200)
+            diagnostic=self.output/'nsis-install.log'
+            try:
+                self.command(nsis_command(file,[*options,*extra],root),timeout=1200,
+                             env={**self.env,'MARKETFORGE_INSTALL_DIAGNOSTIC':str(diagnostic)})
+            except RuntimeError as error:
+                detail=diagnostic.read_text(encoding='mbcs',errors='replace') if diagnostic.exists() else 'No NSIS diagnostic written'
+                raise RuntimeError(f'{error}\nNSIS diagnostic:\n{detail[-8000:]}') from error
         else:
             self.command(['sudo','-n','apt-get','install','-y',*(['--reinstall'] if reinstall else []),*(['--no-install-recommends'] if native_only else []),file],timeout=600)
             if version == self.lock['version'] and mf.managed_layout(self.lock):

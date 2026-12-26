@@ -19,6 +19,8 @@ VIAddVersionKey "ProductVersion" "${MF_VERSION}"
 VIAddVersionKey "FileVersion" "${MF_VERSION}"
 VIAddVersionKey "FileDescription" "MarketForge Suite Setup"
 Var UserDataRoot
+Var CommandParameters
+Var DiagnosticFile
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TEXT "MarketForge Suite: Simulator, Inference und Python-Werkzeuge.$\r$\n$\r$\nDie Installation erfolgt fuer diesen Benutzer. Vorhandenes Python wird verwendet; eine eigene Python-Laufzeit ist nicht enthalten."
 !insertmacro MUI_PAGE_WELCOME
@@ -42,8 +44,14 @@ Var OldVersion
 Var OldExit
 Var RemoveOldFailed
 Section "-Preflight"
+  Push "preflight: program=$INSTDIR data=$UserDataRoot"
+  Call InstallDiagnostic
   Call ValidateDataRoot
+  Push "data root validated"
+  Call InstallDiagnostic
   Call PreflightPython
+  Push "Python preflight completed"
+  Call InstallDiagnostic
 SectionEnd
 Section "Simulator, Inference und SDK" Native
   SectionIn RO
@@ -293,6 +301,20 @@ Section /o "Andere installierte MarketForge-Versionen entfernen" RemoveOld
   ${EndIf}
 SectionEnd
 
+Function InstallDiagnostic
+  Exch $9
+  Push $8
+  ${If} $DiagnosticFile != ""
+    ClearErrors
+    FileOpen $8 "$DiagnosticFile" a
+    ${IfNot} ${Errors}
+      FileWrite $8 "$9$\r$\n"
+      FileClose $8
+    ${EndIf}
+  ${EndIf}
+  Pop $8
+  Pop $9
+FunctionEnd
 Function ValidateDataRoot
   ; Reject equal or nested roots in either direction before writing files.
   GetFullPathName $UserDataRoot "$UserDataRoot"
@@ -323,6 +345,8 @@ Function ValidateDataRoot
   ${Loop}
   Return
   invalid_data_root:
+    Push "invalid data root: program=$INSTDIR data=$UserDataRoot"
+    Call InstallDiagnostic
     SetErrorLevel 1
     MessageBox MB_OK|MB_ICONSTOP "Programm- und Datenverzeichnis muessen getrennt sein." /SD IDOK
     Abort
@@ -339,6 +363,8 @@ Function PreflightPython
     ${EndIf}
     ExecWait '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\preflight\python\python.ps1" -Mode Probe -Root "$PLUGINSDIR\preflight" $PythonOption $BootstrapOption' $0
     ${If} $0 != 0
+      Push "Python probe failed: exit=$0"
+      Call InstallDiagnostic
       SetErrorLevel 1
       MessageBox MB_OK|MB_ICONSTOP "Kein unterstuetztes Python verfuegbar. Installieren Sie Python 3.12-3.14 x64 oder aktivieren Sie die optionale Installation ueber winget. Es wurden noch keine MarketForge-Dateien installiert." /SD IDOK
       Abort
@@ -355,7 +381,12 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "MarketForge benoetigt Windows 10 oder neuer." /SD IDOK
     Abort
   ${EndIf}
-  StrCpy $UserDataRoot "$LOCALAPPDATA\MarketForge"
+  ReadEnvStr $DiagnosticFile "MARKETFORGE_INSTALL_DIAGNOSTIC"
+  ReadEnvStr $1 "LOCALAPPDATA"
+  ${If} $1 == ""
+    StrCpy $1 "$LOCALAPPDATA"
+  ${EndIf}
+  StrCpy $UserDataRoot "$1\MarketForge"
   ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MarketForge-${MF_VERSION}" "DataRoot"
   ${If} $1 != ""
     StrCpy $UserDataRoot $1
@@ -365,54 +396,54 @@ Function .onInit
     StrCpy $UserDataRoot $1
   ${EndIf}
   StrCpy $PythonOption ""
-  ${GetParameters} $0
+  ${GetParameters} $CommandParameters
   ClearErrors
-  ${GetOptions} $0 "/DATAROOT=" $1
+  ${GetOptions} $CommandParameters "/DATAROOT=" $1
   ${IfNot} ${Errors}
     StrCpy $UserDataRoot $1
   ${EndIf}
 !ifdef MF_EXAMPLE_DATA
   ; Exclusions are independent and also set the initial interactive selection.
   ClearErrors
-  ${GetOptions} $0 "/NOEXAMPLES" $1
+  ${GetOptions} $CommandParameters "/NOEXAMPLES" $1
   ${IfNot} ${Errors}
     !insertmacro UnselectSection ${ExampleExperts}
     !insertmacro UnselectSection ${ExampleIndicators}
     !insertmacro UnselectSection ${ExampleInferences}
   ${EndIf}
   ClearErrors
-  ${GetOptions} $0 "/NOEXPERTS" $1
+  ${GetOptions} $CommandParameters "/NOEXPERTS" $1
   ${IfNot} ${Errors}
     !insertmacro UnselectSection ${ExampleExperts}
   ${EndIf}
   ClearErrors
-  ${GetOptions} $0 "/NOINDICATORS" $1
+  ${GetOptions} $CommandParameters "/NOINDICATORS" $1
   ${IfNot} ${Errors}
     !insertmacro UnselectSection ${ExampleIndicators}
   ${EndIf}
   ClearErrors
-  ${GetOptions} $0 "/NOINFERENCES" $1
+  ${GetOptions} $CommandParameters "/NOINFERENCES" $1
   ${IfNot} ${Errors}
     !insertmacro UnselectSection ${ExampleInferences}
   ${EndIf}
 !endif
   ; Silent installs preserve existing versions unless explicitly requested.
   ClearErrors
-  ${GetOptions} $0 "/REMOVEOLD" $1
+  ${GetOptions} $CommandParameters "/REMOVEOLD" $1
   ${IfNot} ${Errors}
     !insertmacro SelectSection ${RemoveOld}
   ${EndIf}
 !ifdef MF_MANAGED_LAYOUT
   ; Silent native-only installation, independent of Python discovery.
   ClearErrors
-  ${GetOptions} $0 "/NOPYTHON" $1
+  ${GetOptions} $CommandParameters "/NOPYTHON" $1
   ${IfNot} ${Errors}
     !insertmacro UnselectSection ${PythonTools}
     !insertmacro UnselectSection ${BootstrapPython}
     !insertmacro UnselectSection ${PythonFull}
   ${EndIf}
 !endif
-  ${GetOptions} $0 "/PYTHON=" $1
+  ${GetOptions} $CommandParameters "/PYTHON=" $1
   ${If} $1 != ""
     StrCpy $PythonOption '-Python "$1"'
   ${EndIf}

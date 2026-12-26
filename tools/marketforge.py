@@ -86,7 +86,7 @@ def verify_managed_paths(root, user, output, family="lightgbm"):
         raise ValueError("Incorrect managed inference selection")
     for key, path in wanted.items():
         if not paths.get(key) or Path(paths[key]).resolve() != path.resolve():
-            raise ValueError("Incorrect managed runtime path: " + key)
+            raise ValueError(f"Incorrect managed runtime path: {key}; expected {path!s}, got {paths.get(key)!r}")
         # Bundled module paths are legacy lookup locations, not required directories.
         if key not in ("bundled_experts", "bundled_indicators") and not path.is_dir():
             raise ValueError("Missing runtime directory: " + str(path))
