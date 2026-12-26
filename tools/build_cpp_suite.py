@@ -20,6 +20,28 @@ sdk_spec = importlib.util.spec_from_file_location("sdk_release", ROOT / "tools/s
 sdk_release = importlib.util.module_from_spec(sdk_spec); sdk_spec.loader.exec_module(sdk_release)
 
 
+def verify_relocated_ea_paths(runtime, output, clean, smoke, windows, run):
+    """Use the real packaged EA outside bin/eas, with the installer's path contract."""
+    suffix = ".exe" if windows else ""
+    executable = runtime / "bin" / ("mt5sim-cpp" + suffix)
+    source = runtime / "bin/eas" / ("model_inference_ea.dll" if windows else "model_inference_ea.so")
+    # The first path reproduces RC23. The second includes characters outside
+    # the usual Western Windows ANSI code page. Do not normalize these names.
+    for label in ("User data ü", "User data 日本"):
+        user = output / "unicode-ea-probe" / label / "MarketForge"
+        module = user / "Experts" / source.name
+        module.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, module)
+        if mf.file_sha256(module) != mf.file_sha256(source):
+            raise ValueError(f"Relocated EA differs from runtime EA: {module}")
+        for family in mf.INFERENCE_FAMILIES:
+            selected = {**clean, "MARKETFORGE_HOME": str(user), "MARKETFORGE_INFERENCE_BACKEND": family}
+            print(f"Relocated EA check: backend={family}, module={module}", flush=True)
+            text = run([executable, "ea", "check", module], cwd=smoke, env=selected, capture=True, timeout=90)
+            if "EA OK" not in text or label not in text:
+                raise ValueError(f"Relocated EA check lost success or Unicode path: {family}: {text}")
+
+
 def backend_environment(base, native, variant, windows):
     env = base.copy()
     folders = [root / folder for root in (variant, native) for folder in ("bin", "lib", "lib64")]
@@ -616,6 +638,7 @@ def build():
                 run([runtime / "bin" / ("mt5sim-cpp" + exe_suffix), "ea", "check",
                      runtime / "bin/eas" / ("model_inference_ea.dll" if windows else "model_inference_ea.so")],
                     cwd=smoke, env=selected_env)
+            verify_relocated_ea_paths(runtime, output, clean, smoke, windows, run)
         infos = {}
         for family, path in staged.items():
             info = run([runtime / "bin" / ("mt5-inference-cli" + exe_suffix), "--library", path, "--info"],

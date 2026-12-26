@@ -25,6 +25,32 @@ fixture = load("cpp_integration_fixture")
 
 
 class CppWorkflowTests(unittest.TestCase):
+    def test_relocated_ea_paths_cover_every_backend_and_preserve_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for windows in (False, True):
+                with self.subTest(windows=windows):
+                    runtime = root / ("windows" if windows else "linux")
+                    source = runtime / "bin/eas" / ("model_inference_ea.dll" if windows else "model_inference_ea.so")
+                    source.parent.mkdir(parents=True)
+                    source.write_bytes(b"EA module")
+                    calls = []
+                    def run(command, **kwargs):
+                        module = command[-1]
+                        self.assertEqual(module.read_bytes(), source.read_bytes())
+                        self.assertEqual(command[1:3], ["ea", "check"])
+                        self.assertEqual(Path(kwargs["env"]["MARKETFORGE_HOME"]), module.parent.parent)
+                        self.assertTrue(kwargs["capture"])
+                        calls.append((module.parent.parent.parent.name, kwargs["env"]["MARKETFORGE_INFERENCE_BACKEND"]))
+                        return f"EA OK\nPath: {module}\n"
+                    driver.verify_relocated_ea_paths(runtime, runtime / "out", {}, root, windows, run)
+                    self.assertCountEqual(calls, [(label, family) for label in ("User data ü", "User data 日本")
+                                                  for family in driver.mf.INFERENCE_FAMILIES])
+                    self.assertEqual(source.read_bytes(), b"EA module")
+                    with self.assertRaisesRegex(ValueError, "lost success or Unicode path"):
+                        driver.verify_relocated_ea_paths(runtime, runtime / "out", {}, root, windows,
+                                                         lambda *args, **kwargs: "EA OK")
+
     def test_native_notices_independent_of_binary_closure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
