@@ -1,9 +1,9 @@
 """Noninteractive probe inside the exact installed MarketForge shell."""
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import site
 import sys
@@ -81,9 +81,13 @@ def probe(root,developer=False):
                 'Terminal Common did not select the bundled Dukascopy CLI')
         result['dukascopy']={'package':package,'node':str(expected_node),'cli':str(expected_cli),'private':True}
     if developer:
-        spec=importlib.util.spec_from_file_location('marketforge_developer_probe',root/'python/developer_probe.py')
-        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-        measured=module.probe()
+        # Execute the shipped source without importing it as a module.
+        # SourceFileLoader writes __pycache__ in a writable installation,
+        # which violates the exact recorded payload inventory and leaves
+        # files outside NSIS's uninstall inventory. run_path reads the .py
+        # directly and does not create bytecode for this helper.
+        namespace=runpy.run_path(str(root/'python/developer_probe.py'))
+        measured=namespace['probe']()
         result.update(msvc_ready=measured['msvc_ready'],compiler_probe=measured['compiler_probe'])
     return result
 

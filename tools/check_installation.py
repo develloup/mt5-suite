@@ -604,6 +604,11 @@ class Verification:
             if self.windows and mf.dukascopy_record(self.lock):
                 phase='upgrade' if 'upgrade' in self.evidence.get('payloads',{}) else 'fresh'
                 self.windows_python_doctor(root,cache,phase,target)
+            # Check the immutable program files immediately after exercising
+            # the Python tools. A later reinstall could mask modified files;
+            # uninstall must not hide runtime-generated program files either.
+            if mf.verify_installed_payload(root,self.windows)!=self.evidence['installer']['payload_sha256']:
+                raise ValueError('Installed payload inventory changed during Python qualification')
         self.checked['python']=True
         self.evidence['environment']={'path':str(target),'identity':identity,'entry_points':sorted(config['entry_points'])}
         snapshot=(marker,marker.read_bytes(),marker.stat().st_mtime_ns)

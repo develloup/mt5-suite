@@ -166,6 +166,25 @@ class LauncherTests(unittest.TestCase):
                 self.assertTrue(actual_node.is_absolute())
                 self.assertEqual(actual_node.resolve(strict=True),node_path.resolve(strict=True))
                 self.assertEqual(os.environ['MT5_ROOT'],str(development))
+                # Run the real developer probe without requiring MSVC on a
+                # test workstation. The compiler branch is tested separately.
+                # Importing its shipped helper must not add bytecode to the
+                # managed program directory, even when it is writable.
+                shutil.copy2(ROOT/'packaging/python/developer_probe.py',root/'python/developer_probe.py')
+                inventory=root/'installed-payload.json'
+                mf.write(inventory,mf.payload_inventory(root))
+                before=mf.verify_installed_payload(root)
+                probe_env=bootstrap.terminal_environment(root.resolve(),config,target,user)
+                developer=subprocess.run([scripts/('python.exe' if os.name=='nt' else 'python'),
+                    '-X','utf8','-I',root/'python/terminal_probe.py','--developer'],
+                    cwd=user,env=probe_env,text=True,encoding='utf-8',capture_output=True,timeout=120)
+                self.assertEqual(developer.returncode,0,developer.stderr)
+                measured=json.loads(developer.stdout)
+                self.assertTrue(measured['developer'])
+                self.assertFalse(measured['msvc_ready'])
+                self.assertFalse(measured['compiler_probe'])
+                self.assertEqual(mf.verify_installed_payload(root),before)
+                self.assertFalse((root/'python/__pycache__').exists())
                 with patch.object(bootstrap.subprocess,'call',return_value=0) as call:
                     bootstrap.terminal(root,config)
                     self.assertEqual(call.call_args.kwargs['cwd'],user)

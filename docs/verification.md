@@ -362,3 +362,13 @@ does not install a third full set of Python dependencies for the custom-root
 probe. The regular fresh/upgrade phases exercise real configured environments.
 The release controller requires these Windows doctor reports when the frozen
 Dukascopy graph is enabled.
+
+
+### Immutable installed Developer Terminal probe (P38h)
+
+The Developer Terminal probe executes the delivered helper source using
+`runpy.run_path`, not a bytecode-caching module loader. The program directory
+must remain identical to the packaged SHA-256 inventory after Python/terminal
+qualification and before any reinstall or uninstall. The regression executes
+the real shipped probe without MSVC and compares the entire fixture payload
+against its original inventory; the compiler test remains separate.
