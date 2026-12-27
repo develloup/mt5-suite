@@ -30,3 +30,9 @@ class WindowsUpgradeOptionTests(unittest.TestCase):
         self.assertNotIn('RMDir /r', section)
         self.assertNotIn('$UserDataRoot', section)
         self.assertNotIn('DeleteRegKey', section)
+
+    def test_registry_enumeration_checks_empty_name_before_increment(self):
+        section = SCRIPT.split('RemoveOld\n', 1)[1].split('SectionEnd', 1)[0]
+        self.assertRegex(section, r'EnumRegKey[^\n]*\n[\s\S]*?!insertmacro MarketForgeStopAtRegistryEnd \$OldKey\s+IntOp \$OldIndex')
+        shared = (Path(__file__).resolve().parents[1] / 'packaging/windows/installer-preflight.nsh').read_text()
+        self.assertIn('${If} ${Key} == ""\n    ${ExitDo}', shared)

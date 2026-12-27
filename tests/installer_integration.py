@@ -148,6 +148,45 @@ class InstallerTests(unittest.TestCase):
                         self.assertEqual(lines[-1],f'invalid data root: program={program_path} data={data_path}')
                     self.assertFalse(base.exists(),'Preflight created a program/data directory')
 
+    @unittest.skipUnless(sys.platform=='win32', 'Real NSIS execution requires Windows')
+    def test_nsis_registry_enumeration_terminates(self):
+        import uuid
+        import winreg
+        compiler=pack.nsis_compiler()
+        with tempfile.TemporaryDirectory(prefix='MarketForge registry probe ') as d:
+            root=Path(d)
+            shutil.copy2(ROOT/'packaging/windows/installer-preflight.nsh',root)
+            script=root/'nsis-registry-probe.nsi'
+            shutil.copy2(ROOT/'tests/fixtures/nsis-registry-probe.nsi',script)
+            result=subprocess.run([compiler,str(script)],cwd=root,capture_output=True,
+                                  text=True,encoding='utf-8',errors='replace',timeout=120)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            key='Software\\MarketForgeEnumerationTest-'+uuid.uuid4().hex
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER,key):
+                pass
+            try:
+                for names in ((),('MarketForge-current','Unrelated')):
+                    with self.subTest(names=names):
+                        for name in names:
+                            with winreg.CreateKey(winreg.HKEY_CURRENT_USER,key+'\\'+name):
+                                pass
+                        diagnostic=root/f'count-{len(names)}.log'
+                        env={**os.environ,'MF_TEST_REGISTRY_KEY':key,
+                             'MF_TEST_DIAGNOSTIC':str(diagnostic)}
+                        result=subprocess.run([str(root/'nsis-registry-probe.exe'),'/S'],
+                                              cwd=root,env=env,timeout=15)
+                        self.assertEqual(result.returncode,0)
+                        lines=diagnostic.read_text(encoding='utf-16-le').splitlines()
+                        self.assertEqual(lines[-1],f'completed: {len(names)}')
+                        self.assertCountEqual(lines[:-1],names)
+            finally:
+                for name in ('MarketForge-current','Unrelated'):
+                    try:
+                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER,key+'\\'+name)
+                    except FileNotFoundError:
+                        pass
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER,key)
+
     @unittest.skipUnless(sys.platform=='win32' or shutil.which('makensis') or shutil.which('makensis.exe'),'NSIS compiler required')
     def test_real_windows_installer_compiles_and_preserves_user_data(self):
         with tempfile.TemporaryDirectory(prefix='MarketForge ü space ') as d:

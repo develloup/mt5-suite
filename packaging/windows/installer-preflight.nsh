@@ -97,3 +97,11 @@ Function ValidateDataRoot
     MessageBox MB_OK|MB_ICONSTOP "Programm- und Datenverzeichnis muessen getrennt sein." /SD IDOK
     Abort
 FunctionEnd
+
+; Shared termination contract for registry enumeration and the executable probe.
+; An empty key name is normal EOF, regardless of the error flag.
+!macro MarketForgeStopAtRegistryEnd Key
+  ${If} ${Key} == ""
+    ${ExitDo}
+  ${EndIf}
+!macroend

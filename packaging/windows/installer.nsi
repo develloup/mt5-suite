@@ -232,6 +232,8 @@ Section "Python-Werkzeuge einrichten (Internet erforderlich)" PythonTools
     Abort
   ${EndIf}
 SectionEnd
+!include "installer-preflight.nsh"
+
 Section /o "Andere installierte MarketForge-Versionen entfernen" RemoveOld
   ; Run only after all selected installation/setup sections have succeeded.
   ; Enumerate per-user registrations, never arbitrary directories.
@@ -240,9 +242,12 @@ Section /o "Andere installierte MarketForge-Versionen entfernen" RemoveOld
   ${Do}
     ClearErrors
     EnumRegKey $OldKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall" $OldIndex
+    ; EnumRegKey returns an empty name at normal exhaustion, without Errors.
     ${If} ${Errors}
+      StrCpy $RemoveOldFailed 1
       ${ExitDo}
     ${EndIf}
+    !insertmacro MarketForgeStopAtRegistryEnd $OldKey
     IntOp $OldIndex $OldIndex + 1
     StrCpy $0 $OldKey 12
     ${If} $0 != "MarketForge-"
@@ -273,6 +278,8 @@ Section /o "Andere installierte MarketForge-Versionen entfernen" RemoveOld
       StrCpy $RemoveOldFailed 1
       ${Continue}
     ${EndIf}
+    Push "remove old: version=$OldVersion root=$OldRoot"
+    Call InstallDiagnostic
     DetailPrint "Entferne MarketForge $OldVersion: $OldRoot"
     ; _?= runs the registered NSIS uninstaller synchronously in place.
     SetOutPath "$INSTDIR"
@@ -294,6 +301,8 @@ Section /o "Andere installierte MarketForge-Versionen entfernen" RemoveOld
     ; Deleting a registry key shifts enumeration indices.
     StrCpy $OldIndex 0
   ${Loop}
+  Push "remove old enumeration completed: failed=$RemoveOldFailed"
+  Call InstallDiagnostic
   ${If} $RemoveOldFailed == 1
     DetailPrint "Nicht alle alten Versionen konnten entfernt werden. Neue Installation bleibt erhalten."
     MessageBox MB_OK|MB_ICONEXCLAMATION "Nicht alle alten Versionen konnten entfernt werden. Die neue Installation bleibt erhalten." /SD IDOK
@@ -301,7 +310,6 @@ Section /o "Andere installierte MarketForge-Versionen entfernen" RemoveOld
   ${EndIf}
 SectionEnd
 
-!include "installer-preflight.nsh"
 Function PreflightPython
   ${If} ${SectionIsSelected} ${PythonTools}
     InitPluginsDir
