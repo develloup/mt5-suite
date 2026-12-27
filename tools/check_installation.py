@@ -20,6 +20,7 @@ sys.path.insert(0,str(ROOT/'tools'))
 import marketforge as mf
 from cpp_integration_fixture import generate
 import qt_runtime as qt
+from windows_shortcut import verify_shortcut
 
 REQUIRED=('fresh_install','native','python','reinstall','uninstall','data_preserved')
 
@@ -374,11 +375,6 @@ class Verification:
                     raise ValueError('Incorrect Desktop state: '+name)
         if present and managed:
             # Simulator shortcuts directly target the native GUI, not a shell.
-            ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-            script=("$s=New-Object -ComObject WScript.Shell;"
-                    "$l=$s.CreateShortcut($env:MF_SHORTCUT);"
-                    "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
-                    "@{target=$l.TargetPath;arguments=$l.Arguments;icon=$l.IconLocation;working_directory=$l.WorkingDirectory}|ConvertTo-Json -Compress")
             targets=[('Simulator',root/'bin/mt5sim-gui.exe'),
                      ('MarketForge Terminal',root/'bin/marketforge-terminal.cmd')]
             if version==self.lock['version']:
@@ -390,20 +386,10 @@ class Verification:
                 desktop_names={'MarketForge Terminal':'Terminal','MarketForge Developer Terminal':'Developer Terminal'}
                 shortcuts.extend((windows_programs(True)/('MarketForge '+version+' '+desktop_names.get(name,name)+'.lnk'),name,target) for name,target in targets)
             for shortcut,name,target in shortcuts:
-                values=json.loads(self.command([ps,'-NoProfile','-NonInteractive','-Command',script],
-                                     env={**self.env,'MF_SHORTCUT':str(shortcut)},timeout=30))
-                if Path(values['target']).resolve()!=target.resolve() or values['arguments']:
-                    raise ValueError('Wrong shortcut target or arguments: '+str(shortcut))
-                if name=='Simulator' and version==self.lock['version']:
-                    if (not values.get('working_directory')
-                            or Path(values['working_directory']).resolve()!=target.parent.resolve()):
-                        raise ValueError('Wrong Simulator shortcut working directory: '+str(shortcut))
-                if name=='Data Manager' and version==self.lock['version']:
-                    expected_icon=root/'share/icons/marketforge-data-manager.ico'
-                    location,separator,index=values.get('icon','').rpartition(',')
-                    if (not expected_icon.is_file() or not separator or index.strip()!='0'
-                            or Path(location.strip().strip('"')).resolve()!=expected_icon.resolve()):
-                        raise ValueError('Wrong Data Manager Start Menu icon')
+                current=version==self.lock['version']
+                verify_shortcut(shortcut,target,
+                                working_directory=target.parent if current and name=='Simulator' else None,
+                                icon=root/'share/icons/marketforge-data-manager.ico' if current and name=='Data Manager' else None)
 
     def windows_distribution(self,root,user,examples=("Experts","Indicators","Inferences")):
         """Inspect the actual installed SDK and optional source payload."""

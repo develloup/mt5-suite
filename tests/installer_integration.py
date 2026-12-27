@@ -97,6 +97,32 @@ class InstallerTests(unittest.TestCase):
             self.assertTrue(mf.read(root/'package/summary.json')['success'])
 
     @unittest.skipUnless(sys.platform=='win32', 'Real NSIS execution requires Windows')
+    def test_nsis_created_shortcuts_are_read_without_shell(self):
+        # Exercise NSIS's actual Shell Link serialization, not only synthetic
+        # byte structures. No shell is invoked by the verification helper.
+        from windows_shortcut import verify_shortcut
+        compiler=pack.nsis_compiler()
+        with tempfile.TemporaryDirectory(prefix='MarketForge shortcut probe ü ') as d:
+            root=Path(d)
+            binary=root/'installed/bin';binary.mkdir(parents=True)
+            for name in ('mt5sim-gui.exe','marketforge-data-manager-gui.exe'):
+                shutil.copy2(sys.executable,binary/name)
+            (binary/'marketforge-terminal.cmd').write_text('@echo off\nexit /b 0\n',encoding='ascii')
+            icon=root/'installed/share/icons/marketforge-data-manager.ico'
+            icon.parent.mkdir(parents=True)
+            shutil.copy2(ROOT/'packaging/windows/marketforge-data-manager.ico',icon)
+            script=root/'nsis-shortcut-probe.nsi'
+            shutil.copy2(ROOT/'tests/fixtures/nsis-shortcut-probe.nsi',script)
+            result=subprocess.run([compiler,str(script)],cwd=root,capture_output=True,
+                                  text=True,encoding='utf-8',errors='replace',timeout=120)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            result=subprocess.run([str(root/'nsis-shortcut-probe.exe'),'/S'],cwd=root,timeout=60)
+            self.assertEqual(result.returncode,0)
+            verify_shortcut(root/'Simulator.lnk',binary/'mt5sim-gui.exe',working_directory=binary)
+            verify_shortcut(root/'Terminal.lnk',binary/'marketforge-terminal.cmd')
+            verify_shortcut(root/'Data Manager.lnk',binary/'marketforge-data-manager-gui.exe',icon=icon)
+
+    @unittest.skipUnless(sys.platform=='win32', 'Real NSIS execution requires Windows')
     def test_nsis_path_validation_executes_before_release_builds(self):
         # Compile and execute the same functions used by the delivered installer.
         # No Python setup, native build, registry entry, shortcut or data directory.
