@@ -2,6 +2,12 @@ name: Diagnose Windows Installation
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Native installation or upgrade with REMOVEOLD
+        type: choice
+        options: [native, upgrade]
+        default: native
+        required: true
       release_id:
         description: Existing release ID (read only)
         required: true
@@ -47,11 +53,25 @@ jobs:
       - name: Retrieve the existing draft installer (GET only)
         env:
           GH_TOKEN: ${{ github.token }}
+          MF_DIAGNOSTIC_MODE: ${{ inputs.mode }}
           MF_RUNNER: ${{ inputs.windows_runner }}
           MF_RELEASE_ID: ${{ inputs.release_id }}
           MF_VERSION: ${{ inputs.version }}
           MF_COMMIT: ${{ inputs.suite_commit }}
           MF_LOCK_ASSET_DIGEST: ${{ inputs.lock_asset_digest }}
-        run: python -X utf8 -I tools/diagnose_windows_installation.py
+        run: |
+          python -X utf8 -I tools/diagnose_windows_installation.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:MF_DIAGNOSTIC_MODE -eq 'upgrade') {
+            $lock = Get-Content -Raw .marketforge/lock.json | ConvertFrom-Json
+            $old = $lock.verification.upgrade_from
+            if (-not $old) { throw 'The frozen lock does not specify a previous release' }
+            gh release download $old --repo $env:GITHUB_REPOSITORY --pattern ("marketforge-{0}-windows-x64-setup.exe" -f $old) --dir installer-input/previous-release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Diagnose the exact installer without release credentials
+        if: inputs.mode == 'native'
         run: python -X utf8 -I tools/check_installation.py --execute --diagnose-native --installers installer-input --output installation-validation
+      - name: Diagnose the exact upgrade and REMOVEOLD without release credentials
+        if: inputs.mode == 'upgrade'
+        run: python -X utf8 -I tools/check_installation.py --execute --diagnose-upgrade --installers installer-input --output installation-validation

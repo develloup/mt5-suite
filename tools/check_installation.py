@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import stat
 import sys
+import time
 import traceback
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -190,18 +191,100 @@ class Verification:
             return mf.linux_payload_root(self.lock)
         return Path('/opt/marketforge')
 
+    def nsis_log_tail(self,diagnostic):
+        try:return diagnostic.read_text(encoding='utf-16-le',errors='replace')[-8000:]
+        except FileNotFoundError:return 'No NSIS diagnostic written'
+        except OSError as error:return f'Unable to read NSIS diagnostic: {error}'
+
+    def upgrade_snapshot(self,pid,diagnostic,elapsed):
+        mf.console_print(f'[REMOVEOLD] elapsed={elapsed:.0f}s installer PID={pid}')
+        mf.console_print('NSIS diagnostic:\n'+self.nsis_log_tail(diagnostic))
+        for version in (self.evidence['upgrade_from'],self.lock['version']):
+            root=self.root(version)
+            mf.console_print(f'[REMOVEOLD] version={version} executable={(root/"bin/mt5sim-cpp.exe").exists()} uninstaller={(root/"Uninstall.exe").exists()}')
+            import winreg
+            key=f'Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MarketForge-{version}'
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key,0,winreg.KEY_READ|winreg.KEY_WOW64_64KEY) as handle:
+                    location,_=winreg.QueryValueEx(handle,'InstallLocation')
+                mf.console_print(f'[REMOVEOLD] registered {version}: {location}')
+            except FileNotFoundError:mf.console_print(f'[REMOVEOLD] no registration for {version}')
+            except OSError as error:mf.console_print(f'[REMOVEOLD] registry lookup failed: {error}')
+        # Snapshot only this installer's process tree, before terminating it.
+        ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+        script=(
+            '[Console]::OutputEncoding=[Text.Encoding]::UTF8; '
+            f'$root={int(pid)}; $all=@(Get-CimInstance Win32_Process -ErrorAction Stop); '
+            '$ids=@($root); do { $count=$ids.Count; '
+            '$ids=@($ids + @($all | Where-Object { $_.ParentProcessId -in $ids } | '
+            'ForEach-Object { $_.ProcessId }) | Select-Object -Unique) } while ($ids.Count -gt $count); '
+            '$all | Where-Object { $_.ProcessId -in $ids } | ForEach-Object { '
+            '$p=Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; '
+            '[pscustomobject]@{PID=$_.ProcessId; Parent=$_.ParentProcessId; Name=$_.Name; '
+            'CommandLine=$_.CommandLine; CPU=$p.CPU; Window=$p.MainWindowTitle; Responding=$p.Responding} } '
+            '| ConvertTo-Json -Depth 3'
+        )
+        result=subprocess.run([ps,'-NoProfile','-NonInteractive','-Command',script],
+                              capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=15)
+        mf.console_print('Installer process tree:\n'+(result.stdout.strip() or '(no running descendants)'))
+        if result.stderr:mf.console_print(result.stderr.strip())
+
+    def monitored_removeold(self,command,env,diagnostic,timeout=420):
+        # A regular file avoids waiting forever on pipes inherited by a child
+        # of an installer that has already exited. Inspect the active tree.
+        log=self.output/'removeold-output.log'
+        mf.console_print('[REMOVEOLD] starting '+command)
+        try:
+            with log.open('wb') as stream:
+                process=subprocess.Popen(command,cwd=self.output,env=env,stdout=stream,stderr=subprocess.STDOUT)
+                started=time.monotonic()
+                try:
+                    while True:
+                        remaining=timeout-(time.monotonic()-started)
+                        if remaining <= 0:
+                            raise subprocess.TimeoutExpired(command,timeout)
+                        try:
+                            code=process.wait(timeout=min(30,remaining))
+                            break
+                        except subprocess.TimeoutExpired:
+                            try:self.upgrade_snapshot(process.pid,diagnostic,time.monotonic()-started)
+                            except Exception as error:mf.console_print(f'Upgrade snapshot failed: {error}')
+                except BaseException:
+                    if process.poll() is None:
+                        # Only this installer PID and its descendants on this disposable runner.
+                        try:
+                            result=subprocess.run(['taskkill','/PID',str(process.pid),'/T','/F'],
+                                                  capture_output=True,text=True,errors='replace',timeout=20)
+                            mf.console_print(result.stdout+result.stderr)
+                        except Exception as error:mf.console_print(f'Process-tree termination failed: {error}')
+                        try:
+                            if process.poll() is None:process.kill()
+                            process.wait(timeout=15)
+                        except Exception as error:mf.console_print(f'Installer termination failed: {error}')
+                    raise
+        finally:
+            try:
+                if log.exists():mf.console_print('REMOVEOLD stdout/stderr:\n'+log.read_bytes()[-8000:].decode('utf-8',errors='replace'))
+                mf.console_print('NSIS diagnostic:\n'+self.nsis_log_tail(diagnostic))
+            except Exception as error:mf.console_print(f'Unable to read installer logs: {error}')
+        if code:raise RuntimeError(f'REMOVEOLD installer failed ({code}, 0x{code & 0xffffffff:08X})')
+        mf.console_print('[REMOVEOLD] installer exited successfully; checking registration and preserved data')
+
     def install(self,file,version,native_only=False,extra=()):
         root=self.root(version);reinstall=version in self.pending;self.pending[version]=root
         if self.windows:
             options=['/S','/NOPYTHON'] if native_only else ['/S','/PYTHON='+sys.executable]
             self.install_attempt+=1
             diagnostic=self.output/f'nsis-install-{self.install_attempt:03d}.log'
+            command=nsis_command(file,[*options,*extra],root)
+            env={**self.env,'MARKETFORGE_INSTALL_DIAGNOSTIC':str(diagnostic)}
+            mf.console_print(f'Install {version}: {", ".join(options+list(extra))}')
             try:
-                self.command(nsis_command(file,[*options,*extra],root),timeout=1200,
-                             env={**self.env,'MARKETFORGE_INSTALL_DIAGNOSTIC':str(diagnostic)})
-            except RuntimeError as error:
-                detail=diagnostic.read_text(encoding='utf-16-le',errors='replace') if diagnostic.exists() else 'No NSIS diagnostic written'
-                raise RuntimeError(f'{error}\nNSIS diagnostic:\n{detail[-8000:]}') from error
+                if '/REMOVEOLD' in extra and self.evidence.get('diagnostic_mode')=='upgrade':
+                    self.monitored_removeold(command,env,diagnostic)
+                else:self.command(command,timeout=1200,env=env)
+            except (RuntimeError,subprocess.TimeoutExpired) as error:
+                raise RuntimeError(f'{error}\nNSIS diagnostic:\n{self.nsis_log_tail(diagnostic)}') from error
         else:
             self.command(['sudo','-n','apt-get','install','-y',*(['--reinstall'] if reinstall else []),*(['--no-install-recommends'] if native_only else []),file],timeout=600)
             if version == self.lock['version'] and mf.managed_layout(self.lock):
@@ -653,6 +736,17 @@ class Verification:
         _,root=self.fresh_install()
         self.native(root)
 
+    def execute_upgrade_diagnostics(self):
+        if not self.windows:raise ValueError('Upgrade diagnostics require Windows')
+        version=self.lock['version'];old=self.evidence['upgrade_from']
+        if not old:raise ValueError('Upgrade diagnostics require a previous release')
+        file,identity=mf.verify_installer_artifact(self.lock,self.installers,'windows')
+        self.evidence['installer']=identity
+        previous=installer_file(self.installers/'previous-release',old,True)
+        if self.root(version).exists() or self.root(old).exists():
+            raise ValueError('Upgrade diagnostics require fresh application directories')
+        self.verify_upgrade(file,version,previous=previous)
+
     def execute(self):
         version=self.lock['version'];file,root=self.fresh_install()
         self.native(root);snapshot=self.python(root)
@@ -698,13 +792,18 @@ class Verification:
                     raise ValueError('User module changed during reinstall/uninstall: '+label)
             self.checked['example_selection']=True
 
+        self.verify_upgrade(file,version)
+
+    def verify_upgrade(self,file,version,previous=None):
         old=self.evidence['upgrade_from']
         if old:
-            folder=self.output/'previous';folder.mkdir()
-            pattern=f'marketforge-{old}-windows-x64-setup.exe' if self.windows else f'marketforge-suite_{old[1:]}_amd64.deb'
-            self.command(['gh','release','download',old,'--repo',os.environ['GITHUB_REPOSITORY'],'--pattern',pattern,'--dir',folder])
+            folder=self.output/'previous'
+            if previous is None:
+                folder.mkdir()
+                pattern=f'marketforge-{old}-windows-x64-setup.exe' if self.windows else f'marketforge-suite_{old[1:]}_amd64.deb'
+                self.command(['gh','release','download',old,'--repo',os.environ['GITHUB_REPOSITORY'],'--pattern',pattern,'--dir',folder])
+                previous=installer_file(folder,old,self.windows)
             if mf.managed_layout(self.lock):self.upgrade_profile()
-            previous=installer_file(folder,old,self.windows)
             self.evidence['previous_installer']={'file':previous.name,'sha256':mf.file_sha256(previous)}
             old_root=self.install(previous,old)
             if mf.managed_layout(self.lock):self.preserve_legacy(old_root,old)
@@ -739,9 +838,11 @@ def main():
     parser.add_argument('--lock',type=Path,default=ROOT/'.marketforge/lock.json')
     parser.add_argument('--installers',type=Path,required=True);parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--execute',action='store_true')
-    parser.add_argument('--diagnose-native',action='store_true',help='Run only Windows fresh installation and native checks; never produce successful release evidence')
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--diagnose-native',action='store_true',help='Run only Windows fresh installation and native checks; never produce successful release evidence')
+    modes.add_argument('--diagnose-upgrade',action='store_true',help='Run only the existing Windows upgrade and REMOVEOLD; never produce successful release evidence')
     args=parser.parse_args();lock=mf.validate(mf.read(args.lock),locked=True)
-    if args.diagnose_native and (not args.execute or sys.platform!='win32'):parser.error('--diagnose-native requires --execute on Windows')
+    if (args.diagnose_native or args.diagnose_upgrade) and (not args.execute or sys.platform!='win32'):parser.error('diagnostics require --execute on Windows')
     if not args.execute:
         print(json.dumps({'version':lock['version'],'runner':lock['build']['windows_runner' if sys.platform=='win32' else 'linux_runner'],
                           'checks':REQUIRED+(("native_only_gui","terminal","default_user_root","development_isolation","payload_integrity","desktop_gui","inference_selection","upgrade_data_preserved") if mf.managed_layout(lock) else ()),'upgrade_from':lock.get('verification',{}).get('upgrade_from'),'execute':False},indent=2));return
@@ -753,10 +854,12 @@ def main():
     if output.exists():raise ValueError('Use a NEW verification output directory')
     output.mkdir(parents=True);verification=Verification(lock,args.installers.resolve(),output);success=False
     try:
-        if args.diagnose_native:
+        if args.diagnose_native or args.diagnose_upgrade:
             verification.evidence['diagnostics_only']=True
-            verification.execute_native_diagnostics()
-            print("Native diagnostics completed; no release qualification evidence is produced",flush=True)
+            verification.evidence['diagnostic_mode']='upgrade' if args.diagnose_upgrade else 'native'
+            if args.diagnose_upgrade:verification.execute_upgrade_diagnostics()
+            else:verification.execute_native_diagnostics()
+            print("Diagnostics completed; no release qualification evidence is produced",flush=True)
         else:verification.execute();success=True
     except BaseException:
         verification.evidence['error']=traceback.format_exc();raise

@@ -158,6 +158,9 @@ class RunnerAndInstallationTests(unittest.TestCase):
         self.assertIn('contents: write',workflow) # draft visibility
         self.assertEqual(workflow.count('GH_TOKEN:'),1)
         self.assertIn('--execute --diagnose-native',workflow)
+        self.assertIn('--execute --diagnose-upgrade',workflow)
+        self.assertIn('gh release download',workflow)
+        self.assertNotIn('release_assembly.py publish',workflow)
         self.assertIn('tools/diagnose_windows_installation.py',workflow)
         source=(ROOT/'tools/diagnose_windows_installation.py').read_text()
         self.assertIn('get_lock(store,lock_path,',source)
@@ -165,21 +168,74 @@ class RunnerAndInstallationTests(unittest.TestCase):
         self.assertNotIn('subprocess',source)
         self.assertNotIn('publish(',source)
 
+    def test_upgrade_diagnostics_uses_existing_installers_and_only_upgrade(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);verification=object.__new__(check.Verification)
+            verification.windows=True;verification.output=root/'output';verification.installers=root/'input'
+            verification.lock={'version':'v1.1.0-rc24'};verification.evidence={'upgrade_from':'v1.0.0'}
+            old=verification.installers/'previous-release'/mf.installer_name('v1.0.0','windows')
+            old.parent.mkdir(parents=True);old.write_bytes(b'old installer')
+            current=verification.installers/mf.installer_name('v1.1.0-rc24','windows')
+            identity={'sha256':'locked bytes'}
+            with patch.object(mf,'verify_installer_artifact',return_value=(current,identity)), \
+                 patch.object(verification,'verify_upgrade') as upgrade, \
+                 patch.object(verification,'fresh_install') as fresh:
+                verification.execute_upgrade_diagnostics()
+                upgrade.assert_called_once_with(current,'v1.1.0-rc24',previous=old.resolve())
+                fresh.assert_not_called()
+            self.assertEqual(verification.evidence['installer'],identity)
+
+    def test_removeold_monitor_logs_process_before_bounded_termination(self):
+        with tempfile.TemporaryDirectory() as d:
+            verification=object.__new__(check.Verification);verification.output=Path(d)
+            diagnostic=Path(d)/'nsis.log';diagnostic.write_text('preflight complete',encoding='utf-16-le')
+            command='installer.exe /S /REMOVEOLD /D=C:/example'
+            process=unittest.mock.Mock(pid=1234)
+            process.wait.side_effect=[subprocess.TimeoutExpired(command,1),0]
+            process.poll.side_effect=[None,0]
+            killed=subprocess.CompletedProcess(['taskkill'],0,stdout='terminated',stderr='')
+            with patch.object(check.subprocess,'Popen',return_value=process) as launch, \
+                 patch.object(check.subprocess,'run',return_value=killed) as run, \
+                 patch.object(check.time,'monotonic',side_effect=[0,0,2,2]), \
+                 patch.object(verification,'upgrade_snapshot') as snapshot, \
+                 patch.object(mf,'console_print') as log:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    verification.monitored_removeold(command,{},diagnostic,timeout=1)
+            self.assertEqual(launch.call_args.args[0],command)
+            self.assertNotEqual(launch.call_args.kwargs['stdout'],subprocess.PIPE)
+            snapshot.assert_called_once_with(1234,diagnostic,2)
+            self.assertEqual(run.call_args.args[0],['taskkill','/PID','1234','/T','/F'])
+            self.assertIn('preflight complete',' '.join(str(c) for c in log.call_args_list))
+
+    def test_nsis_timeout_retains_diagnostic_instead_of_masking_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            verification=object.__new__(check.Verification);verification.output=Path(d)
+            verification.windows=True;verification.pending={};verification.env={};verification.evidence={}
+            verification.install_attempt=0
+            diagnostic=Path(d)/'nsis-install-001.log'
+            diagnostic.write_text('Python preflight completed',encoding='utf-16-le')
+            with patch.object(verification,'command',side_effect=subprocess.TimeoutExpired('installer',1200)):
+                with self.assertRaisesRegex(RuntimeError,'(?s)timed out.*Python preflight completed'):
+                    verification.install(Path(d)/'installer.exe','v1.1.0-rc24',extra=('/REMOVEOLD',))
+
     @unittest.skipUnless(sys.platform=='win32','Windows-only installer diagnostic mode')
     def test_diagnostic_success_cannot_be_published_as_qualification(self):
         class Diagnostic(check.Verification):
             def execute_native_diagnostics(self):pass
-        with tempfile.TemporaryDirectory() as d:
-            path=Path(d);lock=self.lock();lock['build']['tool_python']=f'{sys.version_info.major}.{sys.version_info.minor}'
-            mf.write(path/'lock.json',lock)
-            args=['check_installation','--lock',str(path/'lock.json'),'--installers',str(path/'in'),
-                  '--output',str(path/'out'),'--execute','--diagnose-native']
-            with patch.object(check,'Verification',Diagnostic),patch.object(sys,'argv',args), \
-                 patch.dict(os.environ,{'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted'}):
-                check.main()
-            report=mf.read(path/'out/installation.json')
-            self.assertTrue(report['diagnostics_only']);self.assertFalse(report['success'])
-            self.assertFalse(mf.read(path/'out/summary.json')['success'])
+            def execute_upgrade_diagnostics(self):pass
+        for mode in ('--diagnose-native','--diagnose-upgrade'):
+            with tempfile.TemporaryDirectory() as d:
+                path=Path(d);lock=self.lock();lock['build']['tool_python']=f'{sys.version_info.major}.{sys.version_info.minor}'
+                mf.write(path/'lock.json',lock)
+                args=['check_installation','--lock',str(path/'lock.json'),'--installers',str(path/'in'),
+                      '--output',str(path/'out'),'--execute',mode]
+                with patch.object(check,'Verification',Diagnostic),patch.object(sys,'argv',args), \
+                     patch.dict(os.environ,{'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted'}):
+                    check.main()
+                report=mf.read(path/'out/installation.json')
+                self.assertTrue(report['diagnostics_only']);self.assertFalse(report['success'])
+                self.assertFalse(mf.read(path/'out/summary.json')['success'])
+
 
     def test_missing_installer_and_wrong_version_fail_before_success(self):
         with tempfile.TemporaryDirectory() as d:
