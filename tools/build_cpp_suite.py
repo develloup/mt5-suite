@@ -36,7 +36,7 @@ def verify_relocated_ea_paths(runtime, output, clean, smoke, windows, run):
             raise ValueError(f"Relocated EA differs from runtime EA: {module}")
         for family in mf.INFERENCE_FAMILIES:
             selected = {**clean, "MARKETFORGE_HOME": str(user), "MARKETFORGE_INFERENCE_BACKEND": family}
-            print(f"Relocated EA check: backend={family}, module={module}", flush=True)
+            mf.console_print(f"Relocated EA check: backend={family}, module={module}")
             text = run([executable, "ea", "check", module], cwd=smoke, env=selected, capture=True, timeout=90)
             if "EA OK" not in text or label not in text:
                 raise ValueError(f"Relocated EA check lost success or Unicode path: {family}: {text}")
@@ -75,7 +75,7 @@ def stage_native_notices(runtime, sdk_root, family):
         found.append(relative.as_posix())
     if not found:
         raise ValueError(f"Missing redistribution notices for {family}: {sdk_root}")
-    print(f"Redistribution notices for {family}: {', '.join(found)}", flush=True)
+    mf.console_print(f"Redistribution notices for {family}: {', '.join(found)}")
 
 
 def stage_inference(runtime, native, variant, family, windows, run, extra_search=()):
@@ -355,7 +355,7 @@ def build():
                     probe = reports / "sdk-preflight" / row["log"]
                     diagnostics = probe.read_text(encoding="utf-8")
                     if diagnostics:
-                        print(f"--- {row['case']} ({probe.name}) ---\n{diagnostics}", flush=True)
+                        mf.console_print(f"--- {row['case']} ({probe.name}) ---\n{diagnostics}")
             tail = "\n".join(log.read_text(encoding="utf-8").splitlines()[-45:])
             raise RuntimeError(f"Command failed ({result.returncode}); {log}\n{tail}")
         return result.stdout.strip() if capture else None
@@ -394,7 +394,7 @@ def build():
         if not all(pair):
             raise ValueError(f"Production compiler pair unavailable: {pair}")
         environment.update(CC=pair[0], CXX=pair[1])
-        print(f"Production compiler pair: {pair}", flush=True)
+        mf.console_print(f"Production compiler pair: {pair}")
         resolved = {"suite": value, "resolved_commits": {}}
         for name, source in {**sources, "vcpkg": vcpkg, "lightgbm": lightgbm}.items():
             sha = run(["git", "rev-parse", "HEAD"], cwd=source, capture=True)

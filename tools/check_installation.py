@@ -367,7 +367,7 @@ class Verification:
 
     def native_ea_check(self,root,module,family,inference,selected):
         executable=root/'bin'/('mt5sim-cpp.exe' if self.windows else 'mt5sim-cpp')
-        print(f'Native EA check: backend={family}, module={module}',flush=True)
+        mf.console_print(f'Native EA check: backend={family}, module={module}')
         try:
             self.command([executable,'ea','check',module],env=selected)
         except Exception as error:
@@ -375,12 +375,12 @@ class Verification:
                 # Diagnostic variants must not turn a failed production invocation
                 # into a successful qualification or obscure the original error.
                 try:self.diagnose_ea_failure(executable,module,family,inference,selected)
-                except Exception as diagnostic:print(f'EA diagnostics failed: {diagnostic}',flush=True)
+                except Exception as diagnostic:mf.console_print(f'EA diagnostics failed: {diagnostic}')
             raise RuntimeError(f'Installed EA check failed for backend={family}: {error}') from error
 
     def diagnose_ea_failure(self,executable,module,family,inference,selected):
-        print(f'EA failure diagnostics: backend={family}, module_sha256={mf.file_sha256(module)}',flush=True)
-        print(f'Selected inference DLL: {inference}',flush=True)
+        mf.console_print(f'EA failure diagnostics: backend={family}, module_sha256={mf.file_sha256(module)}')
+        mf.console_print(f'Selected inference DLL: {inference}')
         # Read Windows crash reports before launching further probes. This is
         # best-effort: WER can be disabled or report asynchronously.
         ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
@@ -391,8 +391,8 @@ class Verification:
                 "Select-Object -First 4 TimeCreated,Id,Message | Format-List | Out-String -Width 200")
         try:
             events=self.command([ps,'-NoProfile','-NonInteractive','-Command',script],timeout=30)
-            print('Windows Application events:\n'+(events.strip() or '(no matching event)'),flush=True)
-        except Exception as error:print(f'Windows Application events unavailable: {error}',flush=True)
+            mf.console_print('Windows Application events:\n'+(events.strip() or '(no matching event)'))
+        except Exception as error:mf.console_print(f'Windows Application events unavailable: {error}')
         base=self.output/'ea-diagnostics'
         copies=[]
         for name in ('User data u','User data ü'):
@@ -409,11 +409,11 @@ class Verification:
             ('backend directory on PATH',module,[],mf.inference_environment(selected,inference,True)),
         ]
         for label,path,args,env in cases:
-            print(f'EA diagnostic {family}: {label}',flush=True)
+            mf.console_print(f'EA diagnostic {family}: {label}')
             try:
                 output=self.command([executable,'ea','check',path,*args],env=env,timeout=90)
-                print(f'EA diagnostic PASS: {label}\n{output.strip()}',flush=True)
-            except Exception as error:print(f'EA diagnostic FAIL: {label}: {error}',flush=True)
+                mf.console_print(f'EA diagnostic PASS: {label}\n{output.strip()}')
+            except Exception as error:mf.console_print(f'EA diagnostic FAIL: {label}: {error}')
 
     def native(self,root):
         suffix='.exe' if self.windows else '';binary=root/'bin';library=root/('bin' if self.windows else 'lib')

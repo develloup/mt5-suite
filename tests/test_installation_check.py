@@ -1,5 +1,7 @@
 from dsl_release_fixture import write_dsl_zip, write_dsl_attestation
 import importlib.util
+import io
+from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
@@ -109,32 +111,38 @@ class RunnerAndInstallationTests(unittest.TestCase):
 
     def test_native_ea_failure_reports_backend_and_is_not_masked_by_diagnostics(self):
         verification=object.__new__(check.Verification);verification.windows=True
-        root=Path('program');module=Path('user/Experts/model_inference_ea.dll')
+        root=Path('program');module=Path('User data 日本/Experts/model_inference_ea.dll')
         inference=root/'Libraries/Inference/pytorch/mt5_inference.dll'
         env={'MARKETFORGE_INFERENCE_BACKEND':'pytorch'}
-        with patch.object(verification,'command',side_effect=RuntimeError('0xC0000409')) as run, \
-             patch.object(verification,'diagnose_ea_failure') as diagnose:
-            with self.assertRaisesRegex(RuntimeError,'backend=pytorch.*0xC0000409'):
-                verification.native_ea_check(root,module,'pytorch',inference,env)
-            run.assert_called_once_with([root/'bin/mt5sim-cpp.exe','ea','check',module],env=env)
-            diagnose.assert_called_once_with(root/'bin/mt5sim-cpp.exe',module,'pytorch',inference,env)
-        with patch.object(verification,'command',side_effect=RuntimeError('original failure')), \
-             patch.object(verification,'diagnose_ea_failure',side_effect=ValueError('diagnostic failure')):
-            with self.assertRaisesRegex(RuntimeError,'original failure'):
-                verification.native_ea_check(root,module,'pytorch',inference,env)
+        with io.TextIOWrapper(io.BytesIO(),encoding='cp1252',errors='strict') as stdout, redirect_stdout(stdout):
+            with patch.object(verification,'command',side_effect=RuntimeError('0xC0000409')) as run, \
+                 patch.object(verification,'diagnose_ea_failure') as diagnose:
+                with self.assertRaisesRegex(RuntimeError,'backend=pytorch.*0xC0000409'):
+                    verification.native_ea_check(root,module,'pytorch',inference,env)
+                run.assert_called_once_with([root/'bin/mt5sim-cpp.exe','ea','check',module],env=env)
+                diagnose.assert_called_once_with(root/'bin/mt5sim-cpp.exe',module,'pytorch',inference,env)
+            with patch.object(verification,'command',side_effect=RuntimeError('original failure')), \
+                 patch.object(verification,'diagnose_ea_failure',side_effect=ValueError('diagnostic failure 日本')):
+                with self.assertRaisesRegex(RuntimeError,'original failure'):
+                    verification.native_ea_check(root,module,'pytorch',inference,env)
+            stdout.flush()
+            self.assertIn(r'diagnostic failure \u65e5\u672c',stdout.buffer.getvalue().decode('cp1252'))
 
     def test_ea_diagnostics_keep_original_dll_and_backend(self):
         with tempfile.TemporaryDirectory() as d:
             verification=object.__new__(check.Verification);verification.output=Path(d)
-            verification.managed_user=Path(d)/'User data ü/MarketForge'
+            verification.managed_user=Path(d)/'User data 日本/MarketForge'
             module=verification.managed_user/'Experts/model_inference_ea.dll'
             module.parent.mkdir(parents=True);module.write_bytes(b'original DLL')
             root=Path(d)/'program';exe=root/'bin/mt5sim-cpp.exe'
             inference=root/'Libraries/Inference/lightgbm/mt5_inference.dll'
             env={'MARKETFORGE_INFERENCE_BACKEND':'lightgbm','PATH':'system'}
-            with patch.dict(os.environ,{'SystemRoot':'C:/Windows'}), \
-                 patch.object(verification,'command',return_value='OK') as run:
+            with io.TextIOWrapper(io.BytesIO(),encoding='cp1252',errors='strict') as stdout, redirect_stdout(stdout), \
+                 patch.dict(os.environ,{'SystemRoot':'C:/Windows'}), \
+                 patch.object(verification,'command',return_value='OK 日本') as run:
                 verification.diagnose_ea_failure(exe,module,'lightgbm',inference,env)
+                stdout.flush()
+                self.assertIn(r'OK \u65e5\u672c',stdout.buffer.getvalue().decode('cp1252'))
             cases=run.call_args_list[1:]
             self.assertEqual(len(cases),5)
             self.assertEqual(cases[0].args[0][3].read_bytes(),module.read_bytes())

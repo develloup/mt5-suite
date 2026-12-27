@@ -44,6 +44,14 @@ def write(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + '\n', encoding='utf-8')
 
 
+def console_print(message):
+    """Log diagnostics even when redirected Windows stdout uses a legacy code page."""
+    encoding = getattr(sys.stdout, 'encoding', None)
+    if encoding:
+        message = message.encode(encoding, errors='backslashreplace').decode(encoding)
+    print(message, flush=True)
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 

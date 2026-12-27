@@ -1,5 +1,6 @@
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -43,9 +44,19 @@ class CppWorkflowTests(unittest.TestCase):
                         self.assertTrue(kwargs["capture"])
                         calls.append((module.parent.parent.parent.name, kwargs["env"]["MARKETFORGE_INFERENCE_BACKEND"]))
                         return f"EA OK\nPath: {module}\n"
-                    driver.verify_relocated_ea_paths(runtime, runtime / "out", {}, root, windows, run)
-                    self.assertCountEqual(calls, [(label, family) for label in ("User data ü", "User data 日本")
-                                                  for family in driver.mf.INFERENCE_FAMILIES])
+                    # Windows CI pipes stdout through CP1252, even though
+                    # filesystem paths and child-process output are Unicode.
+                    for encoding in ("cp1252", "utf-8"):
+                        calls.clear()
+                        with io.TextIOWrapper(io.BytesIO(), encoding=encoding, errors="strict") as stdout:
+                            with redirect_stdout(stdout):
+                                driver.verify_relocated_ea_paths(runtime, runtime / "out", {}, root, windows, run)
+                            stdout.flush()
+                            log = stdout.buffer.getvalue().decode(encoding)
+                        self.assertIn("User data ü", log)
+                        self.assertIn(r"User data \u65e5\u672c" if encoding == "cp1252" else "User data 日本", log)
+                        self.assertCountEqual(calls, [(label, family) for label in ("User data ü", "User data 日本")
+                                                      for family in driver.mf.INFERENCE_FAMILIES])
                     self.assertEqual(source.read_bytes(), b"EA module")
                     with self.assertRaisesRegex(ValueError, "lost success or Unicode path"):
                         driver.verify_relocated_ea_paths(runtime, runtime / "out", {}, root, windows,
