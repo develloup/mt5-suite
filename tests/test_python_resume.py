@@ -1,4 +1,5 @@
 import sys
+from importlib.metadata import PackageNotFoundError, version
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -16,9 +17,34 @@ class PythonResumeTests(unittest.TestCase):
                 self.assertEqual(python_environment(), {'python': '3.14',
                     'bootstrap_pip': '25.0', 'python_resume_schema': '1'})
 
-    def test_real_environment_satisfies_fingerprint_contract(self):
+    def test_measured_environment_satisfies_fingerprint_contract(self):
+        # The local test interpreter need not provide pip; the real platform
+        # and Python identities are still measured, not replaced by fixtures.
+        with patch('importlib.metadata.version', return_value='25.0') as metadata:
+            environment = python_environment()
+        metadata.assert_called_once_with('pip')
+        self.assertEqual(environment['python'], sys.version)
         self.assertTrue(build_fingerprint(lock={'suite_commit': 'a'*40},
-            cell='python-linux', environment=python_environment(), dependencies={}).startswith('sha256:'))
+            cell='python-linux', environment=environment, dependencies={}).startswith('sha256:'))
+
+    def test_real_environment_respects_pip_availability(self):
+        # Test the actual interpreter in both a development environment
+        # without pip and a provisioned release-build interpreter.
+        try:
+            installed = version('pip')
+        except PackageNotFoundError:
+            with self.assertRaisesRegex(ValueError, 'Missing pip metadata'):
+                python_environment()
+        else:
+            environment = python_environment()
+            self.assertEqual(environment['bootstrap_pip'], installed)
+            self.assertTrue(build_fingerprint(lock={'suite_commit': 'a'*40},
+                cell='python-linux', environment=environment, dependencies={}).startswith('sha256:'))
+
+    def test_missing_pip_metadata_blocks_release_provenance(self):
+        with patch('importlib.metadata.version', side_effect=PackageNotFoundError('pip')):
+            with self.assertRaisesRegex(ValueError, 'Missing pip metadata'):
+                python_environment()
 
     def test_workflow_gates_build_and_upload(self):
         workflow = (ROOT / '.github/workflows/build-python.yml').read_text()

@@ -60,7 +60,10 @@ code. User files are independent of program replacement. The optional developer 
 
 ## Native GUI and MarketForge Terminal
 
-The installed Windows Simulator shortcut targets `mt5sim-gui.exe` directly.
+The installed Windows Simulator shortcuts (Desktop and Start Menu) target
+`mt5sim-gui.exe` directly, with the installed `bin` directory as their working
+directory. No CMD/PowerShell starter is generated or needed. The native runtime
+selects the registered data root or an explicit `MARKETFORGE_HOME` override.
 It uses the Windows GUI subsystem (no console window) with the pinned Qt
 native Windows style plugin. Explicit Qt style overrides are respected.
 Linux keeps the desktop's Qt style. Neither GUI launcher executes Python or
@@ -82,13 +85,33 @@ shell startup scripts. Linux uses Bash; Windows uses cmd.exe.
 If Python tools have not been set up, run MarketForge Python Setup first.
 Terminal launch never installs packages automatically.
 
+The terminal is bound to the exact installation directory recorded in the
+selected venv. The venv's executable directory comes first on PATH, followed
+by the installed native `bin` directory. Known foreign development/venv/Conda
+directories, relative/empty PATH entries, inherited MT5/MT5SIM development
+settings, Python/Node/npm/Qt injection variables and old compiler/SDK overrides
+are discarded. Other absolute system tool paths remain available (for example
+Git or CMake). This is an application-scoped shell, not a system-wide change
+and not a security sandbox. An explicit `MARKETFORGE_HOME` still selects the
+data directory; the private downloader's installation directory is separate.
+
+The Windows Developer Terminal initializes MSVC again and uses the installed
+SDK, then restores the selected venv and MarketForge bin at the front of PATH.
+The private Node binary is not exported on PATH, nor are npm or npx provided
+by MarketForge. Common resolves the exact bundled JavaScript CLI internally.
+Any separately installed system Node/npm tools remain ordinary system tools,
+not dependencies of MarketForge.
+
 Installer verification now exercises a native-only install before Python setup,
 validates the Windows PE GUI subsystem and native style plugin, opens a real
 main window with the platform plugin, then checks the terminal's activated
 venv and project paths. Inspect a packaged native runtime using
 `mt5sim-gui --gui-probe` (it briefly opens and closes the main window);
 the terminal provides `--check` on Linux and `-Check` on Windows for
-noninteractive diagnostics. Real visual acceptance on a Windows desktop
+noninteractive diagnostics. The check runs in the same shell family, verifies
+every installed Python entry point and the native executables, and resolves
+private Dukascopy paths through the installed Common package. Real visual
+acceptance on a Windows desktop
 remains a separate release check.
 
 ## Updating and removing installations
@@ -140,8 +163,8 @@ available platform styles, not the simulator's bundled C++ Qt runtime.
 
 Use Settings to select the native provider archive, or start the command
 from MarketForge Terminal with explicit --native-dir and --store-dir.
-Node.js/npm/npx are needed only for network downloads and are installed
-separately. The existing managed per-user root and version-aware venv
+Standalone/development Python installations may use Node.js/npm/npx for
+network downloads. The managed Suite uses the private runtime below. The existing managed per-user root and version-aware venv
 selection remain unchanged.
 
 Installer qualification runs tools/check_data_manager.py using the
@@ -152,3 +175,115 @@ candles back and verifies the refreshed inventory and the application icon.
 The installer checks also verify the registered desktop/shortcut icon. No production data,
 real broker/network request or persisted user's GUI settings are used.
 The script is part of Suite verification, not the installed runtime.
+
+### Private Node.js runtime (P38c1)
+
+Managed Linux and Windows x64 installers include the exact Node.js executable
+from the version and platform SHA-256 values in `build.node_runtime` of the
+frozen Suite lock. Node is installed below the program directory, not the
+user workspace:
+
+- Linux: `/usr/lib/marketforge/runtime/node/node`
+- Windows: `<installation>/runtime/node/node.exe`
+
+The matched upstream `LICENSE` and `runtime.json` (archive and installed file
+identities) are delivered beside the executable. No public node/npm/npx
+command, global PATH modification, MSI, system package or user-side Node
+installation is performed by this packaging step. The private executable is used by the bundled Dukascopy downloader (P38c2).
+
+The installer packaging job retrieves the official versioned archive and
+checks the pinned SHA-256 before extraction or execution. To package locally
+without downloading the archive during the build, supply
+`tools/package_suite.py --node-archive /path/to/official-archive` alongside the
+usual options. The same lock, archive checksum and native executable probe
+are mandatory. Packaging runs on the target operating system.
+
+### Private Dukascopy downloader (P38c2)
+
+`runtime/dukascopy` contains the exact version set by `build.dukascopy_node`,
+its package.json, package-lock.json, production node_modules and runtime.json
+describing the CLI entry point. The packaging runner uses the npm JS CLI
+from the verified Node archive (build only), with scripts, bin links and
+audit/funding calls disabled. It installs with npm ci and verifies the CLI's
+help output. npm and npx are not exported or shipped as separate commands.
+The Linux release controller resolves the transitive npm v3 lock once using
+the verified private Node archive and stores the complete graph plus canonical
+SHA-256 in `dukascopy_lock` in the Suite lock. Draft resume and stable
+promotion retain it unchanged. An explicitly selected earlier RC
+(`reuse_from_release_id`) of the same version can provide its verified graph
+when both Node archive pins and the downloader version match. A previous RC
+without the graph cannot provide reuse. Packaging never resolves versions;
+`--dukascopy-lock /path/to/package-lock.json` only asserts equality with the
+frozen graph. npm ci may still fetch the SHA-512-pinned registry tarballs.
+No npm dependency resolution or download occurs at application startup.
+
+Both installers retain `package-lock.json`, `licenses.json` and
+`SHA256SUMS.json` (all regular files before the runtime metadata/inventory
+itself). Packaging reports retain these as `dukascopy-*.json` with SHA-256
+in the runtime summary. License declarations and shipped license/notice
+files are inventoried, including their SHA-256; optional missing packages
+are recorded. Packages lacking a declaration or notice file are flagged for
+review, not asserted to be license compliant.
+
+All managed CLI, GUI and terminal launchers hand the absolute installation
+directory to Common through `MARKETFORGE_INSTALL_ROOT` (distinct from the
+user data root); the venv marker also carries it for direct entrypoint
+invocations. Common runs the bundled Node executable and selected JS CLI
+using explicit paths, without shell, npm, npx or package download.
+A missing or incompatible private runtime is an error, never a global
+fallback. Standalone/development installs retain the previous npx route.
+
+
+### Managed command-line entry points (P38e)
+
+Every installed Python console script is available under its original command
+name in the MarketForge Terminal and as a public launcher in the installation
+bin directory (also linked from `/usr/bin` on Linux). For example:
+
+```sh
+mt5-download-dukascopy-ticks --help
+mt5-update-dukascopy-ticks --help
+mt5-convert --help
+```
+
+Outside the terminal, the managed public launcher selects the venv for the
+installation's version and lock, verifies the installation marker, and runs
+the exact wheel entry point under isolated Python. Its distribution version
+and embedded build identity must match the installed Suite lock. It does not
+search for a foreign venv, install Python packages, run npm/npx, or switch the
+caller's working directory. Relative command arguments retain their usual
+meaning. Arguments, including an explicit `--` separator, are preserved.
+
+On Linux the public wrapper hands off to the selected venv interpreter. On
+Windows each managed command has a console-subsystem `.exe` launcher with no
+PowerShell or CMD intermediary. The existing `.cmd` names remain compatibility
+shims; prefer the executable when invoking from another program, especially
+for arguments containing quotes or shell metacharacters. The normal Windows
+Data Manager desktop shortcut still uses the separate windowed GUI launcher.
+A foreign or missing environment pointer is an error. CLI launchers use the
+same workspace and PATH isolation as the Terminal, including the private
+Dukascopy root; ordinary system tools remain available. On Windows the
+Data Manager CLI also avoids adding the simulator's native Qt DLL directory
+to the Python GUI PATH.
+
+### Windows integration and diagnostics (P38f)
+
+The managed GUI and CLI launchers share the Windows data-root and interpreter
+selection contract: explicit MARKETFORGE_HOME override, then the 64-bit
+per-user uninstall registration, then the default local application data root.
+Both reject foreign environment identities and redirected pointer, venv marker
+or interpreter paths. The Data Manager uses pythonw.exe and the same isolated
+own-wheel entry-point validation as the managed CLI; the native Simulator's Qt
+DLL directory is excluded from its PATH.
+
+On Windows, run from the installation's bin directory (or specify its full
+path):
+```powershell
+.\marketforge-python-doctor.cmd
+```
+On Linux use `marketforge-python-doctor`. The doctor is read-only and reports
+the installation and data directories, selected environment, configuration
+status (not_configured, invalid, configured), and availability of external
+runtime paths. It does not install Python, execute Node/npm, validate every
+installed dependency or contact a download provider. For setup use
+`marketforge-python-setup` separately.

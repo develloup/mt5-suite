@@ -7,6 +7,9 @@ inputs:
   local-lock:
     default: 'false'
     description: Use an already verified local lock
+  reuse-release-id:
+    default: ''
+    description: Optional earlier RC release ID for frozen npm graph reuse
   token:
     required: true
     description: Read token for private source repositories
@@ -173,6 +176,7 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
         MF_SUITE_TOKEN: ${{ github.token }}
         MF_MANIFEST: ${{ inputs.manifest }}
+        MF_REUSE_RELEASE_ID: ${{ inputs.reuse-release-id }}
         MF_LOCAL_LOCK: ${{ inputs.local-lock }}
       run: |
         if [ "$MF_LOCAL_LOCK" != true ]; then

@@ -32,8 +32,10 @@ def import_wheels(source, target, name, destination):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         lock_path = root / 'lock.json'
-        get_lock(source, lock_path, rows[ASSET]['digest'])
-        lock = validate_lock(lock_path, source)
+        # Earlier RCs may predate the npm graph. This is read-only wheel reuse,
+        # never restoration of the new release baseline.
+        get_lock(source, lock_path, rows[ASSET]['digest'], require_dukascopy=False)
+        lock = validate_lock(lock_path, source, require_dukascopy=False)
         cell = name.removesuffix('.zip')
         if cell not in mf.expected_cells(lock) or not cell.startswith('marketforge-python-'):
             raise ValueError('Not a Python cell of the source baseline')

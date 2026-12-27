@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Per-user Python environment for an installed MarketForge distribution."""
 import argparse
+import contextlib
+import importlib.metadata
 import email.parser
 import hashlib
 import json
@@ -9,10 +11,13 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import site
+import stat
 import struct
 import subprocess
 import sys
 import sysconfig
+import traceback
 import venv
 import zipfile
 
@@ -34,6 +39,9 @@ def configuration(root):
     lock=read(root/'suite.lock.json')
     if config['version']!=lock['version'] or config['lock_digest']!=digest(lock) or config.get('runtime_layout')!=lock.get('runtime_layout'):
         raise ValueError('Installed Python configuration does not match Suite baseline')
+    expected_duka=lock.get('build',{}).get('dukascopy_node') if config.get('runtime_layout')=='marketforge-v1' else None
+    if config.get('dukascopy_node')!=expected_duka:
+        raise ValueError('Installed Dukascopy configuration does not match Suite baseline')
     if platform.machine().lower() not in {'amd64','x86_64'} or sys.implementation.name!='cpython' or struct.calcsize('P')!=8 or sysconfig.get_config_var('Py_GIL_DISABLED'):
         raise ValueError('MarketForge requires standard 64-bit CPython (with GIL)')
     minor=f'{sys.version_info.major}.{sys.version_info.minor}'
@@ -132,6 +140,15 @@ def clean_environment(config=None):
     return env
 
 
+def launch_environment(root,config):
+    env=clean_environment(config)
+    if managed(config) and config.get('dukascopy_node'):
+        env['MARKETFORGE_INSTALL_ROOT']=str(root.resolve())
+    else:
+        env.pop('MARKETFORGE_INSTALL_ROOT',None)
+    return env
+
+
 def command(args,log,config=None):
     with log.open('a',encoding='utf-8') as stream:
         stream.write('\n$ '+repr([str(x) for x in args])+'\n');stream.flush()
@@ -167,6 +184,7 @@ def setup(root,config,profile):
     parent=venv_root(config);parent.mkdir(parents=True,exist_ok=True)
     target=parent/(minor+'-'+profile)
     identity={'version':config['version'],'lock_digest':config['lock_digest'],'python':minor,'profile':profile}
+    if managed(config) and config.get('dukascopy_node'):identity['installation_root']=str(root.resolve())
     marker=target/'marketforge-environment.json';lockfile=parent/(minor+'-'+profile+'.creating')
     python=target/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
     ptr=pointer(config)
@@ -232,45 +250,223 @@ def setup(root,config,profile):
         lockfile.unlink(missing_ok=True)
 
 
-def selected_environment(config):
+def reject_windows_reparse(path,parent):
+    if os.name!='nt':return
+    path=Path(os.path.abspath(path));parent=Path(os.path.abspath(parent))
+    while path!=parent and path.is_relative_to(parent):
+        if path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError('Environment pointer escaped its installation through a reparse point')
+        path=path.parent
+
+
+def selected_environment(config,root=None):
     ptr=pointer(config)
     if not ptr.is_file():raise ValueError('Python tools are not configured. Run marketforge-python-setup first.')
+    reject_windows_reparse(ptr,cache_root(config))
     target=Path(ptr.read_text(encoding='utf-8').strip())
-    if not target.is_absolute() or not target.resolve().is_relative_to(venv_root(config).resolve()):
+    if (not target.is_absolute() or target.resolve()==venv_root(config).resolve()
+            or not target.resolve().is_relative_to(venv_root(config).resolve())):
         raise ValueError('Environment pointer escaped its installation')
+    reject_windows_reparse(target,cache_root(config))
+    reject_windows_reparse(target/'marketforge-environment.json',target)
     state=read(target/'marketforge-environment.json')
+    if not isinstance(state,dict):raise ValueError('Invalid Python environment identity')
     if state.get('lock_digest')!=config['lock_digest'] or state.get('version')!=config['version']:
         raise ValueError('Environment belongs to another Suite baseline')
+    if root is not None and managed(config) and config.get('dukascopy_node'):
+        recorded=state.get('installation_root')
+        if not isinstance(recorded,str) or not Path(recorded).is_absolute() or Path(recorded).resolve()!=root.resolve():
+            raise ValueError('Python environment belongs to another installation directory; run marketforge-python-setup')
     return target
+
+
+def cli_environment(root,config,target,user,entry):
+    """Reuse terminal isolation without changing the caller's working directory."""
+    env=terminal_environment(root,config,target,user)
+    # A Python Qt GUI must not search native simulator Qt DLLs.
+    if entry=='mt5-data-manager' and os.name=='nt':
+        native=os.path.normcase(os.path.abspath(root/'bin'))
+        env['PATH']=os.pathsep.join(part for part in env['PATH'].split(os.pathsep)
+                                    if os.path.normcase(os.path.abspath(part))!=native)
+    return env
 
 
 def run(root,config,entry,args):
     if entry not in config['entry_points']:raise ValueError('Unknown MarketForge entry point: '+entry)
-    initialize_user(config)
-    target=selected_environment(config)
-    executable=target/('Scripts' if os.name=='nt' else 'bin')/(entry+('.exe' if os.name=='nt' else ''))
-    return subprocess.call([str(executable),*args],env=clean_environment(config))
+    user=initialize_user(config)
+    target=selected_environment(config,root)
+    scripts=target/('Scripts' if os.name=='nt' else 'bin')
+    if not managed(config):
+        executable=scripts/(entry+('.exe' if os.name=='nt' else ''))
+        return subprocess.call([str(executable),*args],env=launch_environment(root,config))
+    python=scripts/('python.exe' if os.name=='nt' else 'python')
+    if not python.is_file():raise ValueError('Python environment is incomplete. Run marketforge-python-setup.')
+    reject_windows_reparse(python,target)
+    # The same venv-side dispatcher is used by the native Windows launcher.
+    command=[str(python),'-X','utf8','-I',str(root/'python/setup.py'),'--root',str(root),'dispatch',entry,'--',*args]
+    env=cli_environment(root,config,target,user,entry)
+    if os.name!='nt':
+        # Replace the bootstrap process so SIGINT/exit status belong directly
+        # to the actual venv CLI, rather than a second Python parent.
+        os.execve(command[0],command,env)
+    return subprocess.call(command,env=env)
+
+
+def dispatch(root,config,entry,args):
+    """Execute the validated installed wheel entry point in isolated Python."""
+    if not managed(config):raise ValueError('Managed CLI dispatch requires a managed installation')
+    if entry not in config['entry_points']:raise ValueError('Unknown MarketForge entry point: '+entry)
+    target=selected_environment(config,root)
+    if (Path(sys.prefix).resolve()!=target.resolve() or sys.prefix==sys.base_prefix
+            or not sys.flags.isolated or site.ENABLE_USER_SITE):
+        raise ValueError('CLI must use the configured isolated Python environment')
+    user=initialize_user(config)
+    env=cli_environment(root,config,target,user,entry)
+    os.environ.clear();os.environ.update(env)
+    sys.argv=[entry,*args]
+    main=validated_entry_point(root,config,target,entry)
+    return main()
+
+
+def validated_entry_point(root,config,target,entry):
+    """Validate own wheel identity before importing any application code."""
+    try:distribution=importlib.metadata.distribution(config['entry_points'][entry])
+    except importlib.metadata.PackageNotFoundError as exc:
+        raise ValueError('Missing installed CLI distribution: '+entry) from exc
+    if distribution.version!=config['python_version']:
+        raise ValueError('Installed CLI distribution has another Suite version: '+entry)
+    records=[record for record in config['wheels'] if normalize(record['name'])==normalize(config['entry_points'][entry])]
+    if len(records)!=1:raise ValueError('CLI distribution is not an own wheel: '+entry)
+    component=records[0]['component']
+    marker='marketforge_build/'+component+'.json'
+    files=[file for file in distribution.files or () if file.as_posix()==marker]
+    if len(files)!=1:raise ValueError('Missing installed CLI build identity: '+entry)
+    path=Path(distribution.locate_file(files[0])).resolve()
+    if not path.is_relative_to(target.resolve()):raise ValueError('CLI build identity escaped selected venv')
+    info=read(path);lock=read(root/'suite.lock.json')
+    expected={'component':component,'commit':lock['components'][component]['commit'],
+              'suite_commit':lock['suite_commit'],'version':config['version'],
+              'python_version':config['python_version'],'lock_digest':config['lock_digest']}
+    if any(info.get(key)!=value for key,value in expected.items()):
+        raise ValueError('Installed CLI distribution belongs to another Suite baseline: '+entry)
+    entries=distribution.entry_points.select(group='console_scripts',name=entry)
+    if len(entries)!=1:raise ValueError('Missing or ambiguous installed CLI entry point: '+entry)
+    main=next(iter(entries)).load()
+    if not callable(main):raise ValueError('Installed CLI entry point is not callable: '+entry)
+    return main
+
+
+def gui(root, log_path, check=False):
+    """Run the configured entry point inside the selected windowed interpreter."""
+    with log_path.open('a', encoding='utf-8', buffering=1) as log, \
+            contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+        try:
+            config=configuration(root)
+            user=initialize_user(config)
+            target=selected_environment(config,root)
+            if (Path(sys.prefix).resolve()!=target.resolve() or sys.prefix==sys.base_prefix
+                    or not sys.flags.isolated or site.ENABLE_USER_SITE):
+                raise ValueError('Data Manager must use the configured isolated Python environment')
+            if os.name!='nt' or Path(sys.executable).name.lower()!='pythonw.exe':
+                raise ValueError('Data Manager GUI launcher requires Windows pythonw.exe')
+            import ctypes
+            get_console=ctypes.windll.kernel32.GetConsoleWindow
+            get_console.restype=ctypes.c_void_p
+            if get_console():
+                raise ValueError('Data Manager GUI launcher unexpectedly has a console')
+            entry='mt5-data-manager'
+            if entry not in config['entry_points']:
+                raise ValueError('Data Manager is not included in this installation')
+            env=cli_environment(root,config,target,user,entry)
+            os.environ.clear();os.environ.update(env)
+            os.chdir(user)
+            sys.argv=[entry]
+            if managed(config):
+                main=validated_entry_point(root,config,target,entry)
+            else:
+                distribution=importlib.metadata.distribution(config['entry_points'][entry])
+                entries=distribution.entry_points.select(group='console_scripts',name=entry)
+                if len(entries)!=1:raise ValueError('Missing or ambiguous installed Data Manager entry point')
+                main=next(iter(entries)).load()
+                if not callable(main):raise ValueError('Data Manager entry point is not callable')
+            if check:
+                print('[DATA_MANAGER_LAUNCHER] '+json.dumps({'prefix':str(target),'root':str(user),
+                      'store':os.environ.get('MT5_STORE'),'executable':sys.executable,'console':False,
+                      'entry':entry,'cwd':os.getcwd(),'installation':str(root),
+                      'lock_digest':config['lock_digest'],'isolated':bool(sys.flags.isolated and not site.ENABLE_USER_SITE)}),flush=True)
+                return 0
+            return main()
+        except Exception:
+            traceback.print_exc()
+            return 1
+
+
+def terminal_environment(root,config,target,user):
+    """Build a child-only environment. Keep general system tools on PATH."""
+    inherited=os.environ
+    env=launch_environment(root,config)
+    managed_paths={name:value for name,value in env.items()
+                   if name in ('MT5_ROOT','MT5_STORE','MT5_MODELS_ROOT','MT5_ORCHESTRATIONS_ROOT',
+                               'MT5_LOGS_ROOT','MT5_REPORTS_ROOT','MT5_OUTPUT_ROOT','MT5_BENCHMARK_ROOT')}
+    blocked=('PYTHON','PIP_','NODE_','NPM_','MT5_','MT5SIM_','QT_','CONDA_','VIRTUAL_ENV','BASH_FUNC_',
+             'VSCMD_','__VSCMD_','CMAKE_','VCPKG_','MF_DEVELOPER_','MF_MSVC_','MF_SELECTED_')
+    exact={'LD_LIBRARY_PATH','LD_PRELOAD','LD_AUDIT','QTDIR','BASH_ENV','ENV','SHELLOPTS','BASHOPTS',
+           'PROMPT_COMMAND','CDPATH','GLOBIGNORE','CC','CXX','INCLUDE','LIB','LIBPATH',
+           'VCINSTALLDIR','VCTOOLSINSTALLDIR','VCTOOLSVERSION','VSINSTALLDIR','WINDOWSSDKDIR',
+           'WINDOWSSDKVERSION','MARKETFORGE_SDK_ROOT','MF_TERMINAL_PROBE'}
+    env={key:value for key,value in env.items()
+         if not key.upper().startswith(blocked) and key.upper() not in exact}
+    env.update(managed_paths, PYTHONUTF8='1', PYTHONNOUSERSITE='1',
+               VIRTUAL_ENV=str(target),VIRTUAL_ENV_PROMPT='(MarketForge) ')
+    env['MARKETFORGE_HOME']=str(user)
+
+    def norm(path):
+        return os.path.normcase(os.path.abspath(path))
+
+    def inside(path,base):
+        try:return os.path.commonpath((path,base))==base
+        except ValueError:return False
+
+    # These are known foreign workspaces/environments, not an arbitrary
+    # blacklist of user tools. Never treat a filesystem root as a prefix.
+    old_roots=[]
+    for key,value in inherited.items():
+        if (key.upper() in ('VIRTUAL_ENV','CONDA_PREFIX','MT5_ROOT','MT5_PROJECTS',
+                            'MARKETFORGE_INSTALL_ROOT','MARKETFORGE_SDK_ROOT')
+                or key.upper().startswith('CONDA_PREFIX_')):
+            if value and os.path.isabs(value):
+                old=norm(value)
+                if old not in {norm(root),norm(user),norm(target)} and os.path.dirname(old)!=old:
+                    old_roots.append(old)
+    scripts=target/('Scripts' if os.name=='nt' else 'bin')
+    # Never export the private Node directory or any current installation
+    # subdirectory except the intended command directories.
+    excluded=[*old_roots,norm(root/'runtime')]
+    parts=[str(scripts),str(root/'bin')]
+    seen={norm(part) for part in parts}
+    for part in inherited.get('PATH',os.defpath).split(os.pathsep):
+        if not part or not os.path.isabs(part):continue
+        key=norm(part)
+        if key in seen or any(inside(key,base) for base in excluded):continue
+        seen.add(key);parts.append(part)
+    env['PATH']=os.pathsep.join(parts)
+    if os.name=='nt':
+        env['NoDefaultCurrentDirectoryInExePath']='1'
+        env['PATHEXT']='.COM;.EXE;.BAT;.CMD'
+    return env
 
 
 def terminal(root,config,check=False,developer=False):
     """Start an isolated, pre-activated shell without modifying user shell profiles."""
     if not managed(config):raise ValueError('MarketForge Terminal requires a managed installation')
+    root=root.resolve()
     user=initialize_user(config)
-    target=selected_environment(config)
+    target=selected_environment(config,root)
     scripts=target/('Scripts' if os.name=='nt' else 'bin')
     python=scripts/('python.exe' if os.name=='nt' else 'python')
     if not python.is_file():raise ValueError('Python environment is incomplete. Run marketforge-python-setup.')
-    env=clean_environment(config)
-    for key_name in ('LD_LIBRARY_PATH','LD_PRELOAD','QT_PLUGIN_PATH','QT_QPA_PLATFORM_PLUGIN_PATH','QTDIR'):
-        env.pop(key_name,None)
-    old=os.environ.get('VIRTUAL_ENV')
-    excluded={os.path.normcase(os.path.normpath(str(Path(old)/name))) for name in ('bin','Scripts')} if old else set()
-    inherited=[p for p in env.get('PATH',os.defpath).split(os.pathsep)
-               if p and os.path.normcase(os.path.normpath(p)) not in excluded]
-    env['PATH']=os.pathsep.join([str(scripts),str(root/'bin'),*inherited])
-    env['VIRTUAL_ENV']=str(target)
-    env['VIRTUAL_ENV_PROMPT']='(MarketForge) '
-    if os.name=='nt':env['NoDefaultCurrentDirectoryInExePath']='1'
+    reject_windows_reparse(python,target)
+    env=terminal_environment(root,config,target,user)
     if developer:
         if os.name!='nt':raise ValueError('Developer Terminal is currently supported on Windows')
         sdk=root/'sdk'
@@ -283,21 +479,22 @@ def terminal(root,config,check=False,developer=False):
     else:
         env.pop('MARKETFORGE_SDK_ROOT',None)
     if check:
-        # Exercise PATH resolution and the environment of the actual venv.
-        code=("import json,os,sys; print(json.dumps(dict(prefix=sys.prefix,"
-              "virtual_env=os.environ.get('VIRTUAL_ENV'),cwd=os.getcwd(),"
-              "root=os.environ.get('MT5_ROOT'),store=os.environ.get('MT5_STORE'),"
-              "models=os.environ.get('MT5_MODELS_ROOT'),sdk=os.environ.get('MARKETFORGE_SDK_ROOT'),isolated=sys.prefix!=sys.base_prefix)))")
+        # Run the same shell family and PATH as the interactive terminal.
+        # The probe itself checks the installed venv, commands and private CLI.
         selected=shutil.which('python.exe' if os.name=='nt' else 'python',path=env['PATH'])
-        if not selected or os.path.normcase(os.path.abspath(selected))!=os.path.normcase(os.path.abspath(python)):raise ValueError('Terminal PATH does not select the configured Python')
-        if developer:
-            # Run the same initialization as the interactive shell, in the
-            # same cmd process as the probe. Keep stdout machine-readable.
-            env['MF_DEVELOPER_PROBE']=str(root/'python/developer_probe.py')
+        if not selected or os.path.normcase(os.path.abspath(selected))!=os.path.normcase(os.path.abspath(python)):
+            raise ValueError('Terminal PATH does not select the configured Python')
+        probe=root/'python/terminal_probe.py'
+        if os.name=='nt':
+            env['MF_TERMINAL_PROBE']=str(probe)
             cmd=Path(os.environ['SystemRoot'])/'System32/cmd.exe'
-            args=subprocess.list2cmdline([str(cmd),'/d','/c'])+' call "%MF_DEVELOPER_INIT%" 1>&2 && python.exe -X utf8 -I "%MF_DEVELOPER_PROBE%"'
-            return subprocess.call(args,cwd=user,env=env)
-        return subprocess.call([str(python),'-X','utf8','-I','-c',code],cwd=user,env=env)
+            args=subprocess.list2cmdline([str(cmd),'/d','/c'])
+            if developer:args+=' call "%MF_DEVELOPER_INIT%" 1>&2 &&'
+            args+=' python.exe -X utf8 -I "%MF_TERMINAL_PROBE%"'
+            if developer:args+=' --developer'
+        else:
+            args=['/bin/bash','--noprofile','--norc','-c','exec python -X utf8 -I "$1"','marketforge-terminal',str(probe)]
+        return subprocess.call(args,cwd=user,env=env)
     if os.name=='nt':
         env['PROMPT']='(MarketForge) $P$G'
         cmd=Path(os.environ['SystemRoot'])/'System32/cmd.exe'
@@ -312,17 +509,54 @@ def terminal(root,config,check=False,developer=False):
     return subprocess.call(args,cwd=user,env=env)
 
 
-def external_runtime_status(lock):
+def external_runtime_status(lock,root=None):
     """Report optional external tools without installing or executing them."""
     result = {}
     for component, entry in lock['components'].items():
         for name, runtime in entry.get('python_metadata', {}).get('external_runtime', {}).items():
+            if root is not None and lock.get('runtime_layout')=='marketforge-v1' and lock.get('build',{}).get('dukascopy_node') and name=='dukascopy':
+                base=root/'runtime/dukascopy'
+                node=root/'runtime/node'/('node.exe' if os.name=='nt' else 'node')
+                cli=None
+                try:
+                    record=read(base/'runtime.json')
+                    candidate=(base/record['entry']).resolve()
+                    if (record['package']==runtime['package'] and candidate.is_relative_to(base.resolve())
+                            and candidate.is_file()):cli=str(candidate)
+                except (OSError,ValueError,TypeError,KeyError):pass
+                result[component+'/'+name]={'package':runtime['package'],'commands':{'node':str(node) if node.is_file() else None,'cli':cli},
+                                                     'commands_available':node.is_file() and cli is not None,
+                                                     'package_verified':False,'private':True}
+                continue
             commands = {cmd: shutil.which(cmd) for cmd in runtime['commands']}
             result[component + '/' + name] = {
                 'package': runtime['package'], 'commands': commands,
                 'commands_available': all(commands.values()),
                 'package_verified': False,
             }
+    return result
+
+
+def doctor_report(root,config):
+    """Read-only diagnostic: distinguish a missing pointer from an invalid venv."""
+    ptr=pointer(config)
+    result={'version':config['version'],'python':sys.executable,'installation_root':str(root.resolve()),
+            'data_root':str(cache_root(config)), 'environment_pointer':str(ptr),
+            'configured':False,'environment':None,'status':'not_configured',
+            'external_runtime':external_runtime_status(read(root/'suite.lock.json'),root)}
+    if ptr.exists() or ptr.is_symlink():
+        try:
+            target=selected_environment(config,root)
+            scripts=target/('Scripts' if os.name=='nt' else 'bin')
+            python=scripts/('python.exe' if os.name=='nt' else 'python')
+            if not python.is_file():raise ValueError('Python environment is incomplete')
+            reject_windows_reparse(python,target)
+            if os.name=='nt' and 'mt5-data-manager' in config['entry_points']:
+                if not (scripts/'pythonw.exe').is_file():raise ValueError('Python windowed interpreter is missing')
+                reject_windows_reparse(scripts/'pythonw.exe',target)
+            result.update(configured=True,environment=str(target),status='configured')
+        except (ValueError,OSError) as exc:
+            result.update(status='invalid',error=str(exc))
     return result
 
 
@@ -333,13 +567,16 @@ def main():
     install=sub.add_parser('setup');install.add_argument('--profile',choices=('base','full'),default='base')
     sub.add_parser('doctor')
     shell=sub.add_parser('terminal');shell.add_argument('--check',action='store_true');shell.add_argument('--developer',action='store_true')
-    launch=sub.add_parser('run');launch.add_argument('entry');launch.add_argument('arguments',nargs=argparse.REMAINDER)
-    args=parser.parse_args();root=args.root.resolve();config=configuration(root)
+    for name in ('run','dispatch'):
+        launch=sub.add_parser(name);launch.add_argument('entry');launch.add_argument('arguments',nargs=argparse.REMAINDER)
+    windowed=sub.add_parser('gui');windowed.add_argument('--log',type=Path,required=True);windowed.add_argument('--check',action='store_true')
+    args=parser.parse_args();root=args.root.resolve()
+    if args.command=='gui':return gui(root,args.log,args.check)
+    config=configuration(root)
     if args.command=='setup':setup(root,config,args.profile)
-    elif args.command=='doctor':print(json.dumps({'version':config['version'],'python':sys.executable,'environment_pointer':str(pointer(config)),
-                                                'configured':pointer(config).is_file(),
-                                                'external_runtime':external_runtime_status(read(root/'suite.lock.json'))},indent=2))
+    elif args.command=='doctor':print(json.dumps(doctor_report(root,config),indent=2))
     elif args.command=='terminal':return terminal(root,config,args.check,args.developer)
+    elif args.command=='dispatch':return dispatch(root,config,args.entry,args.arguments)
     else:return run(root,config,args.entry,args.arguments)
     return 0
 

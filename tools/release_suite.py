@@ -214,9 +214,11 @@ def verify_rc_configuration(current,original,candidate):
             raise ValueError('RC lock changed an explicitly pinned DSL source SHA: '+key)
         entry['commit'] = commit
         entry.pop('ref', None)
-    difference=first_difference({k:v for k,v in expected.items() if k not in {'python_dependencies','native_backend_provenance'}},
-                                {k:v for k,v in candidate.items() if k not in {'python_dependencies','native_backend_provenance'}},'RC lock')
+    difference=first_difference({k:v for k,v in expected.items() if k not in {'python_dependencies','native_backend_provenance','dukascopy_lock'}},
+                                {k:v for k,v in candidate.items() if k not in {'python_dependencies','native_backend_provenance','dukascopy_lock'}},'RC lock')
     if difference:raise ValueError('RC lock differs from its original manifest: '+difference)
+    if 'dukascopy_lock' in original and original['dukascopy_lock']!=candidate.get('dukascopy_lock'):
+        raise ValueError('RC lock differs from explicitly pinned npm baseline')
 
 
 def promotion_info(lock,url=None):
@@ -260,6 +262,7 @@ def prepare(api,repository,current,head,manifest_path):
             raise ValueError('Published release belongs to another RC baseline')
         lock=mf.freeze(stored,tag,lambda *_:(_ for _ in ()).throw(ValueError('Published release must pin all module SHAs')))
         return lock,promotion_info(lock,verify_published(api,repository,existing,lock))
+    mf.dukascopy_record(candidate,required=True)
     ref=api.get(f'repos/{repository}/git/ref/heads/{branch}',missing=True)
     # Never move an existing stable tag, including a tag attached to a draft.
     if tag is not None and (ref is None or ref['object']['sha']!=tag):

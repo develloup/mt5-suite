@@ -11,7 +11,7 @@ on:
         type: string
         default: ''
       reuse_from_release_id:
-        description: Earlier RC ID (verified third-party wheel candidates)
+        description: Earlier RC ID (verified third-party wheel candidates and npm graph)
         type: string
         default: ''
   workflow_call:
@@ -136,6 +136,7 @@ jobs:
         with:
           manifest: ${{ inputs.manifest || 'suite.json' }}
           local-lock: ${{ inputs.stable_release_id != '' || steps.restore_lock.outputs.restored == 'true' }}
+          reuse-release-id: ${{ inputs.reuse_from_release_id }}
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
       - id: store_lock
         name: Store frozen baseline in draft

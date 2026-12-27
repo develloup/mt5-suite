@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-  [ValidateSet('Probe','Setup','Terminal')][string]$Mode='Probe',
+  [ValidateSet('Probe','Setup','Terminal','Doctor')][string]$Mode='Probe',
   [string]$Root='',
   [string]$Python='',
   [string]$DataRoot='',
@@ -74,8 +74,9 @@ function Find-Python {
   return $null
 }
 try {
+  if ($InstallPython -and $Mode -in @('Doctor','Terminal')) { throw 'This mode never installs Python.' }
   $selected=Find-Python
-  if (!$selected -and $InstallPython -and $Mode -ne 'Terminal') {
+  if (!$selected -and $InstallPython -and $Mode -in @('Setup','Probe')) {
     $winget=Get-Command winget.exe -ErrorAction SilentlyContinue
     if (!$winget) { throw 'No supported Python found and winget is unavailable. Install 64-bit Python 3.12-3.14 from python.org, then restart Setup.' }
     & $winget.Source install --id $config.windows_python_id --exact --source winget --scope user --architecture x64 --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
@@ -84,6 +85,10 @@ try {
   }
   if (!$selected) { throw ('Install standard 64-bit CPython '+($config.supported_versions -join ', ')+', or select optional Python installation in Setup.') }
   if ($Mode -eq 'Probe') { Write-Output $selected; exit 0 }
+  if ($Mode -eq 'Doctor') {
+    & $selected -X utf8 -I (Join-Path $Root 'python\setup.py') --root $Root doctor
+    exit $LASTEXITCODE
+  }
   if ($Mode -eq 'Terminal') {
     $arguments=@('terminal')
     if ($Check) { $arguments+='--check' }

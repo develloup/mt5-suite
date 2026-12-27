@@ -11,7 +11,7 @@ import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -33,6 +33,66 @@ COMPONENTS = LEGACY_COMPONENTS | {'indicator_cpp'}
 SHA = re.compile(r'[0-9a-f]{40}')
 REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 VERSION = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc([1-9][0-9]*))?')
+
+
+def load_tool(name):
+    spec=importlib.util.spec_from_file_location('marketforge_'+name,ROOT/'tools'/f'{name}.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    return module
+
+
+def dukascopy_record(lock, *, required=False):
+    version=lock.get('build',{}).get('dukascopy_node') if managed_layout(lock) else None
+    if 'dukascopy_lock' not in lock:
+        if version and required:raise ValueError('Missing frozen Dukascopy lock; freeze a new release baseline')
+        return None
+    if not version:raise ValueError('Frozen Dukascopy lock requires enabled private downloader')
+    return load_tool('dukascopy_runtime').validate_record(lock['dukascopy_lock'],version)
+
+
+def freeze_dukascopy(lock, *, resolver=None, reuse=None):
+    """Preserve any validated baseline; otherwise resolve exactly once."""
+    version=lock['build'].get('dukascopy_node') if managed_layout(lock) else None
+    if not version:return lock
+    if dukascopy_record(lock):return lock
+    if 'promotion' in lock:raise ValueError('Stable promotion must preserve the frozen RC Dukascopy lock')
+    if reuse is not None:
+        record=reuse(lock)
+        if record is not None:
+            lock['dukascopy_lock']=record
+            dukascopy_record(lock,required=True)
+            return lock
+    if resolver is None:
+        resolver=load_tool('dukascopy_runtime').resolve_lock
+    lock['dukascopy_lock']=resolver(version,lock['build']['node_runtime'],load_tool('node_runtime'))
+    dukascopy_record(lock,required=True)
+    return lock
+
+
+def earlier_dukascopy_record(lock,repository,release_id):
+    """Reuse only an explicitly selected earlier RC's verified frozen graph."""
+    import tempfile
+    transport=load_tool('artifact_store')
+    api=transport.GitHubTransport()
+    old=api.request(f'repos/{repository}/releases/{release_id}')
+    prior=versions(old['tag_name']);current=versions(lock['version'])
+    if (not prior['prerelease'] or not current['prerelease'] or prior['numeric']!=current['numeric']
+            or int(old['tag_name'].rsplit('-rc',1)[1])>=int(lock['version'].rsplit('-rc',1)[1])):
+        raise ValueError('Dukascopy reuse requires an earlier RC of the same version')
+    store=transport.ReleaseArtifactStore(repository,int(release_id),old['tag_name'],old['target_commitish'],api)
+    row=store.assets().get('marketforge-suite-lock.json')
+    if row is None:return None
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)/'lock.json'
+        store.get('marketforge-suite-lock.json',path,row['digest'])
+        previous=validate(read(path),locked=True)
+    if store.assets().get('marketforge-suite-lock.json')!=row:
+        raise ValueError('Earlier RC lock asset changed during reuse')
+    if (previous['version'],previous['suite_commit'])!=(store.version,store.commit):
+        raise ValueError('Earlier RC lock identity mismatch')
+    if any(previous['build'].get(key)!=lock['build'].get(key) for key in ('dukascopy_node','node_runtime')):
+        return None
+    return dukascopy_record(previous)
 
 
 def read(path):
@@ -153,6 +213,31 @@ def installer_name(version, platform):
     raise ValueError("Unsupported installer platform: " + platform)
 
 
+def private_runtime_identity(node,downloader):
+    """Bind installed runtime metadata to the exact installer report."""
+    return {'node_metadata_digest':digest(node),'downloader_metadata_digest':digest(downloader),
+            'node_version':node['version'],'package':downloader['package'],'dukascopy_cli_entry':downloader['entry'],
+            'package_lock_sha256':downloader['package_lock_sha256'],
+            'license_inventory_sha256':downloader['license_inventory_sha256'],
+            'file_inventory_sha256':downloader['file_inventory_sha256']}
+
+
+def verify_private_runtime_probe(report,identity,platform):
+    expected={'version':'v'+identity['node_version'],'platform':'win32' if platform=='windows' else 'linux','arch':'x64'}
+    if (report.get('identity')!=identity or report.get('node_probe')!=expected
+            or report.get('cli_help') is not True or report.get('isolated_path') is not True):
+        raise ValueError('Incomplete installed private runtime qualification: '+platform)
+
+
+def verify_dukascopy_common(report,lock):
+    if (report.get('package')!=lock['dukascopy_lock']['package']
+            or report.get('common_version')!=versions(lock['version'])['python']
+            or report.get('provider')!='offline-js-fixture' or report.get('parquet_ticks')!=2
+            or any(report.get(key) is not True for key in ('marker_resolution','foreign_configuration_rejected',
+                'missing_node_rejected','missing_cli_rejected','isolated_child','coverage_complete','repeat_skipped','child_failure_rejected'))):
+        raise ValueError('Incomplete installed Common/Dukascopy qualification')
+
+
 def verify_installer_artifact(lock, folder, platform):
     """Bind the exact installable bytes to their packaging and qualification."""
     expected = installer_name(lock["version"], platform)
@@ -169,7 +254,45 @@ def verify_installer_artifact(lock, folder, platform):
     payload_checksum = report.get("payload_sha256", "")
     if not re.fullmatch(r"[a-f0-9]{64}", payload_checksum):
         raise ValueError("Missing packaged payload checksum: " + expected)
-    return files[0], {"file": expected, "sha256": checksum, "payload_sha256": payload_checksum}
+    frozen=dukascopy_record(lock)
+    if frozen:
+        runtime=report.get('dukascopy_runtime',{})
+        node=report.get('node_runtime',{})
+        if (runtime.get('package')!=frozen['package'] or runtime.get('package_lock_source')!='suite-lock'
+                or runtime.get('package_lock_sha256')!=frozen['package_lock_sha256']
+                or node.get('version')!=lock['build']['node_runtime']['version']
+                or node.get('platform')!=platform
+                or node.get('archive_sha256')!=lock['build']['node_runtime']['sha256'][platform]
+                or not re.fullmatch(r'[a-f0-9]{64}',node.get('files',{}).get('LICENSE',''))):
+            raise ValueError('Installer private runtime identity mismatch')
+        for filename,field in (('dukascopy-package-lock.json','package_lock_sha256'),
+                               ('dukascopy-licenses.json','license_inventory_sha256'),
+                               ('dukascopy-SHA256SUMS.json','file_inventory_sha256')):
+            matches=list(folder.rglob(filename))
+            if len(matches)!=1 or file_sha256(matches[0])!=runtime.get(field):
+                raise ValueError('Installer private runtime evidence mismatch: '+filename)
+        if read(next(folder.rglob('dukascopy-package-lock.json')))!=frozen['package_lock']:
+            raise ValueError('Installer npm lock differs from release baseline')
+        licenses=read(next(folder.rglob('dukascopy-licenses.json')))['packages']
+        inventory=read(next(folder.rglob('dukascopy-SHA256SUMS.json')))
+        if (set(licenses)!=set(frozen['package_lock']['packages'])-{''}
+                or inventory.get('package-lock.json')!=frozen['package_lock_sha256']
+                or inventory.get('licenses.json')!=runtime['license_inventory_sha256']
+                or runtime.get('entry') not in inventory):
+            raise ValueError('Installer private runtime inventory incomplete')
+        for key,entry in licenses.items():
+            pinned=frozen['package_lock']['packages'][key]
+            if entry.get('version')!=pinned['version']:
+                raise ValueError('Installer npm package version mismatch: '+key)
+            if entry.get('installed') is True:
+                if key+'/package.json' not in inventory or any(inventory.get(key+'/'+name)!=sha
+                        for name,sha in entry['notice_files'].items()):
+                    raise ValueError('Installer npm license inventory mismatch: '+key)
+            elif not pinned.get('optional') or entry.get('installed') is not False:
+                raise ValueError('Installer missing nonoptional npm package: '+key)
+    identity={"file": expected, "sha256": checksum, "payload_sha256": payload_checksum}
+    if frozen:identity["private_runtime"]=private_runtime_identity(node,runtime)
+    return files[0],identity
 
 
 def payload_inventory(root):
@@ -209,6 +332,123 @@ def verify_data_manager_gui(report, platform):
         raise ValueError('Incomplete Python/C++ MarketStore integration: '+platform)
 
 
+def verify_terminal_report(report,platform,*,installation,user,target,entry_points,private_runtime,developer=False):
+    """Validate path identities on the runner AND the cross-platform assembler."""
+    path_type=PureWindowsPath if platform=='windows' else PurePosixPath
+    root=path_type(installation);user=path_type(user);target=path_type(target)
+    if not all(path.is_absolute() for path in (root,user,target)):
+        raise ValueError('Terminal qualification requires absolute paths')
+    suffix='.exe' if platform=='windows' else ''
+    scripts=target/('Scripts' if platform=='windows' else 'bin')
+    expected={'prefix':target,'virtual_env':target,'cwd':user,'root':user,
+              'store':user/'MarketData','models':user/'Models','installation':root}
+    if (any(not isinstance(report.get(key),str) or path_type(report[key])!=path for key,path in expected.items())
+            or any(report.get(key) is not True for key in ('isolated','clean_environment','private_runtime_not_on_path'))
+            or report.get('developer') is not developer):
+        raise ValueError('Terminal environment qualification mismatch')
+    paths=report.get('path_entries',[])
+    if (not isinstance(paths,list) or len(paths)<2
+            or any(not isinstance(value,str) or not path_type(value).is_absolute() for value in paths)
+            or path_type(paths[0])!=scripts or path_type(paths[1])!=root/'bin'
+            or any(path_type(value).is_relative_to(root/'runtime') for value in paths)):
+        raise ValueError('Terminal PATH qualification mismatch')
+    native=('mt5sim-cpp','mt5sim-gui','mt5-inference-cli')
+    commands={name:str((root/'bin' if name in native else scripts)/(name+suffix))
+              for name in ('python',*entry_points,*native)}
+    actual=report.get('commands',{})
+    if set(actual)!=set(commands) or any(not isinstance(actual[name],str) or path_type(actual[name])!=path_type(path)
+                                        for name,path in commands.items()):
+        raise ValueError('Terminal command resolution mismatch')
+    if private_runtime:
+        expected={'package':private_runtime['package'],'private':True,
+                  'node':str(root/'runtime/node'/('node.exe' if platform=='windows' else 'node')),
+                  'cli':str(root/'runtime/dukascopy'/private_runtime['dukascopy_cli_entry'])}
+        actual=report.get('dukascopy',{})
+        if (actual.get('private') is not True or actual.get('package')!=expected['package']
+                or any(not isinstance(actual.get(key),str) or path_type(actual[key])!=path_type(expected[key]) for key in ('node','cli'))):
+            raise ValueError('Terminal private Dukascopy qualification mismatch')
+    if developer:
+        if (platform!='windows' or not isinstance(report.get('sdk'),str) or path_type(report['sdk'])!=root/'sdk'
+                or report.get('msvc_ready') is not True or report.get('compiler_probe') is not True):
+            raise ValueError('Developer Terminal compiler/SDK qualification mismatch')
+    elif report.get('sdk') is not None:
+        raise ValueError('Ordinary Terminal inherited a developer SDK')
+
+
+def verify_terminal_phases(lock,evidence,platform,private_runtime,expected_phases):
+    env=evidence.get('environment',{})
+    installation=env.get('identity',{}).get('installation_root')
+    entries=env.get('entry_points',[])
+    if not installation or not {'mt5-download-dukascopy-ticks','mt5-update-dukascopy-ticks','mt5-convert'}.issubset(entries):
+        raise ValueError('Missing terminal installation/entry-point qualification')
+    terminal=evidence.get('terminal_phases',{})
+    developer=evidence.get('developer_terminal_phases',{})
+    if (evidence.get('checks',{}).get('terminal') is not True or set(terminal)!=expected_phases
+            or set(developer)!=(expected_phases if platform=='windows' else set())):
+        raise ValueError('Missing terminal qualification phases')
+    path_type=PureWindowsPath if platform=='windows' else PurePosixPath
+    for phase,report in terminal.items():
+        user=path_type(report['root']);target=path_type(report['prefix'])
+        wanted=user/'.venv'/(lock['version']+'-'+digest(lock)[:16])
+        if not target.is_relative_to(wanted) or target==wanted:
+            raise ValueError('Terminal venv outside managed user installation')
+        if phase==('upgrade' if 'upgrade' in expected_phases else 'fresh') and target!=path_type(env['path']):
+            raise ValueError('Terminal venv differs from qualified Python environment')
+        verify_terminal_report(report,platform,installation=installation,user=user,target=target,
+                               entry_points=entries,private_runtime=private_runtime)
+        if platform=='windows':
+            verify_terminal_report(developer[phase],platform,installation=installation,user=user,target=target,
+                                   entry_points=entries,private_runtime=private_runtime,developer=True)
+
+
+def verify_cli_phases(lock,evidence,platform,expected_phases):
+    env=evidence.get('environment',{})
+    root=env.get('identity',{}).get('installation_root')
+    entries=set(env.get('entry_points',[]))
+    reports=evidence.get('cli_phases',{})
+    if (not root or not entries or evidence.get('checks',{}).get('cli') is not True
+            or set(reports)!=expected_phases):
+        raise ValueError('Missing installed CLI qualification phases')
+    path_type=PureWindowsPath if platform=='windows' else PurePosixPath
+    suffix='.exe' if platform=='windows' else ''
+    for report in reports.values():
+        if (any(report.get(key) is not True for key in ('isolated_invocation','missing_pointer_rejected','foreign_pointer_rejected'))
+                or (platform=='windows' and report.get('windows_cmd_compatible') is not True)
+                or set(report.get('commands',{}))!=entries):
+            raise ValueError('Incomplete installed CLI qualification')
+        for name,row in report['commands'].items():
+            if (row.get('version')!=lock['version'] or row.get('help') is not True
+                    or not isinstance(row.get('launcher'),str)
+                    or path_type(row['launcher'])!=path_type(root)/'bin'/(name+suffix)):
+                raise ValueError('Installed CLI entry-point qualification mismatch: '+name)
+
+
+def verify_windows_doctor_phases(lock,evidence,expected_phases):
+    reports=evidence.get('windows_doctor_phases',{})
+    if set(reports)!=expected_phases|{'custom_data_root'}:
+        raise ValueError('Missing Windows Python doctor qualification phases')
+    env=evidence.get('environment',{})
+    installation=PureWindowsPath(env['identity']['installation_root'])
+    key=lock['version']+'-'+digest(lock)[:16]
+    for phase,report in reports.items():
+        user=PureWindowsPath(report.get('data_root',''))
+        pointer=PureWindowsPath(report.get('environment_pointer',''))
+        ready=phase!='custom_data_root'
+        if (not user.is_absolute() or pointer!=user/'Config/installations'/key/'python-env.txt'
+                or PureWindowsPath(report.get('installation_root',''))!=installation
+                or report.get('version')!=lock['version'] or report.get('configured') is not ready
+                or report.get('status')!=('configured' if ready else 'not_configured')):
+            raise ValueError('Wrong Windows Python doctor qualification: '+phase)
+        if ready:
+            target=PureWindowsPath(report.get('environment') or '')
+            if (target==user/'.venv'/key or not target.is_relative_to(user/'.venv'/key)
+                    or target!=PureWindowsPath(evidence['terminal_phases'][phase]['prefix'])):
+                raise ValueError('Wrong Windows Python doctor environment: '+phase)
+        elif (report.get('environment') is not None or report.get('missing_setup_rejected') is not True
+              or user==PureWindowsPath(reports['fresh']['data_root'])):
+            raise ValueError('Missing Windows native-only Python launch qualification')
+
+
 def verify_installation_evidence(lock, evidence, installer_folder, platform):
     _, identity = verify_installer_artifact(lock, installer_folder, platform)
     checks = evidence.get("checks", {})
@@ -244,6 +484,24 @@ def verify_installation_evidence(lock, evidence, installer_folder, platform):
         raise ValueError("Missing desktop platform GUI probe: " + platform)
     if platform == "windows" and gui.get("style", "").lower() not in ("windowsvista", "windows11"):
         raise ValueError("Missing native Windows style: " + platform)
+    if platform == "windows":
+        custom_gui = evidence.get("custom_data_root_gui", {})
+        if (custom_gui.get("platform") != "windows" or custom_gui.get("window") != "shown"
+                or custom_gui.get("style", "").lower() not in ("windowsvista", "windows11")):
+            raise ValueError("Missing native Simulator GUI probe for registered custom data root")
+
+    if dukascopy_record(lock):
+        probes=evidence.get('private_runtime_phases',{})
+        common=evidence.get('dukascopy_common_phases',{})
+        common_wanted={'fresh','upgrade'} if previous else {'fresh'}
+        if (checks.get('private_runtime') is not True or checks.get('dukascopy_common') is not True
+                or set(probes)!=wanted or set(common)!=common_wanted):
+            raise ValueError('Missing installed Dukascopy qualification phases: '+platform)
+        for probe in probes.values():verify_private_runtime_probe(probe,identity['private_runtime'],platform)
+        for report in common.values():verify_dukascopy_common(report,lock)
+        verify_terminal_phases(lock,evidence,platform,identity['private_runtime'],common_wanted)
+        verify_cli_phases(lock,evidence,platform,common_wanted)
+        if platform=='windows':verify_windows_doctor_phases(lock,evidence,common_wanted)
 
     if 'mt5-data-manager' in evidence.get('environment',{}).get('entry_points',[]):
         if checks.get('data_manager_gui') is not True:
@@ -386,6 +644,21 @@ def validate(value, locked=False, *, historical_receipt=False):
     qt=build.get('qt',{})
     if not re.fullmatch(r'6\.[0-9]+\.[0-9]+',qt.get('version','')) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',qt.get('aqtinstall','')):
         raise ValueError('build.qt must pin Qt 6 and aqtinstall versions')
+    if 'node_runtime' in build:
+        node=build['node_runtime']
+        if (not isinstance(node,dict) or set(node)!={'version','sha256'}
+                or not isinstance(node['version'],str)
+                or not re.fullmatch(r'[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)',node['version'])
+                or not isinstance(node['sha256'],dict) or set(node['sha256'])!={'linux','windows'}
+                or any(not isinstance(sha,str) or not re.fullmatch(r'[a-f0-9]{64}',sha)
+                       for sha in node['sha256'].values())):
+            raise ValueError('build.node_runtime must pin a Node.js version and both x64 archive SHA-256 values')
+    if 'dukascopy_node' in build:
+        version=build['dukascopy_node']
+        if ('node_runtime' not in build or not isinstance(version,str)
+                or not re.fullmatch(r'[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)',version)):
+            raise ValueError('build.dukascopy_node requires a private Node.js runtime and an exact version')
+    dukascopy_record(value)
     verification=value.get('verification',{})
     if not isinstance(verification,dict) or set(verification)-{'upgrade_from'}:
         raise ValueError('verification supports only upgrade_from')
@@ -668,6 +941,7 @@ def record_candidate(lock, repository, dependencies, native_provenance=None):
     """Persist a small successful baseline, never overwrite a different RC."""
     if not versions(lock['version'])['prerelease']:
         raise ValueError('Only RC versions are recorded as candidates; use Release Suite for stable publication')
+    dukascopy_record(lock,required=True)
     branch = 'marketforge-candidates'
     try:
         gh_json([f'repos/{repository}/git/ref/heads/{branch}'])
@@ -708,11 +982,26 @@ def main():
         if os.environ.get('GITHUB_REPOSITORY'):
             previous = existing_candidate(value['version'], os.environ['GITHUB_REPOSITORY'])
             if previous:
-                if {k:v for k,v in previous.items() if k not in {'python_dependencies', 'native_backend_provenance'}} != {k:v for k,v in value.items() if k not in {'python_dependencies', 'native_backend_provenance'}}:
+                if {k:v for k,v in previous.items() if k not in {'python_dependencies', 'native_backend_provenance', 'dukascopy_lock'}} != {k:v for k,v in value.items() if k not in {'python_dependencies', 'native_backend_provenance', 'dukascopy_lock'}}:
                     raise ValueError('RC version already identifies another baseline; change version in suite.json')
+                if 'dukascopy_lock' in value and value['dukascopy_lock']!=previous.get('dukascopy_lock'):
+                    raise ValueError('RC version already identifies another npm baseline')
                 value = validate(previous, locked=True)
+                dukascopy_record(value,required=True)
+        reuse_id=os.environ.get('MF_REUSE_RELEASE_ID')
+        if reuse_id and not value.get('dukascopy_lock'):
+            # Release storage uses Suite credentials, not private-component credentials.
+            original=os.environ.get('GH_TOKEN')
+            try:
+                if os.environ.get('MF_SUITE_TOKEN'):os.environ['GH_TOKEN']=os.environ['MF_SUITE_TOKEN']
+                freeze_dukascopy(value,reuse=lambda lock:earlier_dukascopy_record(lock,os.environ['GITHUB_REPOSITORY'],int(reuse_id)))
+            finally:
+                if original is None:os.environ.pop('GH_TOKEN',None)
+                else:os.environ['GH_TOKEN']=original
+        else:freeze_dukascopy(value)
         write(args.lock, value)
     value = validate(read(args.lock), locked=True)
+    dukascopy_record(value,required=True)
     if value['python'].get('profile_source') == 'component' and any('python_metadata' not in value['components'][key] for key in PYTHON_COMPONENTS):
         raise ValueError('Missing pinned Python metadata; freeze a new baseline')
     actual_suite = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()

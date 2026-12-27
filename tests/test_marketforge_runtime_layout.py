@@ -97,18 +97,16 @@ class ManagedRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Missing runtime directory'):
                 mf.verify_managed_paths(package_root,user,output)
 
-    def test_windows_launcher_uses_managed_environment_and_pointer(self):
+    def test_windows_launcher_delegates_managed_pointer_validation(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);(root/'python').mkdir()
             package.launchers(root,config(),'windows')
             text=(root/'bin/mt5-test.cmd').read_text()
-            self.assertIn('%MARKETFORGE_HOME%\\Config\\installations\\',text)
-            self.assertIn('set "MT5_STORE=%MARKETFORGE_HOME%\\MarketData"',text)
+            self.assertIn('"%~dp0mt5-test.exe" %*',text)
+            self.assertNotIn('python-env.txt',text)
+            self.assertNotIn('chcp',text)
             self.assertNotIn('Exchange/Metatrader5',text)
-            self.assertIn('/v DataRoot /reg:64',text)
-            gui=(root/'bin/marketforge-simulator.cmd').read_text()
-            self.assertIn('/v DataRoot /reg:64',gui)
-            self.assertIn('start "" "%~dp0mt5sim-gui.exe"',gui)
+            self.assertFalse((root/'bin/marketforge-simulator.cmd').exists())
 
     @unittest.skipUnless(sys.platform=='linux' and shutil.which('dpkg-deb'),'DEB tooling required')
     def test_deb_staged_public_executables_and_relocatable_python_launcher(self):

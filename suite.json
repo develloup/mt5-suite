@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "product": "MarketForge Suite",
-  "version": "v1.1.0-rc25",
+  "version": "v1.1.0-rc26",
   "python": {
     "supported_versions": [
       "3.12",
@@ -25,6 +25,14 @@
     "qt": {
       "version": "6.8.3",
       "aqtinstall": "3.3.0"
+    },
+    "dukascopy_node": "1.52.0",
+    "node_runtime": {
+      "version": "24.24.0",
+      "sha256": {
+        "linux": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+        "windows": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+      }
     }
   },
   "components": {

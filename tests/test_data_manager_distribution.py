@@ -172,7 +172,10 @@ class DataManagerDistributionTests(unittest.TestCase):
                 payload=Path(d)/'payload';(payload/'bin').mkdir(parents=True)
                 lock,config=self.config(manager)
                 pack.launchers(payload,config,'windows')
-                if manager:self.wheel(payload,config,self.SVG.replace(b'\n',b'\r\n'))
+                if manager:
+                    self.wheel(payload,config,self.SVG.replace(b'\n',b'\r\n'))
+                    (payload/'bin'/pack.DATA_MANAGER_GUI_LAUNCHER).write_bytes(b'MZfixture')
+                    (payload/'bin/mt5-data-manager.exe').write_bytes(b'MZconsole-fixture')
                 # Synthetic fixture SVG has its own digest; the production ICO
                 # is exercised separately for structure and source mismatch.
                 ico=Path(d)/'fixture.ico'
@@ -192,8 +195,8 @@ class DataManagerDistributionTests(unittest.TestCase):
                 self.assertEqual((payload/'bin/mt5-data-manager.cmd').exists(),manager)
                 if manager:
                     text=(payload/'bin/mt5-data-manager.cmd').read_text()
-                    self.assertIn('python-env.txt',text)
-                    self.assertIn('Scripts\\mt5-data-manager.exe',text)
+                    self.assertNotIn('python-env.txt',text)
+                    self.assertIn('"%~dp0mt5-data-manager.exe" %*',text)
                 nsi=(output/'nsis/installer.nsi').read_text()
                 self.assertIn('!include "installer-preflight.nsh"',nsi)
                 self.assertEqual((output/'nsis/installer-preflight.nsh').read_bytes(),
@@ -203,7 +206,9 @@ class DataManagerDistributionTests(unittest.TestCase):
                 self.assertIn(r'"$INSTDIR\share\icons\marketforge-data-manager.ico" 0',shortcut)
                 uninstall=(output/'nsis/uninstall-files.nsh').read_text()
                 self.assertEqual(r'Delete "$INSTDIR\share\icons\marketforge-data-manager.ico"' in uninstall,manager)
-                self.assertIn('Data Manager.lnk" "$INSTDIR\\bin\\mt5-data-manager.cmd"',nsi)
+                self.assertIn('Data Manager.lnk" "$INSTDIR\\bin\\marketforge-data-manager-gui.exe"',nsi)
+                self.assertEqual(r'Delete "$INSTDIR\bin\marketforge-data-manager-gui.exe"' in uninstall,manager)
+                self.assertEqual(r'Delete "$INSTDIR\bin\mt5-data-manager.exe"' in uninstall,manager)
                 self.assertIn('Delete "$SMPROGRAMS\\MarketForge ${MF_VERSION}\\Data Manager.lnk"',nsi)
 
     def test_installed_gui_check_requires_platform_inventory_and_records(self):

@@ -13,6 +13,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import zipfile
 from xml.etree import ElementTree
 
@@ -21,6 +22,10 @@ spec=importlib.util.spec_from_file_location('marketforge',ROOT/'tools/marketforg
 mf=importlib.util.module_from_spec(spec);spec.loader.exec_module(mf)
 qt_spec=importlib.util.spec_from_file_location('marketforge_qt',ROOT/'tools/qt_runtime.py')
 qt=importlib.util.module_from_spec(qt_spec);qt_spec.loader.exec_module(qt)
+node_spec=importlib.util.spec_from_file_location('marketforge_node',ROOT/'tools/node_runtime.py')
+node_runtime=importlib.util.module_from_spec(node_spec);node_spec.loader.exec_module(node_runtime)
+duka_spec=importlib.util.spec_from_file_location('marketforge_dukascopy',ROOT/'tools/dukascopy_runtime.py')
+dukascopy_runtime=importlib.util.module_from_spec(duka_spec);duka_spec.loader.exec_module(dukascopy_runtime)
 
 
 DATA_MANAGER_SVG_MEMBER = 'mt5_trading_common/market_data_manager/gui/icons/mt5-data-manager.svg'
@@ -255,7 +260,10 @@ def python_payload(lock,artifacts,destination,platform):
             scripts=names[0].removesuffix('METADATA')+'entry_points.txt'
             if scripts in zip.namelist():pars.read_string(zip.read(scripts).decode('utf-8'))
             for name in pars['console_scripts'] if pars.has_section('console_scripts') else []:
-                if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*',name) or name in entry_points or name.startswith('marketforge-'):
+                if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*',name)
+                        or name.casefold() in {key.casefold() for key in entry_points}
+                        or name.casefold().startswith('marketforge-')
+                        or name.casefold() in {'mt5sim-cpp','mt5sim-gui','mt5-inference-cli'}):
                     raise ValueError('Duplicate/reserved/invalid Python CLI: '+name)
                 entry_points[name]=metadata['Name']
         extras={profile:mf.selected_profile(expected,profile,platform=='windows',component=lock['python'].get('profile_source')=='component') for profile in ('base','full')}
@@ -265,9 +273,12 @@ def python_payload(lock,artifacts,destination,platform):
     config={'version':lock['version'],'python_version':mf.versions(lock['version'])['python'],'lock_digest':mf.digest(lock),
             'supported_versions':lock['python']['supported_versions'],'runner':runner,'torch':lock['python']['torch'],
             'windows_python_id':'Python.Python.'+lock['build']['tool_python'],
-            **({'runtime_layout':lock['runtime_layout']} if mf.managed_layout(lock) else {}),'wheels':records,'entry_points':entry_points,'dependency_locks':inventories}
+            **({'runtime_layout':lock['runtime_layout']} if mf.managed_layout(lock) else {}),
+            **({'dukascopy_node':lock['build']['dukascopy_node']} if mf.managed_layout(lock) and 'dukascopy_node' in lock['build'] else {}),'wheels':records,'entry_points':entry_points,'dependency_locks':inventories}
     mf.write(destination/'python/distribution.json',config)
     shutil.copy2(ROOT/'packaging/python/setup.py',destination/'python/setup.py')
+    if mf.managed_layout(lock):
+        shutil.copy2(ROOT/'packaging/python/terminal_probe.py',destination/'python/terminal_probe.py')
     if platform=='windows':
         shutil.copy2(ROOT/'packaging/python/developer_probe.py',destination/'python/developer_probe.py')
     if platform=='windows':shutil.copy2(ROOT/'packaging/windows/python.ps1',destination/'python/python.ps1')
@@ -275,6 +286,48 @@ def python_payload(lock,artifacts,destination,platform):
 
 
 def shell_text(text):return "'"+text.replace("'","'\\''")+"'"
+
+
+DATA_MANAGER_GUI_LAUNCHER = 'marketforge-data-manager-gui.exe'
+
+
+def compile_data_manager_launcher(payload):
+    """Build a windowed launcher using the Windows inbox .NET Framework compiler."""
+    compiler=Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    if not compiler.is_file():raise ValueError('Windows .NET Framework C# compiler is missing: '+str(compiler))
+    target=payload/'bin'/DATA_MANAGER_GUI_LAUNCHER
+    subprocess.run([str(compiler),'/nologo','/target:winexe','/platform:x64','/optimize+',
+                    '/reference:System.Web.Extensions.dll','/reference:System.Windows.Forms.dll',
+                    '/out:'+str(target.resolve()),str(ROOT/'packaging/windows/data-manager-launcher.cs'),
+                    str(ROOT/'packaging/windows/launcher-common.cs')],
+                   cwd=compiler.parent,check=True,timeout=120)
+    if not target.is_file():raise ValueError('Missing compiled Windows Data Manager GUI launcher')
+    return target
+
+
+def compile_cli_launchers(payload,config):
+    """Compile one console PE, then install it under each own CLI name."""
+    if not config['entry_points']:return
+    compiler=Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    if not compiler.is_file():raise ValueError('Windows .NET Framework C# compiler is missing: '+str(compiler))
+    with tempfile.TemporaryDirectory(prefix='marketforge-cli-',dir=payload.parent) as tmp:
+        target=Path(tmp)/'cli.exe'
+        subprocess.run([str(compiler),'/nologo','/target:exe','/platform:x64','/optimize+',
+                        '/reference:System.Web.Extensions.dll','/out:'+str(target.resolve()),
+                        str(ROOT/'packaging/windows/cli-launcher.cs'),
+                        str(ROOT/'packaging/windows/launcher-common.cs')],cwd=compiler.parent,check=True,timeout=120)
+        if not target.is_file():raise ValueError('Missing compiled Windows CLI launcher')
+        for name in config['entry_points']:
+            executable=payload/'bin'/(name+'.exe')
+            if executable.exists():raise ValueError('CLI launcher would overwrite installed native executable: '+name)
+            shutil.copy2(target,executable)
+
+
+def capture_codepage(variable):
+    # Localized chcp output may end with a period (e.g. "Aktive Codepage: 850.").
+    # Never feed leading whitespace or punctuation back into chcp.
+    return ('set "'+variable+'="\r\n'
+            'for /f "tokens=2 delims=:" %%C in (\'chcp\') do for /f "tokens=1 delims=. " %%D in ("%%C") do set "'+variable+'=%%D"\r\n')
 
 
 def launchers(payload,config,platform):
@@ -289,37 +342,26 @@ def launchers(payload,config,platform):
         launch = ('#!/bin/sh\n'+root_line+'exec "$root/python/launch.sh" '
                   if managed else '#!/bin/sh\nexec /opt/marketforge/python/launch.sh ')
         for name in config['entry_points']:
-            path=directory/name;path.write_text(launch+'run '+shell_text(name)+' "$@"\n');path.chmod(0o755)
+            path=directory/name;path.write_text(launch+'run '+shell_text(name)+' -- "$@"\n');path.chmod(0o755)
         commands=[('marketforge-python-setup','setup'),('marketforge-python-doctor','doctor')]
         if managed:commands.append(('marketforge-terminal','terminal'))
         for name,args in commands:
             path=directory/name;path.write_text(launch+args+' "$@"\n');path.chmod(0o755)
     else:
         managed = mf.managed_layout(config)
-        state=('%MARKETFORGE_HOME%\\Config\\installations\\' if managed else '%LOCALAPPDATA%\\MarketForge\\installations\\')+config['version']+'-'+config['lock_digest'][:16]+'\\python-env.txt'
-        env_header = ('if not defined MARKETFORGE_HOME (\r\n'
-                      '  for /f "tokens=2 delims=:" %%C in (\'chcp\') do set "MF_ROOT_CP=%%C"\r\n'
-                      '  chcp 65001 >nul\r\n'
-                      '  for /f "tokens=2,*" %%A in (\'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MarketForge-'+config['version']+'" /v DataRoot /reg:64 2^>nul\') do if "%%A"=="REG_SZ" set "MARKETFORGE_HOME=%%B"\r\n'
-                      ')\r\n'
-                      'if defined MF_ROOT_CP chcp %MF_ROOT_CP% >nul\r\n'
-                      'if not defined MARKETFORGE_HOME set "MARKETFORGE_HOME=%LOCALAPPDATA%\\MarketForge"\r\n'
-                      'set "MT5_ROOT=%MARKETFORGE_HOME%"\r\n'
-                      'set "MT5_STORE=%MARKETFORGE_HOME%\\MarketData"\r\n'
-                      'set "MT5_MODELS_ROOT=%MARKETFORGE_HOME%\\Models"\r\n'
-                      'set "MT5_ORCHESTRATIONS_ROOT=%MARKETFORGE_HOME%\\Orchestrations"\r\n'
-                      'set "MT5_LOGS_ROOT=%MARKETFORGE_HOME%\\Logs"\r\n'
-                      'set "MT5_REPORTS_ROOT=%MARKETFORGE_HOME%\\Reports"\r\n'
-                      'set "MT5_OUTPUT_ROOT=%MARKETFORGE_HOME%\\Output"\r\n'
-                      'set "MT5_BENCHMARK_ROOT=%MARKETFORGE_HOME%\\Benchmark"\r\n'
-                      'set "MT5_PROJECTS="\r\n') if managed else ''
-
-        if managed:
-            (directory/'marketforge-simulator.cmd').write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'+env_header+'start "" "%~dp0mt5sim-gui.exe" %*\r\n')
-
         for name in config['entry_points']:
-            (directory/(name+'.cmd')).write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\n'+env_header+'if not exist "'+state+'" (\r\n  echo Run marketforge-python-setup first. 1>&2\r\n  exit /b 1\r\n)\r\nfor /f "tokens=2 delims=:" %%C in (\'chcp\') do set "MF_OLD_CP=%%C"\r\nchcp 65001 >nul\r\nfor /f "usebackq delims=" %%P in ("'+state+'") do set "MF_VENV=%%P"\r\nchcp %MF_OLD_CP% >nul\r\n"%MF_VENV%\\Scripts\\'+name+'.exe" %*\r\nexit /b %errorlevel%\r\n')
+            path=directory/(name+'.cmd')
+            if managed:
+                # Compatibility only; the EXE owns all selection and dispatch.
+                path.write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\n"%~dp0'+name+'.exe" %*\r\nexit /b %errorlevel%\r\n',newline='')
+            else:
+                state='%LOCALAPPDATA%\\MarketForge\\installations\\'+config['version']+'-'+config['lock_digest'][:16]+'\\python-env.txt'
+                path.write_text('@echo off\r\nsetlocal DisableDelayedExpansion\r\nif not exist "'+state+'" (\r\n  echo Run marketforge-python-setup first. 1>&2\r\n  exit /b 1\r\n)\r\n'+capture_codepage('MF_OLD_CP')+'if not defined MF_OLD_CP exit /b 1\r\nchcp 65001 >nul\r\nfor /f "usebackq delims=" %%P in ("'+state+'") do set "MF_VENV=%%P"\r\nchcp %MF_OLD_CP% >nul\r\n"%MF_VENV%\\Scripts\\'+name+'.exe" %*\r\nexit /b %errorlevel%\r\n',newline='')
         (directory/'marketforge-python-setup.cmd').write_text('@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Setup -Root "%~dp0.." %*\r\nexit /b %errorlevel%\r\n')
+        (directory/'marketforge-python-doctor.cmd').write_text(
+            '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
+            'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\\python\\python.ps1" -Mode Doctor -Root "%~dp0.." %*\r\n'
+            'exit /b %errorlevel%\r\n')
         if managed:
             (directory/'marketforge-terminal.cmd').write_text(
                 '@echo off\r\nsetlocal DisableDelayedExpansion\r\n'
@@ -414,6 +456,8 @@ def build_windows(lock,payload,output):
     if mf.managed_layout(lock):
         with (build/'build.nsh').open('a',encoding='utf-8') as stream:stream.write('!define MF_MANAGED_LAYOUT\n')
     if (payload/'bin/mt5-data-manager.cmd').is_file():
+        if not (payload/'bin'/DATA_MANAGER_GUI_LAUNCHER).is_file():
+            raise ValueError('Missing Windows Data Manager GUI launcher')
         if not (payload/DATA_MANAGER_ICO).is_file():
             raise ValueError('Missing Windows Data Manager icon')
         with (build/'build.nsh').open('a',encoding='utf-8') as stream:stream.write('!define MF_DATA_MANAGER\n')
@@ -434,8 +478,17 @@ def build_windows(lock,payload,output):
     return filename
 
 
-def package(lock,native,python,output,platform):
+def package(lock,native,python,output,platform,*,node_archive=None,dukascopy_lock=None):
     mf.validate(lock,locked=True)
+    node_settings=lock['build'].get('node_runtime') if mf.managed_layout(lock) else None
+    dukascopy_version=lock['build'].get('dukascopy_node') if node_settings else None
+    frozen=mf.dukascopy_record(lock,required=True)
+    if dukascopy_lock is not None and dukascopy_version is None:
+        raise ValueError('A Dukascopy lock requires an enabled private downloader')
+    if dukascopy_lock is not None and dukascopy_runtime.make_record(dukascopy_runtime.verify_lock(dukascopy_lock,dukascopy_version),dukascopy_version)!=frozen:
+        raise ValueError('External npm lock differs from frozen Suite lock')
+    if node_archive is not None and node_settings is None:
+        raise ValueError('A Node.js archive requires a managed Suite lock with build.node_runtime')
     if output.exists():raise ValueError('Use a NEW packaging output directory')
     output.mkdir(parents=True);(output/'dist').mkdir();payload=output/'payload'
     native_payload(lock,native,payload,platform)
@@ -443,6 +496,24 @@ def package(lock,native,python,output,platform):
         stage_sdk(lock,native,payload,platform)
     config=python_payload(lock,python,payload,platform);launchers(payload,config,platform)
     stage_data_manager_icon(payload,config,platform)
+    if platform=='windows' and mf.managed_layout(lock):compile_cli_launchers(payload,config)
+    if platform=='windows' and 'mt5-data-manager' in config['entry_points']:
+        compile_data_manager_launcher(payload)
+    node_record=duka_record=None
+    if dukascopy_version:
+        # Keep the verified upstream archive available for the build-only npm
+        # implementation, without distributing npm or downloading Node twice.
+        with tempfile.TemporaryDirectory(prefix='marketforge-node-') as tmp:
+            spec=node_runtime.archive_spec(node_settings,platform)
+            archive=Path(node_archive).resolve(strict=True) if node_archive else Path(tmp)/spec['archive']
+            if node_archive is None:node_runtime.download(spec,archive)
+            node_record=node_runtime.stage(node_settings,payload,platform,archive)
+            duka_record=dukascopy_runtime.stage(dukascopy_version,payload,archive,spec,node_runtime,
+                                                package_lock=frozen)
+        for name in ('package-lock.json','licenses.json','SHA256SUMS.json'):
+            shutil.copy2(payload/'runtime/dukascopy'/name,output/('dukascopy-'+name))
+    elif node_settings:
+        node_record=node_runtime.stage(node_settings,payload,platform,node_archive)
     mf.write(payload/'installation.json',{'product':lock['product'],'version':lock['version'],'platform':platform,'lock_digest':mf.digest(lock)})
     if platform == 'windows' and (output/'example-data').is_dir():
         (payload/'SHA256SUMS.json').unlink()
@@ -452,6 +523,8 @@ def package(lock,native,python,output,platform):
     built=build_deb(lock,payload,output,config) if platform=='linux' else build_windows(lock,payload,output)
     report={'success':True,'version':lock['version'],'lock_digest':mf.digest(lock),'installer':built.name,'sha256':sha(built),'python_wheels':config['wheels']}
     if mf.managed_layout(lock):report['payload_sha256']=sha(payload/'installed-payload.json')
+    if node_record is not None:report['node_runtime']=node_record
+    if duka_record is not None:report['dukascopy_runtime']=duka_record
     mf.write(output/'summary.json',report);mf.write(output/'marketforge-versions.json',report)
     return built
 
@@ -461,8 +534,10 @@ if __name__=='__main__':
     parser.add_argument('--lock',type=Path,default=ROOT/'.marketforge/lock.json')
     parser.add_argument('--native',type=Path,required=True);parser.add_argument('--python',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True);parser.add_argument('--platform',choices=('linux','windows'),required=True)
+    parser.add_argument('--node-archive',type=Path,help='Use a local official Node.js archive (locked SHA-256 still required)')
+    parser.add_argument('--dukascopy-lock',type=Path,help='Assert an external npm v3 lock matches the frozen Suite lock')
     args=parser.parse_args()
-    try:print(package(mf.read(args.lock),args.native.resolve(),args.python.resolve(),args.output.resolve(),args.platform))
+    try:print(package(mf.read(args.lock),args.native.resolve(),args.python.resolve(),args.output.resolve(),args.platform,node_archive=args.node_archive,dukascopy_lock=args.dukascopy_lock))
     except Exception as exc:
         if args.output.is_dir():mf.write(args.output/'failure.json',{'success':False,'error':str(exc)})
         raise

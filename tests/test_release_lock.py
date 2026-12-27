@@ -1,3 +1,4 @@
+import base64
 import json
 from pathlib import Path
 import sys
@@ -14,12 +15,27 @@ from release_lock import ASSET, get_lock, put_lock
 class ReleaseLockTests(unittest.TestCase):
     def test_transfer_and_identity(self):
         commit = 'a' * 40
-        lock = mf.freeze(mf.read(ROOT / 'suite.json'), commit, lambda *_: 'b' * 40)
+        manifest=mf.read(ROOT / 'suite.json')
+        lock = mf.freeze(manifest, commit, lambda *_: 'b' * 40)
         store = Mock(version=lock['version'], commit=commit)
+        version=manifest['build']['dukascopy_node']
+        record=mf.load_tool('dukascopy_runtime').make_record({'lockfileVersion':3,'packages':{
+            '':{'dependencies':{'dukascopy-node':version}},'node_modules/dukascopy-node':{
+                'version':version,'resolved':'https://registry.npmjs.org/fixture.tgz',
+                'integrity':'sha512-'+base64.b64encode(b'a'*64).decode()}}},version)
         digest = 'sha256:' + 'c' * 64
         store.put.return_value = {'digest': digest}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'lock.json'
+            path.write_text(json.dumps(lock))
+            with self.assertRaisesRegex(ValueError,'Missing frozen Dukascopy lock'):
+                put_lock(store,path)
+            # Read-only older-RC wheel reuse remains possible; normal restore does not.
+            store.get.side_effect=lambda name,target,checksum:target.write_text(json.dumps(lock))
+            get_lock(store,path,digest,require_dukascopy=False)
+            with self.assertRaisesRegex(ValueError,'Missing frozen Dukascopy lock'):
+                get_lock(store,path,digest)
+            lock['dukascopy_lock']=record
             path.write_text(json.dumps(lock))
             self.assertEqual(put_lock(store, path), digest)
             store.put.assert_called_once_with(ASSET, path)

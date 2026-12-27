@@ -34,8 +34,13 @@ def measured_environment():
 
 
 def python_environment():
-    from importlib.metadata import version
-    return dict(measured_environment(), bootstrap_pip=version('pip'),
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        bootstrap_pip = version('pip')
+    except PackageNotFoundError as exc:
+        # A release build cannot claim an unmeasured bootstrap tool version.
+        raise ValueError('Missing pip metadata in the Python build interpreter; use a pip-enabled environment') from exc
+    return dict(measured_environment(), bootstrap_pip=bootstrap_pip,
                 python_resume_schema='1')
 
 

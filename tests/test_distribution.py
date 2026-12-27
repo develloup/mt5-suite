@@ -31,6 +31,8 @@ class DistributionContracts(unittest.TestCase):
             launcher=(root/'bin/mt5-probe.cmd').read_text()
             self.assertIn('chcp 65001',launcher)
             self.assertIn('chcp %MF_OLD_CP%',launcher)
+            self.assertIn('tokens=1 delims=. ',launcher)
+            self.assertNotIn('set "MF_OLD_CP=%%C"',launcher)
             self.assertIn('"%MF_VENV%\\Scripts\\mt5-probe.exe" %*',launcher)
             self.assertNotIn('pip install',launcher)
 

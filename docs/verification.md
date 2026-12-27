@@ -188,3 +188,177 @@ with the shipped demo EA: the input report must identify the disposable root,
 store and provider, the result must complete, and four ticks and two M1 bars
 must be processed. Release evidence must include every check. No real
 provider data or network access is required by this qualification.
+
+### Windows Data Manager launch (P38a)
+
+Desktop and Start Menu shortcuts use `bin/marketforge-data-manager-gui.exe`,
+compiled as a Windows GUI-subsystem executable with the Windows .NET Framework
+4.x C# compiler. It reads the registered (or explicitly overridden) user root
+and UTF-8 venv pointer without CMD, PowerShell or console codepage conversion,
+then launches the selected `pythonw.exe`. No system Python discovery or setup
+is performed on GUI startup. The bootstrap checks the installed lock and venv
+identity, dispatches the installed Data Manager entry point and logs startup
+and Python exceptions to `Logs/DataManager/launcher-*.log`. Errors are shown
+in a dialog with the log path; `--check` is a noninteractive qualification
+probe. The normal `mt5-data-manager.cmd` console command remains available.
+The shared Windows preflight compiles and runs the same GUI launcher against a
+fixture venv with Unicode paths, and checks localized `chcp` parsing. Final
+installation qualification additionally runs its probe against the actual
+installed Common package and retains the existing visible-GUI/data-roundtrip
+qualification. Download subprocess handling and the Node runtime are separate
+changes; this check does not exercise external network access.
+
+### Windows native Simulator launch (P38b)
+
+Both installed Simulator shortcuts must target the native `bin/mt5sim-gui.exe`
+with no arguments and the installed `bin` working directory. The old
+`marketforge-simulator.cmd` is no longer packaged and is removed when
+reinstalling an earlier managed RC of the same version. Terminal launchers
+and the Python Data Manager GUI launcher are unchanged.
+
+The release runner inspects both actual shortcuts via WScript.Shell, checks
+the GUI PE subsystem and deployed native Qt style, then directly invokes
+`--gui-probe` with the shortcut working directory and a system-only-plus-bin
+PATH, without Python setup, console suppression flags or a launcher-supplied
+`MARKETFORGE_HOME`. The real MainWindow probe also runs after installation
+with a non-default registered Unicode data root. The accompanying native CLI
+path check verifies that root independently; it is not a GUI path readout.
+Both GUI probes must show a native Windows style and a window before release
+qualification succeeds. An interactive click and visual check for console
+flash on Windows remains part of manual acceptance.
+
+### Private Node.js provisioning (P38c1)
+
+The current manifest pins Node.js 24.24.0 LTS; the original Linux x64 tar.xz
+and Windows x64 ZIP SHA-256 values are taken from the upstream release's
+[SHASUMS](https://nodejs.org/en/blog/release/v24.24.0#shasums).
+Installer packaging accepts only the version/platform archive defined by the
+frozen lock, never an ambient Node executable. It reads two regular archive
+members (the executable and license), rejects ambiguous, missing or linked
+members, and probes the resulting absolute executable with a clean environment
+for the exact version, platform and x64 architecture. The package inventory
+includes all three private runtime files. Fixture tests cover both formats,
+invalid archive and executable identities, and private placement in an actual
+DEB without exporting node/npm/npx. The test fixtures do not fetch Node.
+The later P38c4 release qualification will exercise the real installed
+downloader without a global Node installation.
+
+### Private Dukascopy provisioning (P38c2)
+
+Package fixture tests cover extraction of the build-only npm CLI from both
+Node archive formats, explicit private Node invocation and project-local npm
+configuration, rejection of foreign/unpinned npm lock entries and installation
+of the full dependency tree into the private payload. npm ci must not modify
+the selected package-lock. The actual installer build probes the selected
+Dukascopy JavaScript CLI with --help. Common tests exercise direct invocation,
+error without fallback, Unicode paths, and the installation marker.
+The complete immutable transitive lock and release reuse contract are added
+in P38c3, followed by installed-runtime qualification in P38c4.
+
+### Frozen Dukascopy graph (P38c3)
+
+The controller freezes the npm graph before storing the release lock.
+Tests verify canonical SHA-256, registry and SHA-512 pins, no re-resolution
+on packaging or draft resume, and graph reuse with unchanged runtime pins.
+Packaging reports include the lock, license inventory and file inventory;
+installer verification binds these reports to the frozen graph. Fixtures
+exercise both platform archive layouts without accessing npm. Actual npm
+resolution and CLI behavior are verified by the release build and P38c4.
+
+
+### Installed private Dukascopy qualification (P38c4)
+
+For each required installer phase (native-only, fresh installation, reinstall,
+upgrade when configured, and the Windows custom-data-root installation), the
+qualification checks the installed Node binary, its license, downloader
+package-lock, license inventory and file inventory against the installer
+packaging evidence. The actual private binary must report the locked Node
+version, correct platform and x64 architecture, and run the actual bundled
+Dukascopy JavaScript CLI with `--help`. The process uses an empty disposable
+PATH and removes inherited NODE_/NPM_ variables; no system Node/npm/npx is used.
+The private runtime is not exported in the public bin directory.
+
+The fresh and upgrade Python installations additionally execute
+`tools/check_dukascopy.py` using the installed isolated venv. The probe verifies
+that Common resolves the private CLI from the venv marker without an
+installation-root environment override. It tests rejection of a mismatched
+package version, foreign npx override, missing Node, missing CLI, and a
+nonzero child exit. A separate disposable runtime shadow uses the real
+installed Node executable and a deterministic JavaScript fixture in place
+of the provider CLI, with no mocked child process. It exercises Common's
+normal downloader, including argument delivery, Unicode paths, injection
+variable filtering, exact tick/volume conversion, Parquet, SQLite day
+coverage and idempotent resynchronization. The real provider CLI is not
+modified; no live Dukascopy request or registry access is involved.
+
+Both runtime identity and per-phase probe evidence are mandatory for release
+assembly/approval when the frozen Dukascopy graph is enabled. Earlier releases
+without such a graph retain their existing qualification contract.
+
+
+### Terminal isolation and command qualification (P38d)
+
+The installed `terminal_probe.py` is executed from the same Bash/cmd shell
+family as normal terminal startup. The verification injects foreign Python,
+Conda, MT5SIM, SDK, Node/npm and Qt settings plus a foreign PATH directory.
+The probe must observe the selected venv and installed native bin first,
+no foreign PATH directory, only the managed MT5 workspace variables, and
+the isolated Python interpreter. All installed console-script names must
+resolve to the selected venv; native simulator and inference CLI commands
+must resolve to the installed native bin. It also checks the configured
+private Node/JavaScript pair through installed Common, without exporting
+Node or making a provider request. A foreign installation marker blocks
+startup.
+
+Fresh and upgraded installations capture separate terminal reports; Windows
+also captures the initialized Developer Terminal and its actual MSVC
+compile/link/execute probe. Release assembly treats these reports as
+mandatory when the frozen Dukascopy graph is present and validates Windows
+paths lexically even on the Linux release controller. The actual interactive
+desktop experience is still a manual acceptance check. No global
+environment or shell startup files are modified.
+
+
+### Installed CLI dispatch (P38e)
+
+The platform preflight creates a real isolated venv with a small deterministic
+console-script distribution and embedded build identity; it does not install
+dependencies or contact a provider. The generated public launcher must
+preserve Unicode, spaces, empty arguments, literal quotes, backslashes,
+shell metacharacters, the explicit `--` separator, the caller's working
+directory, stdout/stderr and the entry point's exit code. Missing/foreign
+pointers, an incorrect installation marker and mismatched installed wheel
+identity must fail. On a Windows runner the actual console PE launcher is
+compiled and executed, including a compatibility CMD smoke test. Linux
+uses the real relocatable public symlink and replaces the bootstrap process
+with the selected isolated venv interpreter.
+
+For both fresh and upgraded installers the release qualification invokes
+`--version` and `--help` for every own CLI through the delivered public
+launcher, with deliberately foreign development settings, from a disposable
+caller directory. It exercises missing and escaped venv pointers using a
+separate data root without modifying the installed environment. Windows
+also verifies the compatibility CMD version call. Each phase's exact entry
+point set, version, launcher identity and successful checks are mandatory
+in final release evidence for the frozen Dukascopy baseline. Live provider
+download qualification remains outside these deterministic checks.
+
+### Registered Windows Python integration (P38f)
+
+The native GUI and console launchers compile the same C# selection code. The
+windowed launcher also checks the configured own-wheel identity before loading
+the entry point, retains its diagnostic log and requires isolated pythonw.exe.
+The installed Python doctor is called via its delivered CMD wrapper after
+fresh setup and after upgrade (when applicable). Its reported path, pointer,
+baseline and selected environment are compared with the installation and
+Terminal probe. Its operation does not change the selected environment.
+
+The separate native-only installation with a registered Unicode custom data
+root runs the doctor, CLI, GUI (if delivered) and Terminal without an explicit
+data-root environment override. The doctor must select the custom root and
+report no configured Python; the other launchers must reject missing setup
+rather than fall back to the previous default-root venv. This deliberately
+does not install a third full set of Python dependencies for the custom-root
+probe. The regular fresh/upgrade phases exercise real configured environments.
+The release controller requires these Windows doctor reports when the frozen
+Dukascopy graph is enabled.

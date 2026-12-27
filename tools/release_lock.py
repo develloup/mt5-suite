@@ -13,8 +13,9 @@ from artifact_store import ReleaseArtifactStore
 ASSET = 'marketforge-suite-lock.json'
 
 
-def validate_lock(path, store):
+def validate_lock(path, store, *, require_dukascopy=True):
     lock = mf.validate(mf.read(path), locked=True)
+    mf.dukascopy_record(lock,required=require_dukascopy)
     if (lock['version'], lock['suite_commit']) != (store.version, store.commit):
         raise ValueError('Lock does not match release identity')
     return lock
@@ -25,13 +26,13 @@ def put_lock(store, path):
     return store.put(ASSET, path)['digest']
 
 
-def get_lock(store, path, digest):
+def get_lock(store, path, digest, *, require_dukascopy=True):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as directory:
         temporary = Path(directory) / 'lock.json'
         store.get(ASSET, temporary, digest)
-        validate_lock(temporary, store)
+        validate_lock(temporary, store, require_dukascopy=require_dukascopy)
         os.replace(temporary, path)
 
 

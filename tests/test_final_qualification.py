@@ -51,6 +51,12 @@ class FinalQualificationTests(unittest.TestCase):
                     for key in ('installed_sdk','example_sources','windows_shortcuts','developer_terminal','developer_compiler','custom_data_root','remove_old','example_selection'):
                         checks[key]=True
                     evidence['payloads']['custom_data_root']='c'*64
+                    with self.assertRaisesRegex(ValueError,'custom data root'):
+                        mf.verify_installation_evidence(lock,evidence,root,platform)
+                    evidence['custom_data_root_gui']={**evidence['desktop_gui'],'style':'fusion'}
+                    with self.assertRaisesRegex(ValueError,'custom data root'):
+                        mf.verify_installation_evidence(lock,evidence,root,platform)
+                    evidence['custom_data_root_gui']=dict(evidence['desktop_gui'])
                 mf.verify_installation_evidence(lock,evidence,root,platform)
                 dm={**evidence,'environment':{'entry_points':['mt5-data-manager']},
                     'checks':dict(checks)}

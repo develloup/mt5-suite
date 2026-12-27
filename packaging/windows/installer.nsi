@@ -57,6 +57,11 @@ Section "Simulator, Inference und SDK" Native
   SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
+!ifdef MF_MANAGED_LAYOUT
+  ; Reinstalling an earlier RC of the same version must not leave the
+  ; retired console wrapper outside the new payload/uninstall inventory.
+  Delete "$INSTDIR\bin\marketforge-simulator.cmd"
+!endif
   File /r "${MF_PAYLOAD}\*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MarketForge-${MF_VERSION}" "DisplayName" "MarketForge Suite ${MF_VERSION}"
@@ -132,11 +137,8 @@ Section "Simulator" MenuSimulator
   SetShellVarContext current
   SetOutPath "$INSTDIR\bin"
   CreateDirectory "$SMPROGRAMS\MarketForge ${MF_VERSION}"
-!ifdef MF_MANAGED_LAYOUT
-  CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Simulator.lnk" "$INSTDIR\bin\marketforge-simulator.cmd" "" "$INSTDIR\bin\mt5sim-gui.exe" 0
-!else
+  ; The native GUI resolves the registered data root itself; no console wrapper.
   CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Simulator.lnk" "$INSTDIR\bin\mt5sim-gui.exe"
-!endif
 SectionEnd
 Section "MarketForge Terminal" MenuTerminal
   SetShellVarContext current
@@ -153,7 +155,7 @@ Section "Data Manager" MenuDataManager
   SetShellVarContext current
   SetOutPath "$INSTDIR\bin"
   CreateDirectory "$SMPROGRAMS\MarketForge ${MF_VERSION}"
-  CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Data Manager.lnk" "$INSTDIR\bin\mt5-data-manager.cmd" "" "$INSTDIR\share\icons\marketforge-data-manager.ico" 0
+  CreateShortCut "$SMPROGRAMS\MarketForge ${MF_VERSION}\Data Manager.lnk" "$INSTDIR\bin\marketforge-data-manager-gui.exe" "" "$INSTDIR\share\icons\marketforge-data-manager.ico" 0
 SectionEnd
 !endif
 !ifdef MF_SDK
@@ -192,11 +194,8 @@ SectionEnd
 Section "Simulator" DesktopSimulator
   SetShellVarContext current
   SetOutPath "$INSTDIR\bin"
-!ifdef MF_MANAGED_LAYOUT
-  CreateShortCut "$DESKTOP\MarketForge ${MF_VERSION} Simulator.lnk" "$INSTDIR\bin\marketforge-simulator.cmd" "" "$INSTDIR\bin\mt5sim-gui.exe" 0
-!else
+  ; The native GUI resolves the registered data root itself; no console wrapper.
   CreateShortCut "$DESKTOP\MarketForge ${MF_VERSION} Simulator.lnk" "$INSTDIR\bin\mt5sim-gui.exe"
-!endif
 SectionEnd
 !ifdef MF_MANAGED_LAYOUT
 Section "MarketForge Terminal" DesktopTerminal
@@ -209,7 +208,7 @@ SectionEnd
 Section "Data Manager" DesktopDataManager
   SetShellVarContext current
   SetOutPath "$INSTDIR\bin"
-  CreateShortCut "$DESKTOP\MarketForge ${MF_VERSION} Data Manager.lnk" "$INSTDIR\bin\mt5-data-manager.cmd" "" "$INSTDIR\share\icons\marketforge-data-manager.ico" 0
+  CreateShortCut "$DESKTOP\MarketForge ${MF_VERSION} Data Manager.lnk" "$INSTDIR\bin\marketforge-data-manager-gui.exe" "" "$INSTDIR\share\icons\marketforge-data-manager.ico" 0
 SectionEnd
 !endif
 SectionGroupEnd

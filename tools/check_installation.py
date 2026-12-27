@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import stat
 import sys
+import tempfile
 import time
 import traceback
 
@@ -168,10 +169,10 @@ class Verification:
                        'upgrade_from':lock.get('verification',{}).get('upgrade_from'),'profile':'base',
                        'python':sys.version,'platform':sys.platform}
 
-    def command(self,args,timeout=600,env=None,expect_error=None):
+    def command(self,args,timeout=600,env=None,expect_error=None,cwd=None):
         with (self.output/'commands.log').open('a',encoding='utf-8') as stream:
             stream.write('\n$ '+(args if isinstance(args,str) else repr(list(map(str,args))))+'\n');stream.flush()
-            result=subprocess.run(args if isinstance(args,str) else list(map(str,args)),cwd=self.output,
+            result=subprocess.run(args if isinstance(args,str) else list(map(str,args)),cwd=self.output if cwd is None else cwd,
                 env=env or self.env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                 text=True,encoding='utf-8',errors='replace',timeout=timeout)
             stream.write(result.stdout);stream.write(f'\nExit: {result.returncode}\n')
@@ -372,17 +373,18 @@ class Verification:
                 if (windows_programs(True)/('MarketForge '+version+' '+name+'.lnk')).is_file()!=expected:
                     raise ValueError('Incorrect Desktop state: '+name)
         if present and managed:
-            # The current GUI launcher sets the registered root without Python.
+            # Simulator shortcuts directly target the native GUI, not a shell.
             ps=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
             script=("$s=New-Object -ComObject WScript.Shell;"
                     "$l=$s.CreateShortcut($env:MF_SHORTCUT);"
                     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
-                    "@{target=$l.TargetPath;arguments=$l.Arguments;icon=$l.IconLocation}|ConvertTo-Json -Compress")
-            targets=[('Simulator',root/'bin'/('marketforge-simulator.cmd' if version==self.lock['version'] else 'mt5sim-gui.exe')),
+                    "@{target=$l.TargetPath;arguments=$l.Arguments;icon=$l.IconLocation;working_directory=$l.WorkingDirectory}|ConvertTo-Json -Compress")
+            targets=[('Simulator',root/'bin/mt5sim-gui.exe'),
                      ('MarketForge Terminal',root/'bin/marketforge-terminal.cmd')]
             if version==self.lock['version']:
                 targets.append(('MarketForge Developer Terminal',root/'bin/marketforge-developer-terminal.cmd'))
-            if manager_present:targets.append(('Data Manager',root/'bin/mt5-data-manager.cmd'))
+            if manager_present:targets.append(('Data Manager',root/'bin'/('marketforge-data-manager-gui.exe'
+                                       if version==self.lock['version'] else 'mt5-data-manager.cmd')))
             shortcuts=[(menu/(name+'.lnk'),name,target) for name,target in targets]
             if version==self.lock['version']:
                 desktop_names={'MarketForge Terminal':'Terminal','MarketForge Developer Terminal':'Developer Terminal'}
@@ -391,7 +393,11 @@ class Verification:
                 values=json.loads(self.command([ps,'-NoProfile','-NonInteractive','-Command',script],
                                      env={**self.env,'MF_SHORTCUT':str(shortcut)},timeout=30))
                 if Path(values['target']).resolve()!=target.resolve() or values['arguments']:
-                    raise ValueError('Wrong Start Menu target: '+name)
+                    raise ValueError('Wrong shortcut target or arguments: '+str(shortcut))
+                if name=='Simulator' and version==self.lock['version']:
+                    if (not values.get('working_directory')
+                            or Path(values['working_directory']).resolve()!=target.parent.resolve()):
+                        raise ValueError('Wrong Simulator shortcut working directory: '+str(shortcut))
                 if name=='Data Manager' and version==self.lock['version']:
                     expected_icon=root/'share/icons/marketforge-data-manager.ico'
                     location,separator,index=values.get('icon','').rpartition(',')
@@ -411,6 +417,20 @@ class Verification:
         self.checked['example_sources']=True
         self.checked['windows_shortcuts']=True
 
+    def windows_simulator_probe(self,root):
+        # Match the checked Desktop/Start Menu launch target and working
+        # directory. Do not mask a console-subsystem regression with
+        # CREATE_NO_WINDOW, and do not inject MARKETFORGE_HOME or Python.
+        qt.verify_windows_gui(root)
+        binary=root/'bin'
+        system=Path(os.environ['SystemRoot'])
+        clean={k:v for k,v in self.env.items() if not k.startswith(('PYTHON','PIP_','QT_'))
+               and k not in ('MARKETFORGE_HOME','VIRTUAL_ENV','CONDA_PREFIX','QTDIR')}
+        clean['PATH']=os.pathsep.join(map(str,[binary,system/'System32',system]))
+        clean['QT_QPA_PLATFORM']='windows'
+        report=self.command([binary/'mt5sim-gui.exe','--gui-probe'],env=clean,cwd=binary,timeout=60)
+        return qt.verify_gui_probe(report,True,desktop=True)
+
     def native_only(self,root):
         # No Python setup and no inherited SDK/Python path. Verify a real
         # MainWindow, not just the executable's version/help output.
@@ -421,22 +441,22 @@ class Verification:
         clean={k:v for k,v in self.env.items() if not k.startswith(('PYTHON','PIP_'))}
         binary=root/'bin'
         if self.windows:
-            qt.verify_windows_gui(root)
             system=Path(os.environ['SystemRoot'])
             clean['PATH']=os.pathsep.join(map(str,[binary,system/'System32',system]))
         else:
             clean['PATH']='/usr/bin:/bin'
         clean['QT_QPA_PLATFORM']='windows' if self.windows else 'offscreen'
-        report=self.command([binary/('mt5sim-gui.exe' if self.windows else 'mt5sim-gui'),'--gui-probe'],env=clean,timeout=60)
-        self.evidence['gui_startup']=qt.verify_gui_probe(report,self.windows)
         if self.windows:
-            desktop=report
+            self.evidence['gui_startup']=self.windows_simulator_probe(root)
+            self.evidence['desktop_gui']=self.evidence['gui_startup']
         else:
+            report=self.command([binary/'mt5sim-gui','--gui-probe'],env=clean,timeout=60)
+            self.evidence['gui_startup']=qt.verify_gui_probe(report,False)
             # Offscreen is useful for CI generally, but not a desktop test.
             # Xvfb exercises the actual shipped xcb platform plugin.
             clean['QT_QPA_PLATFORM']='xcb'
             desktop=self.command(['xvfb-run','-a',binary/'mt5sim-gui','--gui-probe'],env=clean,timeout=60)
-        self.evidence['desktop_gui']=qt.verify_gui_probe(desktop,self.windows,desktop=True)
+            self.evidence['desktop_gui']=qt.verify_gui_probe(desktop,False,desktop=True)
         self.checked['desktop_gui']=True
         paths=self.command([binary/'mt5sim-cpp.exe' if self.windows else '/usr/bin/mt5sim-cpp','--marketforge-paths'],env=clean)
         mf.verify_managed_paths(root,user,paths)
@@ -566,44 +586,235 @@ class Verification:
         target=Path(pointer.read_text(encoding='utf-8').strip())
         if not target.resolve().is_relative_to((cache/('.venv' if managed else 'venvs')/key).resolve()):raise ValueError('Venv outside per-user installation')
         marker=target/'marketforge-environment.json';identity=mf.read(marker)
-        if identity!={'version':self.lock['version'],'lock_digest':mf.digest(self.lock),'python':self.lock['build']['tool_python'],'profile':'base'}:
+        expected_identity={'version':self.lock['version'],'lock_digest':mf.digest(self.lock),'python':self.lock['build']['tool_python'],'profile':'base'}
+        if mf.dukascopy_record(self.lock):expected_identity['installation_root']=str(root.resolve())
+        if identity!=expected_identity:
             raise ValueError('Incorrect installed environment identity')
         executable=target/('Scripts/python.exe' if self.windows else 'bin/python')
         self.command([executable,'-X','utf8','-I','-m','pip','--isolated','check'])
         code='import importlib.metadata as m,json,site,sys; assert sys.prefix!=sys.base_prefix and not site.ENABLE_USER_SITE; assert all(m.version(n)==sys.argv[2] for n in json.loads(sys.argv[1]))'
         self.command([executable,'-X','utf8','-I','-c',code,json.dumps([r['name'] for r in config['wheels']]),config['python_version']])
-        for name in config['entry_points']:
-            launcher=root/'bin'/(name+('.cmd' if self.windows else ''))
-            for option in ('--version','--help'):
-                args=[str(launcher),option]
-                if self.windows:args=cmd_command(os.environ['ComSpec'],launcher,option)
-                text=self.command(args,timeout=120)
-                if option=='--version':installed_version(text,self.lock['version'])
+        self.cli(root,target,config)
+        if mf.dukascopy_record(self.lock):self.dukascopy_common(executable,config,root)
         if 'mt5-data-manager' in config['entry_points']:
+            if self.windows:self.data_manager_launcher(root,target,cache)
             self.data_manager_gui(executable,config,root)
         if managed:
-            launcher=root/'bin'/('marketforge-terminal.cmd' if self.windows else 'marketforge-terminal')
-            args=cmd_command(os.environ['ComSpec'],launcher,'-Check') if self.windows else [launcher,'--check']
-            terminal=json.loads(self.command(args,timeout=120))
-            for name,path in [('prefix',target),('virtual_env',target),('cwd',cache),('root',cache),('store',cache/'MarketData'),('models',cache/'Models')]:
-                if Path(terminal[name]).resolve()!=path.resolve():raise ValueError('Wrong terminal '+name)
-            if not terminal['isolated']:raise ValueError('Terminal did not activate venv')
-            if self.windows:
-                developer=json.loads(self.command(cmd_command(os.environ['ComSpec'],root/'bin/marketforge-developer-terminal.cmd','-Check'),timeout=180).splitlines()[-1])
-                if not developer['msvc_ready'] or not developer['compiler_probe']:
-                    raise ValueError('Developer Terminal failed MSVC x64 compile/link/run qualification')
-                self.checked['developer_compiler']=True
-                for name,path in [('prefix',target),('virtual_env',target),('root',cache),('sdk',root/'sdk')]:
-                    if Path(developer[name]).resolve()!=path.resolve():raise ValueError('Wrong developer terminal '+name)
-                if not developer['isolated']:raise ValueError('Developer terminal did not activate venv')
-                self.checked['developer_terminal']=True
-            self.checked['terminal']=True
+            self.terminal(root,target,cache,config)
+            if self.windows and mf.dukascopy_record(self.lock):
+                phase='upgrade' if 'upgrade' in self.evidence.get('payloads',{}) else 'fresh'
+                self.windows_python_doctor(root,cache,phase,target)
         self.checked['python']=True
         self.evidence['environment']={'path':str(target),'identity':identity,'entry_points':sorted(config['entry_points'])}
         snapshot=(marker,marker.read_bytes(),marker.stat().st_mtime_ns)
         self.venvs.append((target,snapshot))
         self.user_files[pointer]=pointer.read_bytes()
         return snapshot
+
+    def cli(self,root,target,config):
+        managed=mf.managed_layout(self.lock)
+        phase='upgrade' if 'upgrade' in self.evidence.get('payloads',{}) else 'fresh'
+        foreign=self.user/'foreign CLI environment'
+        (foreign/'bin').mkdir(parents=True,exist_ok=True)
+        env={**self.env,'VIRTUAL_ENV':str(foreign),'CONDA_PREFIX':str(foreign),
+             'MT5_ROOT':str(foreign),'MT5_STORE':str(foreign/'MarketData'),
+             'MT5_PROJECTS':str(foreign),'MT5SIM_FILES_ROOT':str(foreign),
+             'MARKETFORGE_INSTALL_ROOT':str(foreign),'PYTHONPATH':str(foreign),
+             'NODE_OPTIONS':'--marketforge-invalid-option','NPM_CONFIG_REGISTRY':'http://127.0.0.1:1',
+             'QT_PLUGIN_PATH':str(foreign),'PATH':str(foreign/'bin')+os.pathsep+self.env.get('PATH',os.defpath)}
+        caller=self.output/'CLI caller ü';caller.mkdir(exist_ok=True)
+        commands={}
+        for name in sorted(config['entry_points']):
+            suffix=('.exe' if managed else '.cmd') if self.windows else ''
+            launcher=root/'bin'/(name+suffix)
+            for option in ('--version','--help'):
+                args=[launcher,option]
+                if self.windows and not managed:args=cmd_command(os.environ['ComSpec'],launcher,option)
+                text=self.command(args,timeout=120,env=env if managed else self.env,cwd=caller)
+                if option=='--version':installed_version(text,self.lock['version'])
+                elif not text.strip():raise ValueError('Installed CLI returned empty help: '+name)
+            commands[name]={'launcher':str(launcher),'version':self.lock['version'],'help':True}
+        if not managed:return
+        report={'commands':commands,'isolated_invocation':True}
+        if mf.dukascopy_record(self.lock):
+            name='mt5-download-dukascopy-ticks'
+            launcher=root/'bin'/(name+('.exe' if self.windows else ''))
+            if name not in commands:raise ValueError('Missing installed Dukascopy CLI')
+            # Exercise the compatibility CMD once. The native EXE is primary.
+            if self.windows:
+                compat=root/'bin'/(name+'.cmd')
+                installed_version(self.command(cmd_command(os.environ['ComSpec'],compat,'--version'),
+                                               env=env,cwd=caller,timeout=120),self.lock['version'])
+                report['windows_cmd_compatible']=True
+            # A disposable data root cannot reuse the real venv pointer.
+            with tempfile.TemporaryDirectory(prefix='CLI foreign root ü ',dir=self.output) as directory:
+                other=Path(directory);other_env={**env,'MARKETFORGE_HOME':str(other)}
+                self.command([launcher,'--version'],env=other_env,cwd=caller,timeout=60,
+                             expect_error='Python tools are not configured')
+                pointer=other/'Config/installations'/(config['version']+'-'+config['lock_digest'][:16])/'python-env.txt'
+                pointer.parent.mkdir(parents=True,exist_ok=True)
+                pointer.write_text(str(target)+'\n',encoding='utf-8')
+                self.command([launcher,'--version'],env=other_env,cwd=caller,timeout=60,
+                             expect_error='Environment pointer escaped its installation')
+            report.update(missing_pointer_rejected=True,foreign_pointer_rejected=True)
+        self.evidence.setdefault('cli_phases',{})[phase]=report
+        self.checked['cli']=True
+
+    def terminal(self,root,target,cache,config):
+        platform='windows' if self.windows else 'linux'
+        private=self.evidence.get('installer',{}).get('private_runtime')
+        phase='upgrade' if 'upgrade' in self.evidence.get('payloads',{}) else 'fresh'
+        # Inject development settings deliberately, even on a clean runner.
+        foreign=self.user/'foreign terminal environment'
+        foreign.mkdir(exist_ok=True)
+        for directory in (foreign/'bin',foreign/'Scripts'):
+            directory.mkdir(exist_ok=True)
+        env={**self.env,'VIRTUAL_ENV':str(foreign),'CONDA_PREFIX':str(foreign),
+             'MT5SIM_RUNTIME_DATA_ROOT':str(foreign),'MT5SIM_FILES_ROOT':str(foreign),
+             'MARKETFORGE_INSTALL_ROOT':str(foreign),'MARKETFORGE_SDK_ROOT':str(foreign),
+             'NODE_OPTIONS':'--marketforge-invalid-option','NPM_CONFIG_REGISTRY':'http://127.0.0.1:1',
+             'PYTHONPATH':str(foreign),'QT_PLUGIN_PATH':str(foreign),
+             'PATH':str(foreign/'bin')+os.pathsep+self.env.get('PATH',os.defpath)}
+        launcher=root/'bin'/('marketforge-terminal.cmd' if self.windows else 'marketforge-terminal')
+        args=cmd_command(os.environ['ComSpec'],launcher,'-Check') if self.windows else [launcher,'--check']
+        terminal=json.loads(self.command(args,env=env,timeout=120))
+        mf.verify_terminal_report(terminal,platform,installation=root,user=cache,target=target,
+                                  entry_points=config['entry_points'],private_runtime=private)
+        for path in terminal['path_entries']:
+            if Path(path).resolve().is_relative_to(foreign.resolve()):
+                raise ValueError('Terminal retained a foreign environment PATH')
+        self.evidence.setdefault('terminal_phases',{})[phase]=terminal
+        if self.windows:
+            args=cmd_command(os.environ['ComSpec'],root/'bin/marketforge-developer-terminal.cmd','-Check')
+            developer=json.loads(self.command(args,env=env,timeout=180).splitlines()[-1])
+            mf.verify_terminal_report(developer,platform,installation=root,user=cache,target=target,
+                                      entry_points=config['entry_points'],private_runtime=private,developer=True)
+            for path in developer['path_entries']:
+                if Path(path).resolve().is_relative_to(foreign.resolve()):
+                    raise ValueError('Developer Terminal retained a foreign environment PATH')
+            self.evidence.setdefault('developer_terminal_phases',{})[phase]=developer
+            self.checked['developer_compiler']=True
+            self.checked['developer_terminal']=True
+        self.checked['terminal']=True
+
+    def dukascopy_common(self,executable,config,root):
+        env={key:value for key,value in self.env.items() if key.upper()!='MARKETFORGE_INSTALL_ROOT'}
+        output=self.command([executable,'-X','utf8','-I',ROOT/'tools/check_dukascopy.py',
+                             '--root',root,'--package',self.lock['dukascopy_lock']['package'],
+                             '--version',config['python_version']],env=env,timeout=180)
+        prefix='[DUKASCOPY_COMMON] '
+        rows=[line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+        if len(rows)!=1:raise ValueError('Missing unique installed Common/Dukascopy report')
+        report=json.loads(rows[0]);mf.verify_dukascopy_common(report,self.lock)
+        phase='upgrade' if 'upgrade' in self.evidence.get('payloads',{}) else 'fresh'
+        self.evidence.setdefault('dukascopy_common_phases',{})[phase]=report
+        self.checked['dukascopy_common']=True
+
+    def private_runtime(self,root,phase):
+        """Check actual installed bytes and execute the real bundled CLI offline."""
+        node_root=root/'runtime/node';duka_root=root/'runtime/dukascopy'
+        node=mf.read(node_root/'runtime.json');duka=mf.read(duka_root/'runtime.json')
+        identity=mf.private_runtime_identity(node,duka)
+        expected=self.evidence['installer']['private_runtime']
+        if identity!=expected:raise ValueError('Installed private runtime metadata differs from packaging')
+        exe=node_root/('node.exe' if self.windows else 'node')
+        cli=duka_root/duka['entry']
+        if not cli.resolve().is_relative_to(duka_root.resolve()):raise ValueError('Private CLI escaped runtime')
+        for directory in (node_root,duka_root):
+            for file in directory.rglob('*'):
+                if file.is_symlink() or (hasattr(file,'is_junction') and file.is_junction()):
+                    raise ValueError('Linked installed private runtime file: '+str(file))
+        actual={p.name:mf.file_sha256(p) for p in node_root.iterdir() if p.is_file() and p.name!='runtime.json'}
+        if actual!=node['files'] or set(actual)!={exe.name,'LICENSE'}:
+            raise ValueError('Installed private Node inventory mismatch')
+        inventory=mf.read(duka_root/'SHA256SUMS.json')
+        actual={p.relative_to(duka_root).as_posix():mf.file_sha256(p) for p in duka_root.rglob('*')
+                if p.is_file() and p not in (duka_root/'runtime.json',duka_root/'SHA256SUMS.json')}
+        if (actual!=inventory or mf.file_sha256(duka_root/'SHA256SUMS.json')!=duka['file_inventory_sha256']
+                or actual.get('licenses.json')!=duka['license_inventory_sha256']
+                or actual.get('package-lock.json')!=duka['package_lock_sha256']
+                or mf.read(duka_root/'package-lock.json')!=self.lock['dukascopy_lock']['package_lock']):
+            raise ValueError('Installed private downloader inventory mismatch')
+        if any((root/'bin'/name).exists() for name in ('node','node.exe','npm','npm.cmd','npx','npx.cmd')):
+            raise ValueError('Private runtime leaked into public bin')
+        env={key:value for key,value in self.env.items() if not key.upper().startswith(('NODE_','NPM_'))}
+        with tempfile.TemporaryDirectory(prefix='private-runtime-',dir=self.output) as directory:
+            cwd=Path(directory);env['PATH']=str(cwd)
+            probe=json.loads(self.command([exe,'-p','JSON.stringify({version:process.version,platform:process.platform,arch:process.arch})'],
+                                          timeout=30,env=env,cwd=cwd))
+            help_text=self.command([exe,cli,'--help'],timeout=60,env=env,cwd=cwd)
+            if '--instrument' not in help_text or '--date-from' not in help_text:
+                raise ValueError('Installed Dukascopy help lacks required options')
+            if any(cwd.iterdir()):raise ValueError('Private CLI probe wrote unexpected files')
+        report={'identity':identity,'node_probe':probe,'cli_help':True,'isolated_path':True}
+        mf.verify_private_runtime_probe(report,expected,'windows' if self.windows else 'linux')
+        self.evidence.setdefault('private_runtime_phases',{})[phase]=report
+        self.checked['private_runtime']=True
+
+    def windows_python_doctor(self,root,cache,phase,target=None):
+        """Use registration, never MARKETFORGE_HOME, for the installed diagnostic."""
+        env={k:v for k,v in self.env.items() if k.upper()!='MARKETFORGE_HOME'}
+        config=mf.read(root/'python/distribution.json')
+        pointer=cache/'Config/installations'/(config['version']+'-'+config['lock_digest'][:16])/'python-env.txt'
+        launcher=root/'bin/marketforge-python-doctor.cmd'
+        before=pointer.read_bytes() if pointer.is_file() else None
+        report=json.loads(self.command(cmd_command(os.environ['ComSpec'],launcher,'-Python '+subprocess.list2cmdline([sys.executable])),
+                                       env=env,timeout=120))
+        for name,path in [('installation_root',root),('data_root',cache),('environment_pointer',pointer)]:
+            if Path(report[name]).resolve()!=path.resolve():raise ValueError('Wrong registered doctor path: '+name)
+        if (report['version']!=config['version'] or report['configured']!=(target is not None)
+                or report['status']!=('configured' if target is not None else 'not_configured')
+                or (target is not None and Path(report['environment']).resolve()!=target.resolve())
+                or (target is None and report['environment'] is not None)):
+            raise ValueError('Wrong installed Python doctor status')
+        after=pointer.read_bytes() if pointer.is_file() else None
+        if before!=after:raise ValueError('Python doctor modified environment selection')
+        if target is None:
+            # The registered custom root is empty of Python state. No fallback
+            # to the previously configured default data directory is allowed.
+            self.command([root/'bin/mt5-download-dukascopy-ticks.exe','--version'],
+                         env=env,timeout=60,expect_error='Python tools are not configured')
+            self.command(cmd_command(os.environ['ComSpec'],root/'bin/marketforge-terminal.cmd',
+                                     '-Check -Python '+subprocess.list2cmdline([sys.executable])),
+                         env=env,timeout=60,expect_error='Python tools are not configured')
+            if 'mt5-data-manager' in config['entry_points']:
+                directory=cache/'Logs/DataManager'
+                before_logs=set(directory.glob('launcher-*.log'))
+                result=subprocess.run([root/'bin/marketforge-data-manager-gui.exe','--check'],
+                                      env=env,cwd=self.output,timeout=60)
+                logs=set(directory.glob('launcher-*.log'))-before_logs
+                if (result.returncode==0 or len(logs)!=1 or
+                        'Python tools are not configured' not in next(iter(logs)).read_text(encoding='utf-8')):
+                    raise ValueError('Data Manager did not reject missing registered environment')
+            if pointer.exists():raise ValueError('Native-only launch created Python state')
+            report['missing_setup_rejected']=True
+        self.evidence.setdefault('windows_doctor_phases',{})[phase]=report
+
+    def data_manager_launcher(self,root,target,cache):
+        """Exercise the actual shortcut executable with no console or system Python."""
+        directory=cache/'Logs/DataManager'
+        before=set(directory.glob('launcher-*.log'))
+        try:
+            foreign=self.user/'foreign GUI environment'
+            self.command([root/'bin/marketforge-data-manager-gui.exe','--check'],timeout=120,
+                         env={**self.env,'VIRTUAL_ENV':str(foreign),'NODE_OPTIONS':'--marketforge-invalid-option',
+                              'QT_PLUGIN_PATH':str(foreign),'PYTHONPATH':str(foreign)})
+        finally:
+            logs=sorted(set(directory.glob('launcher-*.log'))-before)
+            for log in logs:
+                mf.console_print(log.read_text(encoding='utf-8',errors='replace')[-8000:])
+        if len(logs)!=1:raise ValueError('Missing unique Data Manager launcher log')
+        prefix='[DATA_MANAGER_LAUNCHER] '
+        rows=[line[len(prefix):] for line in logs[0].read_text(encoding='utf-8').splitlines() if line.startswith(prefix)]
+        if len(rows)!=1:raise ValueError('Missing Data Manager launcher probe')
+        report=json.loads(rows[0])
+        for name,path in [('prefix',target),('root',cache),('store',cache/'MarketData'),
+                          ('cwd',cache),('executable',target/'Scripts/pythonw.exe')]:
+            if Path(report[name]).resolve()!=path.resolve():raise ValueError('Wrong Data Manager launcher '+name)
+        if (report['console'] is not False or report['entry']!='mt5-data-manager'
+                or report.get('isolated') is not True or report.get('lock_digest')!=mf.digest(self.lock)
+                or Path(report['installation']).resolve()!=root.resolve()):
+            raise ValueError('Data Manager launcher did not use the windowed entry point')
 
     def data_manager_gui(self,executable,config,root):
         # Use the installed Python venv and actual platform plugin. The test
@@ -672,6 +883,7 @@ class Verification:
                 raise ValueError('Installed payload inventory changed between phases')
             phases[phase]=checksum
             self.checked['payload_integrity']=True
+            if mf.dukascopy_record(self.lock):self.private_runtime(root,phase)
 
     def development_retained(self):
         if not mf.managed_layout(self.lock):return
@@ -766,6 +978,8 @@ class Verification:
             # development MT5_ROOT or a launcher-provided MARKETFORGE_HOME.
             paths=self.command([root/'bin/mt5sim-cpp.exe','--marketforge-paths'])
             mf.verify_managed_paths(root,custom,paths)
+            self.evidence['custom_data_root_gui']=self.windows_simulator_probe(root)
+            if mf.dukascopy_record(self.lock):self.windows_python_doctor(root,custom,'custom_data_root')
             self.uninstall(version)
             if not (custom/'Experts').is_dir():raise ValueError('Custom data removed during uninstall')
             self.checked['custom_data_root']=True
@@ -845,7 +1059,7 @@ def main():
     if (args.diagnose_native or args.diagnose_upgrade) and (not args.execute or sys.platform!='win32'):parser.error('diagnostics require --execute on Windows')
     if not args.execute:
         print(json.dumps({'version':lock['version'],'runner':lock['build']['windows_runner' if sys.platform=='win32' else 'linux_runner'],
-                          'checks':REQUIRED+(("native_only_gui","terminal","default_user_root","development_isolation","payload_integrity","desktop_gui","inference_selection","upgrade_data_preserved") if mf.managed_layout(lock) else ()),'upgrade_from':lock.get('verification',{}).get('upgrade_from'),'execute':False},indent=2));return
+                          'checks':REQUIRED+(("native_only_gui","terminal","default_user_root","development_isolation","payload_integrity","desktop_gui","inference_selection","upgrade_data_preserved") if mf.managed_layout(lock) else ())+ (('private_runtime','dukascopy_common') if mf.dukascopy_record(lock) else ()),'upgrade_from':lock.get('verification',{}).get('upgrade_from'),'execute':False},indent=2));return
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.environ.get('RUNNER_ENVIRONMENT')!='github-hosted':
         raise ValueError('--execute is restricted to disposable GitHub-hosted runners')
     if f'{sys.version_info.major}.{sys.version_info.minor}'!=lock['build']['tool_python']:
