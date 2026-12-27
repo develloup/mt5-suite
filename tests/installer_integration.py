@@ -17,6 +17,9 @@ def load(name,path):
     spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 pack=load('package_suite',ROOT/'tools/package_suite.py')
 bootstrap=load('bootstrap',ROOT/'packaging/python/setup.py')
+# Load repository-local helpers explicitly: the isolated CI invocation does
+# not include tools/ in sys.path. Do this before any platform-specific skip.
+shortcut_reader=load('windows_shortcut',ROOT/'tools/windows_shortcut.py')
 mf=pack.mf
 
 
@@ -96,11 +99,17 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(len(list((installed/'opt/marketforge/python/wheels').glob('*.whl'))),5)
             self.assertTrue(mf.read(root/'package/summary.json')['success'])
 
+    def test_shortcut_reader_available_without_shell(self):
+        # Exercise the same loaded verifier on every platform, including Linux.
+        with tempfile.TemporaryDirectory() as d:
+            link=Path(d)/'invalid.lnk';link.write_bytes(b'broken')
+            with self.assertRaisesRegex(ValueError,'Cannot read Windows shortcut.*invalid.lnk'):
+                shortcut_reader.verify_shortcut(link,Path(d)/'target.exe')
+
     @unittest.skipUnless(sys.platform=='win32', 'Real NSIS execution requires Windows')
     def test_nsis_created_shortcuts_are_read_without_shell(self):
         # Exercise NSIS's actual Shell Link serialization, not only synthetic
         # byte structures. No shell is invoked by the verification helper.
-        from windows_shortcut import verify_shortcut
         compiler=pack.nsis_compiler()
         with tempfile.TemporaryDirectory(prefix='MarketForge shortcut probe ü ') as d:
             root=Path(d)
@@ -118,9 +127,9 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             result=subprocess.run([str(root/'nsis-shortcut-probe.exe'),'/S'],cwd=root,timeout=60)
             self.assertEqual(result.returncode,0)
-            verify_shortcut(root/'Simulator.lnk',binary/'mt5sim-gui.exe',working_directory=binary)
-            verify_shortcut(root/'Terminal.lnk',binary/'marketforge-terminal.cmd')
-            verify_shortcut(root/'Data Manager.lnk',binary/'marketforge-data-manager-gui.exe',icon=icon)
+            shortcut_reader.verify_shortcut(root/'Simulator.lnk',binary/'mt5sim-gui.exe',working_directory=binary)
+            shortcut_reader.verify_shortcut(root/'Terminal.lnk',binary/'marketforge-terminal.cmd')
+            shortcut_reader.verify_shortcut(root/'Data Manager.lnk',binary/'marketforge-data-manager-gui.exe',icon=icon)
 
     @unittest.skipUnless(sys.platform=='win32', 'Real NSIS execution requires Windows')
     def test_nsis_path_validation_executes_before_release_builds(self):

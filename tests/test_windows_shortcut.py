@@ -1,5 +1,6 @@
 """Shell Link structure and read-only installed shortcut verification."""
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -57,6 +58,19 @@ def shell_link(target=TARGET, *, suffix='', unicode=True, idlist=True,
 
 
 class ShortcutTests(unittest.TestCase):
+    def test_installer_fixture_in_fresh_isolated_process(self):
+        # The default test collection can populate sys.path incidentally.
+        # Run the portable fixture exactly as the separate CI gate does.
+        result = subprocess.run(
+            [sys.executable, '-I', '-m', 'unittest', 'discover', '-s', 'tests',
+             '-p', 'installer_integration.py', '-k', 'test_shortcut_reader_available_without_shell', '-v'],
+            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            encoding='utf-8', errors='replace', timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('test_shortcut_reader_available_without_shell', result.stdout)
+        self.assertIn('Ran 1 test', result.stdout)
+        self.assertNotIn('skipped', result.stdout)
+
     def test_unicode_fields_prefer_unicode_linkinfo_including_unaligned_offsets(self):
         target = r'C:\Suite 日本語\bin\mt5sim-gui.exe'
         values = parse_shortcut(shell_link(target, icon_index=-12))
