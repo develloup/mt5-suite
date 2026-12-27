@@ -124,6 +124,9 @@ class LauncherTests(unittest.TestCase):
                     '    return [str(root/"runtime/node"/("node.exe" if os.name=="nt" else "node")), '
                     'str(root/"runtime/dukascopy/node_modules/dukascopy-node/cli.js")], True\n',encoding='utf-8')
                 mf.write(root/'runtime/dukascopy/runtime.json',{'entry':'node_modules/dukascopy-node/cli.js'})
+                node_path=root/'runtime/node'/('node.exe' if os.name=='nt' else 'node')
+                node_path.parent.mkdir(parents=True)
+                node_path.touch()
                 for name in ('mt5sim-cpp','mt5sim-gui','mt5-inference-cli'):
                     native=root/'bin'/(name+('.exe' if os.name=='nt' else ''));native.touch();native.chmod(0o755)
                 os.environ['PATH']=os.pathsep.join([str(development/'bin'),'.',str(root/'runtime/node'),os.environ['PATH']])
@@ -154,9 +157,14 @@ class LauncherTests(unittest.TestCase):
                 self.assertTrue(data['isolated'])
                 self.assertTrue(data['clean_environment'])
                 self.assertTrue(data['private_runtime_not_on_path'])
-                self.assertEqual(Path(data['commands']['mt5-download-dukascopy-ticks']),command)
-                self.assertNotIn(str(development/'bin'),data['path_entries'])
-                self.assertEqual(Path(data['dukascopy']['node']),root/'runtime/node'/('node.exe' if os.name=='nt' else 'node'))
+                self.assertEqual(Path(data['commands']['mt5-download-dukascopy-ticks']).resolve(),command.resolve())
+                parts=[Path(part) for part in data['path_entries']]
+                self.assertTrue(all(part.is_absolute() for part in parts))
+                self.assertFalse(any(part.resolve().is_relative_to(development.resolve()) or
+                                     part.resolve().is_relative_to((root/'runtime').resolve()) for part in parts))
+                actual_node=Path(data['dukascopy']['node'])
+                self.assertTrue(actual_node.is_absolute())
+                self.assertEqual(actual_node.resolve(strict=True),node_path.resolve(strict=True))
                 self.assertEqual(os.environ['MT5_ROOT'],str(development))
                 with patch.object(bootstrap.subprocess,'call',return_value=0) as call:
                     bootstrap.terminal(root,config)
@@ -166,8 +174,9 @@ class LauncherTests(unittest.TestCase):
                     for key in ('MT5_PROJECTS','MT5SIM_FILES_ROOT','CONDA_PREFIX','NODE_OPTIONS','NPM_CONFIG_REGISTRY',
                                 'QT_PLUGIN_PATH','CMAKE_PREFIX_PATH','MARKETFORGE_SDK_ROOT'):
                         self.assertNotIn(key,call.call_args.kwargs['env'])
-                    self.assertNotIn(str(development/'bin'),call.call_args.kwargs['env']['PATH'].split(os.pathsep))
-                    self.assertNotIn(str(root/'runtime/node'),call.call_args.kwargs['env']['PATH'].split(os.pathsep))
+                    parts=[Path(part) for part in call.call_args.kwargs['env']['PATH'].split(os.pathsep)]
+                    self.assertFalse(any(part.resolve().is_relative_to(development.resolve()) or
+                                         part.resolve().is_relative_to((root/'runtime').resolve()) for part in parts))
                     self.assertEqual(call.call_args.kwargs['env']['MARKETFORGE_INSTALL_ROOT'],str(root.resolve()))
                     self.assertIn('/k' if os.name=='nt' else '--norc',call.call_args.args[0])
                 # The public wrapper still exists, but is not a substitute for
@@ -177,6 +186,39 @@ class LauncherTests(unittest.TestCase):
                 self.assertNotEqual(bad.returncode,0)
                 self.assertIn('Terminal command resolved outside selected installation',bad.stderr)
 
+
+    @unittest.skipUnless(os.name=='nt','Windows junction aliases required')
+    def test_windows_terminal_path_isolation_rejects_aliases(self):
+        # Exercise equivalent directory spellings independently of whether
+        # NTFS short-name generation is enabled on the test machine.
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d).resolve()
+            root=base/'Installed package';config=self.config(root)
+            user=base/'User data';target=user/'.venv/test'
+            foreign=base/'Foreign development';ordinary=base/'Ordinary tools'
+            for path in (root/'bin',root/'runtime/node',foreign/'bin',ordinary,target/'Scripts'):
+                path.mkdir(parents=True)
+            installed_alias=base/'Installed alias';foreign_alias=base/'Foreign alias'
+            aliases=[]
+            try:
+                for alias,destination in ((installed_alias,root),(foreign_alias,foreign)):
+                    subprocess.run([os.environ['ComSpec'],'/d','/c','mklink','/J',str(alias),str(destination)],
+                                   check=True,capture_output=True,timeout=30)
+                    aliases.append(alias)
+                inherited=os.pathsep.join(map(str,(installed_alias/'runtime/node',
+                                                   installed_alias/'bin',foreign_alias/'bin',ordinary)))
+                with patch.dict(os.environ,{'MARKETFORGE_HOME':str(user),'MT5_ROOT':str(foreign),
+                                            'PATH':inherited}):
+                    env=bootstrap.terminal_environment(root,config,target,user)
+                    paths=[Path(part).resolve() for part in env['PATH'].split(os.pathsep)]
+                    self.assertEqual(paths,[target/'Scripts',root/'bin',ordinary])
+                    gui=bootstrap.cli_environment(root,config,target,user,'mt5-data-manager')
+                    self.assertEqual([Path(part).resolve() for part in gui['PATH'].split(os.pathsep)],
+                                     [target/'Scripts',ordinary])
+                self.assertEqual(installed_alias.resolve(),root)
+                self.assertEqual(foreign_alias.resolve(),foreign)
+            finally:
+                for alias in reversed(aliases):alias.rmdir()
 
     @unittest.skipUnless(os.name=='nt','Windows cmd.exe required')
     def test_localized_codepage_capture_strips_punctuation(self):

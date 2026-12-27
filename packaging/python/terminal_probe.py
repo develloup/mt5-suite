@@ -21,7 +21,8 @@ def require(condition,message):
 
 def norm(path):
     # Do not dereference the Linux venv's Python symlink into the base interpreter.
-    return os.path.normcase(os.path.abspath(path))
+    # On Windows, resolve short-name and junction aliases before comparison.
+    return os.path.normcase(os.path.realpath(path) if os.name=='nt' else os.path.abspath(path))
 
 
 def probe(root,developer=False):

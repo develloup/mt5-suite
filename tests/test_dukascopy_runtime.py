@@ -77,7 +77,10 @@ class DukascopyRuntimeTests(unittest.TestCase):
                             patch.object(duka.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'--instrument --date-from','')) as run:
                         record=duka.stage('1.52.0',payload,archive,spec,node,package_lock=package_lock)
                     self.assertEqual([x.args[-1][0] for x in npm.call_args_list],['ci'])
-                    self.assertEqual(run.call_args.args[0][:1],[str(payload/'runtime/node'/spec['executable_name'])])
+                    executable=Path(run.call_args.args[0][0])
+                    self.assertTrue(executable.is_absolute())
+                    self.assertEqual(executable.resolve(strict=True),
+                                     (payload/'runtime/node'/spec['executable_name']).resolve(strict=True))
                     private=payload/'runtime/dukascopy'
                     self.assertEqual(record,mf.read(private/'runtime.json'))
                     self.assertEqual(record['package_lock_sha256'],node.sha256(private/'package-lock.json'))

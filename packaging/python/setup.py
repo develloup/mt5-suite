@@ -280,14 +280,22 @@ def selected_environment(config,root=None):
     return target
 
 
+def command_path_identity(path):
+    # Windows 8.3 names and junctions can refer to the same directory.
+    # Linux must retain the selected venv's Python symlink, not resolve it
+    # to the system interpreter.
+    path=os.path.realpath(path) if os.name=='nt' else os.path.abspath(path)
+    return os.path.normcase(path)
+
+
 def cli_environment(root,config,target,user,entry):
     """Reuse terminal isolation without changing the caller's working directory."""
     env=terminal_environment(root,config,target,user)
     # A Python Qt GUI must not search native simulator Qt DLLs.
     if entry=='mt5-data-manager' and os.name=='nt':
-        native=os.path.normcase(os.path.abspath(root/'bin'))
+        native=command_path_identity(root/'bin')
         env['PATH']=os.pathsep.join(part for part in env['PATH'].split(os.pathsep)
-                                    if os.path.normcase(os.path.abspath(part))!=native)
+                                    if command_path_identity(part)!=native)
     return env
 
 
@@ -420,8 +428,7 @@ def terminal_environment(root,config,target,user):
                VIRTUAL_ENV=str(target),VIRTUAL_ENV_PROMPT='(MarketForge) ')
     env['MARKETFORGE_HOME']=str(user)
 
-    def norm(path):
-        return os.path.normcase(os.path.abspath(path))
+    norm=command_path_identity
 
     def inside(path,base):
         try:return os.path.commonpath((path,base))==base
@@ -482,7 +489,7 @@ def terminal(root,config,check=False,developer=False):
         # Run the same shell family and PATH as the interactive terminal.
         # The probe itself checks the installed venv, commands and private CLI.
         selected=shutil.which('python.exe' if os.name=='nt' else 'python',path=env['PATH'])
-        if not selected or os.path.normcase(os.path.abspath(selected))!=os.path.normcase(os.path.abspath(python)):
+        if not selected or command_path_identity(selected)!=command_path_identity(python):
             raise ValueError('Terminal PATH does not select the configured Python')
         probe=root/'python/terminal_probe.py'
         if os.name=='nt':

@@ -255,6 +255,7 @@ class NodeRuntimeTests(unittest.TestCase):
             shutil.copy2(ROOT/'packaging/windows/python.ps1',payload/'python/python.ps1')
             config={'runtime_layout':mf.MANAGED_LAYOUT,'entry_points':{},'version':lock['version'],
                     'lock_digest':mf.digest(lock),'supported_versions':lock['python']['supported_versions']}
+            mf.write(payload/'python/distribution.json',config)
             package.launchers(payload,config,'windows')
             with patch.object(node,'probe',return_value=self.identity('windows',settings)):
                 node.stage(settings,payload,'windows',archive)

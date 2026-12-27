@@ -108,13 +108,19 @@ class CliDispatchTests(unittest.TestCase):
             self.assertEqual(Path(data['cwd']).resolve(),caller.resolve())
             self.assertEqual(Path(data['prefix']).resolve(),target.resolve())
             self.assertTrue(data['isolated'])
-            self.assertEqual(data['env']['MT5_ROOT'],str(user))
-            self.assertEqual(data['env']['MT5_STORE'],str(user/'MarketData'))
-            self.assertEqual(data['env']['MARKETFORGE_INSTALL_ROOT'],str(root.resolve()))
+            # Windows runners may expose the temporary directory using its
+            # 8.3 alias while the native launcher returns the long pathname.
+            for key,expected in [('MT5_ROOT',user),('MT5_STORE',user/'MarketData'),
+                                 ('MARKETFORGE_INSTALL_ROOT',root)]:
+                actual=Path(data['env'][key])
+                self.assertTrue(actual.is_absolute(),key)
+                self.assertEqual(actual.resolve(),expected.resolve(),key)
             for key in ('MT5_PROJECTS','MT5SIM_FILES_ROOT','MT5_SOURCE','CONDA_PREFIX','PYTHONPATH',
                         'NODE_OPTIONS','NPM_CONFIG_REGISTRY','QT_PLUGIN_PATH'):
                 self.assertIsNone(data['env'][key])
-            self.assertNotIn(str(foreign/'bin'),data['env']['PATH'].split(os.pathsep))
+            parts=[Path(part) for part in data['env']['PATH'].split(os.pathsep)]
+            self.assertTrue(all(part.is_absolute() for part in parts))
+            self.assertFalse(any(part.resolve().is_relative_to(foreign.resolve()) for part in parts))
             self.assertIn('fixture stderr',result.stderr)
             self.assertEqual(env['MT5_ROOT'],str(foreign))
             if os.name=='nt':
