@@ -30,3 +30,17 @@ class StableDraftTests(unittest.TestCase):
         self.assertNotIn('actions/upload-artifact', release)
         self.assertIn("&& inputs.stable_release_id == ''", build)
         self.assertIn('MF_LOCK_ASSET_DIGEST: ${{ inputs.stable_lock_digest }}', build)
+
+
+    def test_stable_contract_tests_use_tooling_not_promoted_manifest(self):
+        build = (ROOT / '.github/workflows/build-suite.yml').read_text()
+        contracts = build.split('  suite-contracts:\n', 1)[1].split('  preflight:\n', 1)[0]
+        self.assertIn(
+            "source_commit: ${{ (inputs.stable_release_id != '' && github.sha) || inputs.source_commit || github.sha }}",
+            contracts,
+        )
+        config = build.split('  config:\n', 1)[1].split('  suite-contracts:\n', 1)[0]
+        self.assertIn('source_commit: ${{ inputs.source_commit || github.sha }}', config)
+        draft_job = build.split('  draft:\n', 1)[1].split('  python-release:\n', 1)[0]
+        self.assertIn('ref: ${{ inputs.source_commit || github.sha }}', draft_job)
+        self.assertIn('MF_LOCK_ASSET_DIGEST: ${{ inputs.stable_lock_digest }}', draft_job)

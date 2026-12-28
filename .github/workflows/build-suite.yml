@@ -53,7 +53,9 @@ jobs:
     needs: config
     uses: ./.github/workflows/suite-preflight.yml
     with:
-      source_commit: ${{ inputs.source_commit || github.sha }}
+      # Stable promotion freezes suite.json; contract fixtures require the
+      # original tooling manifest. Actual build jobs use the promoted commit.
+      source_commit: ${{ (inputs.stable_release_id != '' && github.sha) || inputs.source_commit || github.sha }}
       linux_runner: ${{ needs.config.outputs.linux_runner }}
       windows_runner: ${{ needs.config.outputs.windows_runner }}
       tool_python: ${{ needs.config.outputs.tool_python }}
