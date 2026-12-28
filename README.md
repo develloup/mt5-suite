@@ -1,118 +1,91 @@
-# MarketForge Suite (`mt5-suite`)
+# MT5 Tools
 
-**User handbook:** [MarketForge Suite documentation](https://develloup.github.io/mt5-suite/)
-(after the first reviewed publication). The handbook documents the latest
-published stable release, not the current development branch.
+Supporting tools, utilities and shared configuration files for the MT5 trading
+and simulation ecosystem.
 
-See [documentation maintenance](docs/documentation.md) for local preview,
-review and GitHub Pages publication.
+This repository collects reusable development and maintenance utilities that
+complement the MT5 simulator, market data and trading research projects.
 
-MarketForge Suite orchestrates reproducible cross-platform releases of the MT5 trading stack. It pins the Python, C++ and DSL configuration sources to a common Suite version, builds and validates the resulting packages, and publishes Linux/Windows deliverables and independently verifiable PISL/ORSL configuration artifacts.
+## Repository structure
 
-The repository is a **build and release controller**, not a market-data runtime or trading engine. Existing package, CLI and runtime APIs remain in their respective component repositories.
+| Path | Description |
+| --- | --- |
+| `dukascopy/availability.jsonnet` | Dukascopy-specific historical data availability, weekend rules and market holiday closure candidates. |
+| `marketdata/instruments.jsonnet` | Provider-independent instrument catalog, canonical symbols, instrument groups and descriptions. |
+| `vscode/` | VS Code extension management script and maintained extension lists. |
+| `kdiff3-mql5` | Directory comparison helper for MQL5 sources and their C++ ports. |
 
-## Configuration and immutable source selection
+## Market data configuration
 
-`suite.json` is the maintained source of Suite version, component repository references, Python profiles, runner definitions, native build settings, DSL source repositories and verification options. `tools/marketforge.py` resolves references to commit SHAs and produces a lock. Every component checkout is validated against the lock before a build. The `SUITE_READ_TOKEN` secret supplies read access to private dependencies.
+The Jsonnet files contain configuration and metadata, not historical market data.
+They are intended for use with the corresponding market data tools in the MT5
+suite.
 
-A candidate version looks like `v1.0.0-rc1`; a stable release drops the prerelease suffix. A successful candidate baseline is preserved in `marketforge-candidates`, while binary Actions artifacts follow GitHub retention limits. A different source baseline requires a new candidate.
+- `dukascopy/availability.jsonnet` describes provider-specific availability and
+  candidate full-day UTC market closures. Closure rules and historical start
+  dates are not guarantees of actual tick availability. Use the downloader's
+  `--update-closed` option to verify skipped closure candidates where applicable.
+- `marketdata/instruments.jsonnet` defines canonical instrument groups and
+  descriptions independently of the data provider.
 
-## GitHub Actions workflows
+## MQL5-to-C++ source comparison
 
-| Workflow | Location | Purpose |
-|---|---|---|
-| Build Suite | `.github/workflows/build-suite.yml` | Lock sources, run component builds, DSL generation, installer packaging and release-asset validation |
-| Build Python | `.github/workflows/build-python.yml` | Validate Python 3.12–3.14 on Linux and Windows, in base/full profiles |
-| Build C++ | `.github/workflows/build-cpp.yml` | Native toolchains and integration checks on Linux and Windows |
-| Release Suite | `.github/workflows/release-suite.yml` | Promote a successful candidate and publish stable assets |
-| Rebuild Published DSL Release | `.github/workflows/rebuild-dsl-release.yml` | Independently regenerate and compare published DSL artifacts |
-| Read Suite Configuration | `.github/workflows/read-suite.yml` | Read selected manifest and configure the runner matrices |
+The `kdiff3-mql5` Bash utility builds a cached symbolic-link tree for the MQL5
+sources and maps their extensions to the corresponding C++ extensions:
 
-Public workflows run on explicit dispatch/reuse rather than starting a paid build on every push. The bootstrap configuration reader needs a default runner before `suite.json` can be read; subsequent jobs honor configured runner settings.
+- `.mqh` → `.hpp`
+- `.mq5` → `.cpp`
 
-## Build outputs
+Other file names and relative paths are preserved.
 
-The Python distributions include Common, Models, Pipeline, Research and Orchestrator. The native build includes simulator, inference, EA components and shared C++ libraries as configured in the Suite manifest. Component versions and metadata are injected only into disposable build checkouts; public ABI and CMake compatibility contracts are not replaced by the Suite version.
-
-The release produces Python wheels/sdists, native executables/libraries, Linux and Windows installers, diagnostics and checksums. The DSL job compiles source-pinned PISL/ORSL into **32 YAML configurations** and packages them with three manifests in a deterministic ZIP; a runtime report and hash-bound build attestation are released alongside it. The DSL build uses a minimized, validated offline wheelhouse and verifies inputs and outputs at build, assembly and release stages.
-
-See [Python distributions](docs/python-packages.md), [C++ build](docs/cpp-build.md), [Distribution](docs/distribution.md), and [DSL configuration build](docs/dsl-build-and-release.md).
-
-## Run local validation
-
-Python 3.12 or later is sufficient for the Suite's local tooling and unit tests:
+Requires Bash, KDiff3 and the Linux command-line utilities used by the script.
 
 ```bash
-python -I tools/marketforge.py validate
-python -I -m unittest discover -s tests -v
+./kdiff3-mql5 --help
+
+./kdiff3-mql5 ~/MQL5/Include \
+  ~/Projects/Production/mt5-simulator-cpp/include/mt5sim
 ```
 
-For a locked component build, commit Suite changes first, then resolve the manifest:
+Use `--refresh` after adding, removing or renaming source files and
+`--subdir` to restrict the comparison to a relative subdirectory.
+
+Enable recursive comparison and following file links in KDiff3.
+Use comparison mode only: merge and write operations may modify the original
+source files through the symbolic links.
+
+## VS Code extension management
+
+The Python utility uses the VS Code `code` command and assumes a standard
+Linux VS Code installation.
 
 ```bash
-python -I tools/marketforge.py freeze
+python3 vscode/vscode-extension-manager.py --help
+python3 vscode/vscode-extension-manager.py list
+python3 vscode/vscode-extension-manager.py backup
+python3 vscode/vscode-extension-manager.py reinstall vscode/vscode-extensions.txt
 ```
 
-Check out repositories at the lock-specified paths and SHAs, then prepare/validate the selected toolchain:
+The `backup` command saves the current extension list to
+`~/vscode-extensions.txt`. The repository also contains maintained extension
+lists that can be supplied explicitly.
 
-```bash
-python -I tools/marketforge.py prepare --scope python
-python -I tools/validate_python_suite.py --profile base --output validation/local-base
-```
+**Caution:** The `prune` command uninstalls extensions not present in the
+specified list. The `clean` and `reset` commands stop VS Code, move the current
+extension directory to a backup (replacing the previous backup when present),
+and delete selected VS Code cache and storage directories. Save your work and
+back up important settings and extension data before running these commands.
 
-For native builds, run `prepare --scope cpp` and `tools/build_cpp_suite.py build` with the documented C++ toolchain. The preparation process does not modify original component repositories; use fresh output directories.
+## Related projects
 
-## DSL configuration validation and reproducibility
+- `mt5-simulator-cpp`
+- `mt5-trading-common-py`
+- `mt5-trading-pipeline-py`
+- `mt5-trading-research-py`
+- `mt5-trading-orchestrator-py`
+- `mt5-ea-cpp`
+- `mt5-indicator-cpp`
+- `mt5-inference-cpp`
 
-```bash
-python -I tools/validate_dsl_release.py \
-  --models-root ../mt5-models \
-  --orchestrations-root ../mt5-orchestrations \
-  --output-dir /tmp/marketforge-dsl-check
-```
-
-The inputs require installed compiler packages and pinned model/orchestration checkouts. The release controller additionally checks SHA-256 integrity for manifests, YAML and the ZIP; it binds compiler, source and runtime identities in an attestation. A manual independent rebuild can verify published artifacts while the exact original validated wheelhouse is still available.
-
-Read [DSL runtime and provenance](docs/dsl-runtime-and-provenance.md) and [DSL rebuild verification](docs/dsl-rebuild-verification.md) before operating the release/rebuild workflows.
-
-## Release and installation
-
-Run **Build Suite** for trial release-candidate qualification (record_candidate=false). After successful hosted tests and visual acceptance, run it with record_candidate=true and approved_run_id set to the successful trial run ID to record the immutable candidate. Use **Release Suite** only for intended stable promotion. Installer validation includes fresh installation, reinstall and removal; an upgrade test is performed only when `verification.upgrade_from` identifies a previous release.
-
-See [Release lifecycle](docs/releases.md) and [Verification](docs/verification.md). A source lock fixes checked-out code, but byte-identical native binaries across changing hosted toolchains are not guaranteed; the DSL ZIP has a dedicated deterministic rebuild contract.
-
-### Optional external runtimes
-
-Component metadata may declare external tools under `tool.marketforge.external-runtime`.
-The frozen Suite lock retains these declarations. The installed Python setup `doctor`
-reports whether the declared commands are on PATH; it does not install or execute them
-or verify npm package availability. Python wheelhouses remain offline-installable, but
-external download tools and their packages are not bundled by this release.
-
-Native dependency caching uses a version-independent fingerprint of the pinned
-vcpkg baseline, manifest, overlay triplets and measured toolchain/runner.
-The v3 cache prefix remains a migration fallback; vcpkg itself selects matching
-package ABI entries. Cache restoration never authorizes reuse of MarketForge
-binaries or release evidence across RCs. Native builds and tests still run.
-
-Linux native builds also use a bounded (1 GiB) ccache compiler cache, keyed by
-the native dependency identity. Ccache checks compiler content and compilation
-inputs; no relaxed hashing or version stripping is enabled. Linking, installation,
-packaging and qualification still run. Windows remains on the existing native
-build path. Cache statistics are printed even after failed builds.
-
-## License
-
-Copyright (c) 2026 Develloup.
-
-The independently authored, project-owned toolchain code and documentation
-are licensed under the [GNU General Public License, version 3 or later](LICENSE)
-(`GPL-3.0-or-later`). Third-party code, data and assets retain their own terms.
-Existing valid license grants are unaffected; see [third-party notices and
-licensing scope](THIRD_PARTY_NOTICES.md).
-
-**Publication blocker:** The current DSL release job has not yet been
-changed by this licensing patch. Public releases must exclude all existing
-private model, pipeline, orchestration and research/query definitions and
-their derived artifacts. See the [release boundary](THIRD_PARTY_NOTICES.md)
-and track the release-workflow changes independently.
+This repository is a collection of standalone tools and configuration files;
+no common build or installation step is required.
