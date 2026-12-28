@@ -32,3 +32,7 @@ __pycache__/
 # Other files
 build-suite*.zip
 *.zip
+
+# Zensical documentation build output
+/documentation-site/
+/.zensical/

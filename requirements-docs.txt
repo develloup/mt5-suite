@@ -1,0 +1,2 @@
+# Documentation environment only; not a Suite runtime dependency.
+zensical==0.1.7

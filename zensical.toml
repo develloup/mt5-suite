@@ -1,0 +1,51 @@
+[project]
+site_name = "MarketForge Suite v1.1.0"
+site_description = "Stable release user handbook for the MT5 toolchain"
+site_url = "https://develloup.github.io/mt5-suite/"
+repo_url = "https://github.com/develloup/mt5-suite"
+repo_name = "develloup/mt5-suite"
+docs_dir = "documentation"
+site_dir = "documentation-site"
+nav = [
+  { "Home" = "index.md" },
+  { "Release scope" = "release-scope.md" },
+  { "Introduction" = [{ "Overview" = "introduction/index.md" }, { "Features and use cases" = "introduction/features.md" }, { "Platforms and MetaTrader 5" = "introduction/platforms.md" }, { "Open source and licensing" = "introduction/licensing.md" }] },
+  { "Getting Started" = [{ "Overview" = "getting-started/index.md" }, { "Requirements and downloads" = "getting-started/installation.md" }, { "Linux installation" = "getting-started/installation-linux.md" }, { "Windows installation" = "getting-started/installation-windows.md" }, { "Managed Python environment" = "getting-started/python-environment.md" }, { "Workspace setup" = "getting-started/workspace.md" }, { "Verify installation" = "getting-started/verification.md" }, { "Quick start" = [{ "Overview" = "getting-started/quick-start.md" }, { "Prepare data with Data Manager" = "getting-started/quick-start-data-manager.md" }, { "Prepare data with CLI" = "getting-started/quick-start-cli.md" }, { "First backtest" = "getting-started/quick-start-backtest.md" }] }, { "Tools at a glance" = "getting-started/toolbox.md" }, { "Updating and uninstalling" = "getting-started/maintenance.md" }] },
+  { "Architecture" = [{ "Overview" = "architecture/index.md" }, { "Data flow" = "architecture/data-flow.md" }, { "Components and repositories" = "architecture/components.md" }, { "Domain-specific languages" = "architecture/languages.md" }, { "Runtime and workspace boundaries" = "architecture/runtime.md" }, { "Reproducibility and version compatibility" = "architecture/reproducibility.md" }] },
+  { "Market Data" = [{ "Overview" = "market-data/index.md" }, { "Data Manager" = "market-data/data-manager.md" }, { "Data sources" = "market-data/sources.md" }, { "Dukascopy" = "market-data/dukascopy.md" }, { "HistData, MetaTrader 5 and SEC" = "market-data/other-sources.md" }, { "Instrument configuration" = "market-data/instruments.md" }, { "Data availability" = "market-data/availability.md" }, { "Trading calendars and timeframes" = "market-data/calendar.md" }, { "MarketStore" = "market-data/marketstore.md" }, { "Importing and converting data" = "market-data/import-conversion.md" }, { "Native input format" = "market-data/native-inputs.md" }, { "Standalone file conversion" = "market-data/standalone.md" }, { "Validation and comparison" = "market-data/validation.md" }, { "Export and maintenance" = "market-data/maintenance.md" }, { "Programmatic data access" = "market-data/access.md" }] },
+  { "Trading Simulator" = [{ "Overview" = "simulator/index.md" }, { "Graphical user interface" = "simulator/gui.md" }, { "Market Watch and replay" = "simulator/market-watch.md" }, { "Strategy Tester" = "simulator/strategy-tester.md" }, { "Chart and indicators" = "simulator/charts.md" }, { "Command-line interface" = "simulator/cli.md" }, { "Simulator configuration" = "simulator/configuration.md" }, { "Program inputs and optimization" = "simulator/optimization.md" }, { "Backtesting and tick replay" = "simulator/backtesting.md" }, { "Account and trading model" = "simulator/trading.md" }, { "Native programs and inference dependencies" = "simulator/programs.md" }, { "Results and compatibility" = "simulator/results.md" }, { "Troubleshooting" = "simulator/troubleshooting.md" }] },
+  { "Research" = [{ "Overview" = "research/index.md" }, { "First research experiment" = "research/workflow.md" }, { "CLI reference" = "research/cli.md" }, { "MRQL language" = "research/mrql.md" }, { "Context and market data" = "research/context.md" }, { "Market objects" = "research/objects.md" }, { "Expressions and grouping" = "research/expressions.md" }, { "Events and horizons" = "research/events.md" }, { "Bounded discovery" = "research/discovery.md" }, { "Results and comparison" = "research/results.md" }, { "Classic JSON research" = "research/classic.md" }, { "Study matrices" = "research/studies.md" }, { "Post-analysis" = "research/analysis.md" }, { "Python API" = "research/python-api.md" }] },
+  { "Machine Learning" = [{ "Overview" = "machine-learning/index.md" }, { "Features and labels" = "machine-learning/features-labels.md" }, { "Datasets and preprocessing" = "machine-learning/datasets.md" }, { "Model training" = "machine-learning/training.md" }, { "Evaluation and predictions" = "machine-learning/evaluation.md" }, { "Model export and deployment" = "machine-learning/export.md" }] },
+  { "Pipelines" = [{ "Overview" = "pipelines/index.md" }, { "Pipeline concepts" = "pipelines/concepts.md" }, { "PISL language" = "pipelines/pisl.md" }, { "Executing pipelines" = "pipelines/execution.md" }] },
+  { "Orchestration" = [{ "Overview" = "orchestration/index.md" }, { "Orchestration concepts" = "orchestration/concepts.md" }, { "ORSL language" = "orchestration/orsl.md" }, { "Running orchestrations" = "orchestration/execution.md" }] },
+  { "Model Inference" = [{ "Overview" = "inference/index.md" }, { "Backends and model artifacts" = "inference/backends.md" }, { "Loading models and predicting" = "inference/prediction.md" }, { "EA and simulator integration" = "inference/integration.md" }] },
+  { "EA & Indicator Development" = [{ "Overview" = "sdk/index.md" }, { "Getting started with the C++ SDK" = "sdk/getting-started.md" }, { "Building and deploying programs" = "sdk/build.md" }, { "Expert Advisor tutorial" = "sdk/expert-advisor.md" }, { "Inputs and metadata" = "sdk/inputs.md" }, { "Trading, market data and indicator APIs" = "sdk/api.md" }, { "Time series and arrays" = "sdk/series.md" }, { "Trading and account APIs" = "sdk/trading.md" }, { "Indicator consumption" = "sdk/indicator-handles.md" }, { "Indicator development" = "sdk/indicator-development.md" }, { "Native indicator catalog" = "sdk/indicator-catalog.md" }, { "Standard Library" = "sdk/standard-library.md" }, { "Porting MQL5 to C++" = "sdk/porting.md" }, { "Native dependencies" = "sdk/dependencies.md" }, { "Testing and debugging" = "sdk/testing.md" }] },
+  { "Tutorials" = [{ "Overview" = "tutorials/index.md" }, { "Your first market data" = "tutorials/market-data.md" }, { "Your first backtest" = "tutorials/backtest.md" }, { "Your first research query" = "tutorials/research.md" }, { "Training and deploying your first model" = "tutorials/machine-learning.md" }, { "Your first pipeline and orchestration" = "tutorials/automation.md" }, { "Your first EA and indicator" = "tutorials/sdk.md" }] },
+  { "Reference" = [{ "Overview" = "reference/index.md" }, { "Command-line reference" = "reference/cli.md" }, { "Configuration reference" = "reference/configuration.md" }, { "File formats and language references" = "reference/formats.md" }, { "Glossary" = "reference/glossary.md" }] },
+  { "Troubleshooting" = [{ "Overview" = "troubleshooting/index.md" }, { "Installation and runtime" = "troubleshooting/installation.md" }, { "Market data and simulation" = "troubleshooting/data-simulation.md" }, { "Research, ML and automation" = "troubleshooting/research-ml.md" }, { "Reporting issues" = "troubleshooting/reporting.md" }] },
+  { "Developer Guide" = [{ "Overview" = "development/index.md" }, { "Repository structure" = "development/repositories.md" }, { "Building and testing" = "development/build.md" }, { "CI and release process" = "development/releases.md" }, { "Contributing and licensing" = "development/contributing.md" }] },
+  { "Release Notes" = [{ "Overview" = "releases/index.md" }, { "Latest stable release" = "releases/latest.md" }, { "Release policy" = "releases/roadmap.md" }] },
+]
+
+[project.theme]
+language = "en"
+features = ["navigation.sections", "navigation.expand", "navigation.top", "content.code.copy"]
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "material/weather-night"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+scheme = "slate"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "material/weather-sunny"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]

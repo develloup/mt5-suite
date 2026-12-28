@@ -1,5 +1,12 @@
 # MarketForge Suite (`mt5-suite`)
 
+**User handbook:** [MarketForge Suite documentation](https://develloup.github.io/mt5-suite/)
+(after the first reviewed publication). The handbook documents the latest
+published stable release, not the current development branch.
+
+See [documentation maintenance](docs/documentation.md) for local preview,
+review and GitHub Pages publication.
+
 MarketForge Suite orchestrates reproducible cross-platform releases of the MT5 trading stack. It pins the Python, C++ and DSL configuration sources to a common Suite version, builds and validates the resulting packages, and publishes Linux/Windows deliverables and independently verifiable PISL/ORSL configuration artifacts.
 
 The repository is a **build and release controller**, not a market-data runtime or trading engine. Existing package, CLI and runtime APIs remain in their respective component repositories.
