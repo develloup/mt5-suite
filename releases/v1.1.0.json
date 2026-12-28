@@ -1,0 +1,1323 @@
+{
+  "candidate": {
+    "build": {
+      "artifact_retention_days": 14,
+      "dukascopy_node": "1.52.0",
+      "linux_runner": "ubuntu-24.04",
+      "node_runtime": {
+        "sha256": {
+          "linux": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+          "windows": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+        },
+        "version": "24.24.0"
+      },
+      "qt": {
+        "aqtinstall": "3.3.0",
+        "version": "6.8.3"
+      },
+      "tool_python": "3.14",
+      "windows_runner": "windows-2022"
+    },
+    "components": {
+      "common_cpp": {
+        "commit": "466f5c46fe3678dd6f65e9311012c81158b976b4",
+        "kind": "cpp",
+        "path": "cpp-sources/common",
+        "repository": "develloup/mt5-trading-common-cpp"
+      },
+      "common_py": {
+        "commit": "cce1716b5ed9681e5932f8cf841e80e456c0b43d",
+        "kind": "python",
+        "path": "sources/mt5-trading-common-py",
+        "python_metadata": {
+          "dependencies": [
+            "numpy>=2.2",
+            "pandas>=2.2",
+            "pyyaml>=6.0.3",
+            "scikit-learn",
+            "lightgbm>=4.7",
+            "xgboost",
+            "catboost",
+            "torch",
+            "scipy>=1.16.1",
+            "jsonschema",
+            "referencing",
+            "tzdata",
+            "jsonnet>=0.22.0",
+            "pyarrow>=19.0",
+            "ijson>=3.3",
+            "imbalanced-learn>=0.14.2",
+            "PyQt6>=6.6"
+          ],
+          "external_runtime": {
+            "dukascopy": {
+              "commands": [
+                "node",
+                "npm",
+                "npx"
+              ],
+              "package": "dukascopy-node@1.52.0"
+            }
+          },
+          "optional_dependencies": {
+            "conversion": [
+              "numpy>=2.2",
+              "pandas>=2.2"
+            ],
+            "dev": [
+              "pytest>=8.3",
+              "ruff>=0.11",
+              "mypy>=1.15",
+              "build",
+              "requests>=2.32",
+              "beautifulsoup4>=4.12"
+            ],
+            "full": [
+              "numpy>=2.2",
+              "pandas>=2.2",
+              "lightgbm>=4.7"
+            ],
+            "histdata": [
+              "requests>=2.32",
+              "beautifulsoup4>=4.12"
+            ],
+            "io": [
+              "numpy>=2.2",
+              "pandas>=2.2"
+            ],
+            "ml": [
+              "lightgbm>=4.7"
+            ],
+            "mt5": [
+              "pandas>=2.2",
+              "MetaTrader5"
+            ],
+            "viewer": [
+              "numpy>=2.2",
+              "pandas>=2.2"
+            ]
+          },
+          "requires_python": ">=3.12",
+          "sha256": "e3c85041f99d0f707d72f9c122d8249faab6e4fc17a9355940df72d1e521801d"
+        },
+        "repository": "develloup/mt5-trading-common-py"
+      },
+      "ea_cpp": {
+        "commit": "6a66cabed4631f6e57c80017fe2893d6e0a0144e",
+        "kind": "cpp",
+        "path": "cpp-sources/ea",
+        "repository": "develloup/mt5-ea-cpp"
+      },
+      "indicator_cpp": {
+        "commit": "a2dc475e225d3c1598596935981e6e78e944eee3",
+        "kind": "cpp",
+        "path": "cpp-sources/indicator",
+        "repository": "develloup/mt5-indicator-cpp"
+      },
+      "inference_cpp": {
+        "commit": "d8a38bcd693d5ada1a3342bd9805c3d5e38abf85",
+        "kind": "cpp",
+        "path": "cpp-sources/inference",
+        "repository": "develloup/mt5-inference-cpp"
+      },
+      "models_py": {
+        "commit": "8bde5eab999bb2d8c9783fe556651ae6a47982e6",
+        "kind": "python",
+        "path": "sources/mt5-trading-models-py",
+        "python_metadata": {
+          "dependencies": [
+            "PyYAML>=6.0.2",
+            "jsonschema>=4.23.0"
+          ],
+          "optional_dependencies": {
+            "dev": [
+              "pytest>=8.3",
+              "ruff>=0.11",
+              "mypy>=1.15"
+            ],
+            "full": []
+          },
+          "requires_python": ">=3.12",
+          "sha256": "8aa46057099cf1a94f100e68a70ffbd9406402d1775fae189c905f58e1175508"
+        },
+        "repository": "develloup/mt5-trading-models-py"
+      },
+      "orchestrator_py": {
+        "commit": "3e7b5aecd556139136bc3581e3061c2fa3332878",
+        "kind": "python",
+        "path": "sources/mt5-trading-orchestrator-py",
+        "python_metadata": {
+          "dependencies": [
+            "PyYAML>=6.0.2",
+            "mt5-trading-common>=0.1.0",
+            "mt5-trading-models>=0.2.0",
+            "mt5-trading-pipeline>=0.1.0"
+          ],
+          "optional_dependencies": {
+            "dev": [
+              "pytest>=8.3",
+              "ruff>=0.11",
+              "mypy>=1.15"
+            ],
+            "full": []
+          },
+          "requires_python": ">=3.12",
+          "sha256": "94182d59acae82642dddec627907b21556609d6af6050ae7b95d289844a8c8ac"
+        },
+        "repository": "develloup/mt5-trading-orchestrator-py"
+      },
+      "pipeline_py": {
+        "commit": "a7d76da352adcd389a3d334d0781df9a42e92955",
+        "kind": "python",
+        "path": "sources/mt5-trading-pipeline-py",
+        "python_metadata": {
+          "dependencies": [
+            "mt5-trading-common>=0.1.0"
+          ],
+          "optional_dependencies": {
+            "dev": [
+              "pytest>=8.3",
+              "ruff>=0.11",
+              "mypy>=1.15"
+            ],
+            "full": []
+          },
+          "requires_python": ">=3.12",
+          "sha256": "3072f9c4a545cbf040fd76b8dfa511e895fa05bb7f09c490778fb1020e49be21"
+        },
+        "repository": "develloup/mt5-trading-pipeline-py"
+      },
+      "research_py": {
+        "commit": "baf7114a6077590236aa3e26feda7d872a2378d7",
+        "kind": "python",
+        "path": "sources/mt5-trading-research-py",
+        "python_metadata": {
+          "dependencies": [
+            "mt5-trading-common>=0.1.0",
+            "numpy>=2.2",
+            "pandas>=2.2"
+          ],
+          "optional_dependencies": {
+            "dev": [
+              "pytest>=8.3",
+              "ruff>=0.11",
+              "mypy>=1.15",
+              "build"
+            ],
+            "full": []
+          },
+          "requires_python": ">=3.12",
+          "sha256": "f767a9d5f294893ca025761c1af964e47f7b4f2660dcb229ce9fb4dc3660396d"
+        },
+        "repository": "develloup/mt5-trading-research-py"
+      },
+      "simulator_cpp": {
+        "commit": "5c4e85f0626dc9ba3add2e9c13ce718a9ed1b3b1",
+        "kind": "cpp",
+        "path": "cpp-sources/simulator",
+        "repository": "develloup/mt5-simulator-cpp"
+      }
+    },
+    "dependencies": {
+      "lightgbm": {
+        "commit": "8f7036f03627054d5a54a6f965b13f4b9ff2cb63",
+        "repository": "lightgbm-org/LightGBM"
+      },
+      "vcpkg": {
+        "commit": "ef7dbf94b9198bc58f45951adcf1f041fcbc5ea0",
+        "repository": "microsoft/vcpkg"
+      }
+    },
+    "dsl_sources": {
+      "models": {
+        "commit": "5587862d4da9352b663cc0ce3696579e5360e2d8",
+        "path": "dsl-sources/mt5-models",
+        "repository": "develloup/mt5-models"
+      },
+      "orchestrations": {
+        "commit": "23d3045955602786d7c756b2cb75146e6970b9f5",
+        "path": "dsl-sources/mt5-orchestrations",
+        "repository": "develloup/mt5-orchestrations"
+      }
+    },
+    "dukascopy_lock": {
+      "package": "dukascopy-node@1.52.0",
+      "package_lock": {
+        "lockfileVersion": 3,
+        "name": "marketforge-dukascopy-runtime",
+        "packages": {
+          "": {
+            "dependencies": {
+              "dukascopy-node": "1.52.0"
+            },
+            "name": "marketforge-dukascopy-runtime",
+            "version": "1.0.0"
+          },
+          "node_modules/ansi-regex": {
+            "engines": {
+              "node": ">=8"
+            },
+            "integrity": "sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/ansi-regex/-/ansi-regex-5.0.1.tgz",
+            "version": "5.0.1"
+          },
+          "node_modules/ansi-styles": {
+            "dependencies": {
+              "color-convert": "^2.0.1"
+            },
+            "engines": {
+              "node": ">=8"
+            },
+            "funding": {
+              "url": "https://github.com/chalk/ansi-styles?sponsor=1"
+            },
+            "integrity": "sha512-zbB9rCJAT1rbjiVDb2hqKFHNYLxgtk8NURxZ3IZwD3F6NtxbXZQCnnSi1Lkx+IDohdPlFp222wVALIheZJQSEg==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/ansi-styles/-/ansi-styles-4.3.0.tgz",
+            "version": "4.3.0"
+          },
+          "node_modules/chalk": {
+            "dependencies": {
+              "ansi-styles": "^4.1.0",
+              "supports-color": "^7.1.0"
+            },
+            "engines": {
+              "node": ">=8"
+            },
+            "integrity": "sha512-4D3B6Wf41KOYRFdszmDqMCGq5VV/uMAB273JILmO+3jAlh8X4qDtdtgCR3fxtbLEMzSx22QdhnDcJvu2u1fVwg==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/chalk/-/chalk-3.0.0.tgz",
+            "version": "3.0.0"
+          },
+          "node_modules/cli-progress": {
+            "dependencies": {
+              "string-width": "^4.2.0"
+            },
+            "engines": {
+              "node": ">=4"
+            },
+            "integrity": "sha512-kLORQrhYCAtUPLZxqsAt2YJGOvRdt34+O6jl5cQGb7iF3dM55FQZlTR+rQyIK9JUcO9bBMwZsTlND+3dmFU2Cw==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/cli-progress/-/cli-progress-3.10.0.tgz",
+            "version": "3.10.0"
+          },
+          "node_modules/color-convert": {
+            "dependencies": {
+              "color-name": "~1.1.4"
+            },
+            "engines": {
+              "node": ">=7.0.0"
+            },
+            "integrity": "sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/color-convert/-/color-convert-2.0.1.tgz",
+            "version": "2.0.1"
+          },
+          "node_modules/color-name": {
+            "integrity": "sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/color-name/-/color-name-1.1.4.tgz",
+            "version": "1.1.4"
+          },
+          "node_modules/commander": {
+            "engines": {
+              "node": ">= 6"
+            },
+            "integrity": "sha512-JrDGPAKjMGSP1G0DUoaceEJ3DZgAfr/q6X7FVk4+U5KxUSKviYGM2k6zWkfyyBHy5rAtzgYJFa1ro2O9PtoxwQ==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/commander/-/commander-5.0.0.tgz",
+            "version": "5.0.0"
+          },
+          "node_modules/dayjs": {
+            "integrity": "sha512-vjAczensTgRcqDERK0SR2XMwsF/tSvnvlv6VcF2GIhg6Sx4yOIt/irsr1RDJsKiIyBzJDpCoXiWWq28MqH2cnQ==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/dayjs/-/dayjs-1.11.10.tgz",
+            "version": "1.11.10"
+          },
+          "node_modules/debug": {
+            "dependencies": {
+              "ms": "2.1.2"
+            },
+            "engines": {
+              "node": ">=6.0"
+            },
+            "integrity": "sha512-PRWFHuSU3eDtQJPvnNY7Jcket1j0t5OuOsFzPPzsekD52Zl8qUfFIPEiswXqIvHWGVHOgX+7G/vCNNhehwxfkQ==",
+            "license": "MIT",
+            "peerDependenciesMeta": {
+              "supports-color": {
+                "optional": true
+              }
+            },
+            "resolved": "https://registry.npmjs.org/debug/-/debug-4.3.4.tgz",
+            "version": "4.3.4"
+          },
+          "node_modules/dukascopy-node": {
+            "bin": {
+              "dukascopy-cli": "dist/cli/index.js",
+              "dukascopy-node": "dist/cli/index.js"
+            },
+            "dependencies": {
+              "chalk": "3.0.0",
+              "cli-progress": "3.10.0",
+              "commander": "5.0.0",
+              "dayjs": "1.11.10",
+              "debug": "4.3.4",
+              "fastest-validator": "1.10.0",
+              "fs-extra": "10.1.0",
+              "playwright-core": "1.64.1"
+            },
+            "engines": {
+              "node": ">=20"
+            },
+            "integrity": "sha512-VPViDrl0JSoZLtZfm59C1fOx8Tz5p1PAola91Vjck/BUeXUW8JOnf7ZFnTCKRfVqKxWwzEvpFp3kWIeWBhtcRg==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/dukascopy-node/-/dukascopy-node-1.52.0.tgz",
+            "version": "1.52.0"
+          },
+          "node_modules/emoji-regex": {
+            "integrity": "sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/emoji-regex/-/emoji-regex-8.0.0.tgz",
+            "version": "8.0.0"
+          },
+          "node_modules/fastest-validator": {
+            "integrity": "sha512-qNspEkJiwD2OHRrZukvAIxBQkOJjFTdlQ2NYNn2Gv4hudhYL37MTqe5hsdM3hrYonZGzbZADSddcMhYN1slBuA==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/fastest-validator/-/fastest-validator-1.10.0.tgz",
+            "version": "1.10.0"
+          },
+          "node_modules/fs-extra": {
+            "dependencies": {
+              "graceful-fs": "^4.2.0",
+              "jsonfile": "^6.0.1",
+              "universalify": "^2.0.0"
+            },
+            "engines": {
+              "node": ">=12"
+            },
+            "integrity": "sha512-oRXApq54ETRj4eMiFzGnHWGy+zo5raudjuxN0b8H7s/RU2oW0Wvsx9O0ACRN/kRq9E8Vu/ReskGB5o3ji+FzHQ==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/fs-extra/-/fs-extra-10.1.0.tgz",
+            "version": "10.1.0"
+          },
+          "node_modules/graceful-fs": {
+            "integrity": "sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==",
+            "license": "BlueOak-1.0.0",
+            "resolved": "https://registry.npmjs.org/graceful-fs/-/graceful-fs-4.2.12.tgz",
+            "version": "4.2.12"
+          },
+          "node_modules/has-flag": {
+            "engines": {
+              "node": ">=8"
+            },
+            "integrity": "sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/has-flag/-/has-flag-4.0.0.tgz",
+            "version": "4.0.0"
+          },
+          "node_modules/is-fullwidth-code-point": {
+            "engines": {
+              "node": ">=8"
+            },
+            "integrity": "sha512-zymm5+u+sCsSWyD9qNaejV3DFvhCKclKdizYaJUuHA83RLjb7nSuGnddCHGv0hk+KY7BMAlsWeK4Ueg6EV6XQg==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/is-fullwidth-code-point/-/is-fullwidth-code-point-3.0.0.tgz",
+            "version": "3.0.0"
+          },
+          "node_modules/jsonfile": {
+            "dependencies": {
+              "universalify": "^2.0.0"
+            },
+            "integrity": "sha512-zwOTdL3rFQ/lRdBnntKVOX6k5cKJwEc1HdilT71BWEu7J41gXIB2MRp+vxduPSwZJPWBxEzv4yH1wYLJGUHX4Q==",
+            "license": "MIT",
+            "optionalDependencies": {
+              "graceful-fs": "^4.1.6"
+            },
+            "resolved": "https://registry.npmjs.org/jsonfile/-/jsonfile-6.2.1.tgz",
+            "version": "6.2.1"
+          },
+          "node_modules/ms": {
+            "integrity": "sha512-sGkPx+VjMtmA6MX27oA4FBFELFCZZ4S4XqeGOXCv68tT+jb3vk/RyaKWP0PTKyWtmLSM0b+adUTEvbs1PEaH2w==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/ms/-/ms-2.1.2.tgz",
+            "version": "2.1.2"
+          },
+          "node_modules/playwright-core": {
+            "bin": {
+              "playwright-core": "cli.js"
+            },
+            "engines": {
+              "node": ">=20"
+            },
+            "integrity": "sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==",
+            "license": "Apache-2.0",
+            "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.64.1.tgz",
+            "version": "1.64.1"
+          },
+          "node_modules/string-width": {
+            "dependencies": {
+              "emoji-regex": "^8.0.0",
+              "is-fullwidth-code-point": "^3.0.0",
+              "strip-ansi": "^6.0.1"
+            },
+            "engines": {
+              "node": ">=8"
+            },
+            "integrity": "sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/string-width/-/string-width-4.2.3.tgz",
+            "version": "4.2.3"
+          },
+          "node_modules/strip-ansi": {
+            "dependencies": {
+              "ansi-regex": "^5.0.1"
+            },
+            "engines": {
+              "node": ">=8"
+            },
+            "integrity": "sha512-Y38VPSHcqkFrCpFnQ9vuSXmquuv5oXOKpGeT6aGrr3o3Gc9AlVa6JBfUSOCnbxGGZF+/0ooI7KrPuUSztUdU5A==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/strip-ansi/-/strip-ansi-6.0.1.tgz",
+            "version": "6.0.1"
+          },
+          "node_modules/supports-color": {
+            "dependencies": {
+              "has-flag": "^4.0.0"
+            },
+            "engines": {
+              "node": ">=8"
+            },
+            "integrity": "sha512-qpCAvRl9stuOHveKsn7HncJRvv501qIacKzQlO/+Lwxc9+0q2wLyv4Dfvt80/DPn2pqOBsJdDiogXGR9+OvwRw==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/supports-color/-/supports-color-7.2.0.tgz",
+            "version": "7.2.0"
+          },
+          "node_modules/universalify": {
+            "engines": {
+              "node": ">= 10.0.0"
+            },
+            "integrity": "sha512-gptHNQghINnc/vTGIk0SOFGFNXw7JVrlRUtConJRlvaw6DuX0wO5Jeko9sWrMBhh+PsYAZ7oXAiOnf/UKogyiw==",
+            "license": "MIT",
+            "resolved": "https://registry.npmjs.org/universalify/-/universalify-2.0.1.tgz",
+            "version": "2.0.1"
+          }
+        },
+        "requires": true,
+        "version": "1.0.0"
+      },
+      "package_lock_sha256": "970f3b1d0dce426d46fe27ccb483c56c16e2328f8b44b25e0e4135771617da3e"
+    },
+    "inference_backends": {
+      "catboost": "1.2.8",
+      "lightgbm": "v4.7.0",
+      "pytorch": "2.9.1",
+      "xgboost": "v3.1.3"
+    },
+    "native_backend_provenance": {
+      "linux": {
+        "catboost": {
+          "backend": "catboost",
+          "mode": "vendor-c-api",
+          "preset": "release-linux",
+          "sources": [
+            {
+              "sha256": "5a0de49d0bc81e460fd983da0f0f9d819e804b4ae19c6c9451b31e4f57d06545",
+              "url": "https://github.com/catboost/catboost/releases/download/v1.2.8/libcatboostmodel-linux-x86_64-1.2.8.so"
+            },
+            {
+              "sha256": "ecc734868dcd485e2fa7434287ad1fe418a7e3be606ff16ce46a403fb0a7912a",
+              "url": "https://raw.githubusercontent.com/catboost/catboost/v1.2.8/catboost/libs/model_interface/c_api.h"
+            },
+            {
+              "sha256": "8362a19526dda0e75fab0466a4ce4c426f9e84f833bbf18406345643cad00e9d",
+              "url": "https://raw.githubusercontent.com/catboost/catboost/v1.2.8/LICENSE"
+            }
+          ],
+          "version": "1.2.8"
+        },
+        "lightgbm": {
+          "backend": "lightgbm",
+          "commit": "8f7036f03627054d5a54a6f965b13f4b9ff2cb63",
+          "mode": "source",
+          "preset": "release-linux",
+          "version": "v4.7.0"
+        },
+        "pytorch": {
+          "backend": "pytorch",
+          "mode": "vendor-cpu",
+          "preset": "release-linux",
+          "sources": [
+            {
+              "sha256": "9d0cf62db9b72de5b27071a945d6de4f340bffd996c3dd770eeb3f8237d05e75",
+              "url": "https://download.pytorch.org/libtorch/cpu/libtorch-shared-with-deps-2.9.1%2Bcpu.zip"
+            },
+            {
+              "sha256": "a8a2c6b67cf8a597ffaa5c82380a6bd1b82629c0417e00673d8013d662eb500a",
+              "url": "https://raw.githubusercontent.com/pytorch/pytorch/v2.9.1/LICENSE"
+            }
+          ],
+          "version": "2.9.1"
+        },
+        "xgboost": {
+          "backend": "xgboost",
+          "commit": "2ac59440c9e2c42ede340bee553de07db1e0956d",
+          "mode": "source",
+          "preset": "release-linux",
+          "repository": "https://github.com/dmlc/xgboost.git",
+          "version": "v3.1.3"
+        }
+      },
+      "windows": {
+        "catboost": {
+          "backend": "catboost",
+          "mode": "vendor-c-api",
+          "preset": "release-windows",
+          "sources": [
+            {
+              "sha256": "d37e0c453980f572a7e05fabd4664bcc5f6cc575259f905bf3e4e1070c4edc7b",
+              "url": "https://github.com/catboost/catboost/releases/download/v1.2.8/catboostmodel-windows-x86_64-1.2.8.lib"
+            },
+            {
+              "sha256": "835e1f8b885ca7f7dd1e9ef657b04d33a32ad54dd14d0d81d50e91b2c4d75bcc",
+              "url": "https://github.com/catboost/catboost/releases/download/v1.2.8/catboostmodel-windows-x86_64-1.2.8.dll"
+            },
+            {
+              "sha256": "ecc734868dcd485e2fa7434287ad1fe418a7e3be606ff16ce46a403fb0a7912a",
+              "url": "https://raw.githubusercontent.com/catboost/catboost/v1.2.8/catboost/libs/model_interface/c_api.h"
+            },
+            {
+              "sha256": "8362a19526dda0e75fab0466a4ce4c426f9e84f833bbf18406345643cad00e9d",
+              "url": "https://raw.githubusercontent.com/catboost/catboost/v1.2.8/LICENSE"
+            }
+          ],
+          "version": "1.2.8"
+        },
+        "lightgbm": {
+          "backend": "lightgbm",
+          "commit": "8f7036f03627054d5a54a6f965b13f4b9ff2cb63",
+          "mode": "source",
+          "preset": "release-windows",
+          "version": "v4.7.0"
+        },
+        "pytorch": {
+          "backend": "pytorch",
+          "mode": "vendor-cpu",
+          "preset": "release-windows",
+          "sources": [
+            {
+              "sha256": "d97df5305942160020067b553243fc2845b83549a6fec27c7fdb7957a9aa4a23",
+              "url": "https://download.pytorch.org/libtorch/cpu/libtorch-win-shared-with-deps-2.9.1%2Bcpu.zip"
+            },
+            {
+              "sha256": "a8a2c6b67cf8a597ffaa5c82380a6bd1b82629c0417e00673d8013d662eb500a",
+              "url": "https://raw.githubusercontent.com/pytorch/pytorch/v2.9.1/LICENSE"
+            }
+          ],
+          "version": "2.9.1"
+        },
+        "xgboost": {
+          "backend": "xgboost",
+          "commit": "2ac59440c9e2c42ede340bee553de07db1e0956d",
+          "mode": "source",
+          "preset": "release-windows",
+          "repository": "https://github.com/dmlc/xgboost.git",
+          "version": "v3.1.3"
+        }
+      }
+    },
+    "product": "MarketForge Suite",
+    "python": {
+      "profile_source": "component",
+      "profiles": [
+        "base",
+        "full"
+      ],
+      "supported_versions": [
+        "3.12",
+        "3.13",
+        "3.14"
+      ],
+      "torch": {
+        "variant": "cpu"
+      }
+    },
+    "python_dependencies": {
+      "marketforge-python-ubuntu-24.04-3.12-base": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "nvidia-nccl-cu13": "2.32.7",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-ubuntu-24.04-3.12-full": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "nvidia-nccl-cu13": "2.32.7",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-ubuntu-24.04-3.13-base": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "nvidia-nccl-cu13": "2.32.7",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-ubuntu-24.04-3.13-full": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "nvidia-nccl-cu13": "2.32.7",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-ubuntu-24.04-3.14-base": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "nvidia-nccl-cu13": "2.32.7",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-ubuntu-24.04-3.14-full": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "nvidia-nccl-cu13": "2.32.7",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-windows-2022-3.12-base": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-windows-2022-3.12-full": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-windows-2022-3.13-base": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-windows-2022-3.13-full": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-windows-2022-3.14-base": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      },
+      "marketforge-python-windows-2022-3.14-full": {
+        "Jinja2": "3.1.6",
+        "MarkupSafe": "3.0.4",
+        "PyQt6": "6.12.2",
+        "PyQt6-Qt6": "6.12.1",
+        "PyQt6_sip": "13.13.2",
+        "PyYAML": "6.0.5",
+        "attrs": "26.1.0",
+        "catboost": "1.2.10",
+        "cloudpickle": "3.1.3",
+        "contourpy": "1.4.0",
+        "cycler": "0.12.1",
+        "filelock": "4.7.0",
+        "fonttools": "4.69.1",
+        "fsspec": "2026.9.0",
+        "graphviz": "0.21",
+        "ijson": "3.6.0",
+        "imbalanced-learn": "0.14.2",
+        "joblib": "1.6.0",
+        "jsonnet": "0.22.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "kiwisolver": "1.5.1",
+        "lightgbm": "4.7.0",
+        "matplotlib": "3.11.2",
+        "mpmath": "1.3.0",
+        "mt5-trading-common": "1.1.0rc29",
+        "mt5-trading-models": "1.1.0rc29",
+        "mt5-trading-orchestrator": "1.1.0rc29",
+        "mt5-trading-pipeline": "1.1.0rc29",
+        "mt5-trading-research": "1.1.0rc29",
+        "narwhals": "2.31.0",
+        "networkx": "3.7",
+        "numpy": "2.5.5",
+        "packaging": "26.4",
+        "pandas": "3.1.2",
+        "pillow": "13.0.0",
+        "plotly": "7.3.0",
+        "pyarrow": "27.0.0",
+        "pyparsing": "3.3.4",
+        "python-dateutil": "4.0.0",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.12.2",
+        "scikit-learn": "1.10.0",
+        "scipy": "1.18.1",
+        "setuptools": "84.2.1",
+        "six": "1.17.0",
+        "sklearn-compat": "0.1.7",
+        "sympy": "1.14.0",
+        "threadpoolctl": "3.8.0",
+        "torch": "2.16.0+cpu",
+        "typing_extensions": "4.16.0",
+        "tzdata": "2026.6",
+        "xgboost": "3.5.0"
+      }
+    },
+    "runtime_layout": "marketforge-v1",
+    "schema": 1,
+    "suite_commit": "bc2be7bbe66aa4be97e388e398267350070fb7fe",
+    "verification": {
+      "upgrade_from": "v1.0.0"
+    },
+    "version": "v1.1.0-rc29"
+  },
+  "tooling_commit": "13eeb0d5274eb5b419f28d93560520adcd097873",
+  "version": "v1.1.0"
+}
