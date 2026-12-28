@@ -1,9 +1,5 @@
 # Managed Python environment
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Suite ships its own compatible Python distributions and creates a
 per-user virtual environment for using them. It does not require the user to
 clone all source repositories or maintain a development venv.

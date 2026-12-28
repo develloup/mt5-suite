@@ -1,9 +1,5 @@
 # Introduction
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 ## What is MarketForge Suite?
 
 MarketForge Suite (MT5 Suite) brings together Python tools and native C++

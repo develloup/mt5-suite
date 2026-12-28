@@ -1,9 +1,5 @@
 # Windows installation
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Windows distribution installs the native application, runtime libraries
 and SDK for the current user. The installer does not need a global system-wide
 PATH modification.

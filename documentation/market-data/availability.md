@@ -1,9 +1,5 @@
 # Data availability and coverage
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 An availability policy tells the downloader which whole UTC dates are
 expected for a provider and instrument. It controls acquisition and makes
 coverage reports more meaningful; it is not the broker's candle calendar

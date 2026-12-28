@@ -1,9 +1,5 @@
 # MarketForge Suite
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 MarketForge Suite is a modular toolchain for working with historical market
 data, developing and evaluating trading approaches, and integrating research
 and machine-learning models with a native trading simulator.
@@ -61,10 +57,10 @@ individual components and the boundaries between them.
   formats and terminology.
 - [Troubleshooting](troubleshooting/index.md): identify whether a problem
   concerns installation, data, simulation or model execution.
-- [Developer Guide](development/index.md): build, test and contribute to the
-  toolchain.
-- [Release Notes](releases/index.md): understand what changed in a stable
-  version and whether migration is necessary.
+- [Developer Guide](development/index.md): develop and test your own native programs,
+  inference clients, research scripts and automated workflows.
+- [Release Notes](releases/index.md): identify the documented stable
+  version, its features and compatibility considerations.
 
 ## Project and downloads
 

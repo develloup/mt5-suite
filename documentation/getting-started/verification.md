@@ -1,9 +1,5 @@
 # Verify the installation
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Perform native and Python checks separately. A failure in Python setup does
 not necessarily prevent native simulation, and a working simulator does not
 prove that Python dependencies are ready.
@@ -16,7 +12,7 @@ On Linux or in an installed Windows MarketForge Terminal:
 mt5sim-cpp --version
 mt5sim-cpp --help
 mt5sim-cpp --marketforge-paths
-mt5-inference-cli --help
+mt5-inference-cli --library <absolute-path-to-inference-library> --info
 ```
 
 For a native-only Windows installation use the full executable path as
@@ -27,7 +23,12 @@ shown in [Windows installation](installation-windows.md).
 | Suite version | v1.1.0 release identity, not an earlier release or RC |
 | CLI help | Commands and options are printed |
 | Path report | The expected managed root and corresponding data and program directories |
-| Inference help | The native inference command starts and exposes its options |
+| Inference info | ABI 1 and the expected compiled model family are printed |
+
+Replace the placeholder inference library path with the selected backend
+from the [inference quick start](../inference/quick-start.md).
+Quote paths containing spaces. The CLI requires an explicit library;
+its bare help invocation reports usage rather than validating an installed backend.
 
 A store directory can be empty in a fresh installation. These checks do
 not require a model or historical tick data.

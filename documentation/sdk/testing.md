@@ -1,9 +1,5 @@
 # Testing and debugging SDK programs
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Validate a new module through several independent checks. A successful
 compile does not establish correct ABI loading, callback behavior,
 numeric output, execution state or visual rendering.
@@ -80,29 +76,6 @@ input values separately.
 This is a mock callback test, not a MarketStore or GUI test. An OnCalculate
 bridge needs valid event input arrays and a live program_context; do not
 call the function using a null host just to bypass setup.
-
-## Source producer tests (when available)
-
-The published standalone SDK can be used without access to the producer
-repositories. If you also have the authorized matching producer source
-tree, use its CMake/CTest contracts. For the indicator producer, the
-release-audit helper operates on the full built library and optional
-installed module folder:
-
-```bash
-python3 tools/indicator_release_audit.py \
-  --build-dir build --installed-dir "$MT5_ROOT/Indicators" \
-  --run-ctest --output build/indicator-release-audit.json
-```
-
-Run from the indicator producer checkout. The installed-dir option must
-point to the directory containing the full expected native module inventory.
-It is not a generic tool for auditing arbitrary custom indicator projects.
-
-The native producer has 71 indicator module targets. Its audit distinguishes
-ABI, numerical and replay checks from optional external MT5-reference
-comparisons. The absence of an MT5 export is not a validation of exact MT5
-parity. Visual tests and platform-specific behavior are separate.
 
 ## Regression checklist
 

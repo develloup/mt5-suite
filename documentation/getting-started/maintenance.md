@@ -1,9 +1,5 @@
 # Updating and uninstalling
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Suite's installed program files and user workspace are separate.
 Preserve existing data, configuration and compatible modules when updating
 to another release. Before migrating or removing anything, determine the

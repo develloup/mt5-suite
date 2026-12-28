@@ -1,9 +1,5 @@
 # Diagnosing simulator runs
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 First isolate whether a problem belongs to the installation, program,
 data, calendar, execution or result interpretation. Preserve the failing
 configuration and output before changing settings.

@@ -1,9 +1,5 @@
 # Research CLI
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The `mt5-research` executable is the command-line entry point of the
 research component. Use the installed Python 3.12 environment for
 v1.1.0. No graphical editor or database server is required.

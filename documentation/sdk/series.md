@@ -1,9 +1,5 @@
 # Time series, quotes and arrays
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 A program reads market information from the bound virtual terminal. This
 keeps it on the historical simulation clock and the selected source. It
 should not seek to future prices by opening the underlying MarketStore

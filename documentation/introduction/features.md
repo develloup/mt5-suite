@@ -1,9 +1,5 @@
 # Features and use cases
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Suite separates the problem of obtaining historical data from the
 problems of analysing it, training models and executing trading logic. The
 workflow below helps you select the tools you need. Exact capabilities,

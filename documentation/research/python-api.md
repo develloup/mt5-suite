@@ -1,9 +1,5 @@
 # Research from Python
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The CLI is the simplest way to save reproducible query definitions
 and execution results. Python programs can also use the research
 package directly inside the installed environment. The following

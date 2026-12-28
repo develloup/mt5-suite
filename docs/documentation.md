@@ -35,29 +35,58 @@ The public site documents the **latest published stable GitHub Release**.
 Do not derive the documented version from the development manifest
 (`suite.json`), a release candidate or the branch name.
 
-The maintainer has specified v1.1.0 as the functional baseline for the first
-handbook, including all tools in the supplied baseline (including Data
-Manager and MarketStore). We prepare the handbook against this baseline
-before publishing the planned v1.1.1 licensing/documentation patch release.
-After the patch release is published, confirm that the handbook matches the
-distributed artifacts and advance the documented release and site header to
-that exact tag before deploying. The publication guard remains unchanged in
-its requirement to match the latest published stable release.
+The first complete handbook describes the supplied v1.1.0 functional
+baseline. DOC15 completes the user-facing pages and removes their drafting
+notices. The central scope remains **Draft** until the published distribution
+has been checked. A completed page is not evidence that an actual installer
+or SDK archive has passed acceptance.
 
-1. Find the stable release using the GitHub Releases page or
-   `gh api repos/develloup/mt5-suite/releases/latest`.
-2. Verify its source lock, assets and installed component interfaces.
-3. Review each handbook page: commands, defaults, supported features, links,
-   screenshots and examples must correspond to this exact published release.
-4. Remove the `<!-- release-review-required -->` marker and visible Draft notice
-   from the reviewed pages. Do not remove them from unfinished pages.
-5. Update `documentation/release-scope.md`: set the exact stable tag in
-   `Documented release: **vX.Y.Z**`, update the descriptive scope text,
-   set `project.site_name` in `zensical.toml` to `MarketForge Suite vX.Y.Z`,
-   update version-specific download URLs and installation examples, and set
-   `Review status: **Reviewed**` only after review is complete.
-6. Run the local checks and build, then commit the reviewed handbook to main.
-7. For the next release, repeat the review before marking the new tag as reviewed.
+The planned v1.1.1 licensing/documentation patch release is a separate
+release operation. Do not edit the handbook's version to v1.1.1 before
+confirming that its released feature set and assets match the handbook.
+
+### Release-wide acceptance checklist
+
+1. Identify the latest published stable release using
+   `gh api repos/develloup/mt5-suite/releases/latest`. Confirm its exact
+   tag, published state, source lock and actual assets.
+2. Compare the published component inventory, notices, installers, SDK
+   archives, supported interpreter/profile inventory and installed paths
+   with the handbook. Confirm that existing private models, pipelines,
+   orchestrations, queries and their generated artifacts are not in the
+   public distribution.
+3. Verify installation on the released platforms. Check version, workspace
+   diagnostics, GUI probes, Python environment, native inference library
+   identity and the applicable SDK/module-loading checks. Perform small
+   end-to-end exercises using the public examples, without requiring any
+   private content. Record which platform/backend checks were not run.
+4. Review the domains in the handbook against the published contracts,
+   comparing CLI help, supported language capabilities, schema/ABI and
+   actual file formats. Any correction requiring further review carries
+   the page marker `<!-- release-review-required -->` and the visible
+   Draft notice until resolved.
+5. For a different stable release update the exact tag in
+   `documentation/release-scope.md`, the site title in `zensical.toml`,
+   release overview/notes and navigation, version-specific download URLs,
+   filenames, program installation paths and shell examples. Audit all
+   occurrences of the previous release number, including unprefixed
+   filenames. Historical material may retain historical version references;
+   do not blindly replace schema, ABI, Python, compiler or runtime versions.
+6. Only after the content and distribution checks are complete set
+   `Review status: **Reviewed**` and replace the pending-review paragraph
+   in `release-scope.md` with the verified distribution scope. Remove any
+   remaining page review notices once their checks pass.
+7. Run the local checks, documentation tests and strict site build. Review
+   the rendered site, including navigation, internal section links, code
+   blocks, diagrams, tables, search and mobile layout. Confirm that only
+   the intended documentation assets are in the build output.
+8. Commit the reviewed handbook to main and deploy only when the release
+   gate accepts the exact GitHub latest stable tag.
+
+For the v1.1.1 patch release, repeat step 5 after verifying the actual
+artifacts. A change to the visible handbook tag is not a request to change
+the Suite manifest, component tags, installer code or application source in
+a documentation patch.
 
 Verify the release gate locally:
 

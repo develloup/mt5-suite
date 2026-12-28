@@ -1,9 +1,5 @@
 # Tools at a glance
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 This index helps you choose a command or application in v1.1.0. It
 lists the 44 Python console entry points declared by the five component
 packages in the maintained functional baseline, plus the native tools

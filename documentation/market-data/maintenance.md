@@ -1,9 +1,5 @@
 # Export and maintenance
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 MarketStore provides read-oriented export and inspection commands plus
 explicit tools for reclaiming or consolidating storage. Normal data update
 does not require destructive maintenance.

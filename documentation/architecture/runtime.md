@@ -1,9 +1,5 @@
 # Runtime and workspace boundaries
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 ## Program files and user files
 
 Treat the installation and the workspace as separate concerns. An installed

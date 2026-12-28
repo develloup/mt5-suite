@@ -4,25 +4,36 @@ Documented release: **v1.1.0**
 
 Review status: **Draft**
 
-This handbook describes the MarketForge Suite v1.1.0 functional baseline,
-including all tools present in that baseline: the Data Manager, MarketStore, the simulator and native SDK, research and model tools, pipeline and
-orchestration languages, and inference runtimes.
+This handbook describes the MarketForge Suite v1.1.0 functional baseline.
+All tool areas in that baseline are covered: Data Manager, MarketStore,
+the native simulator and SDK, research, machine learning, pipelines,
+orchestration and native inference.
 
-The handbook is being completed and checked before its first publication.
-The scope is fixed to v1.1.0; later development branches are not used to
-introduce new functionality into this edition.
+The handbook text is complete against the supplied functional baseline.
+Publication remains pending verification of the published installers,
+SDKs and release metadata. The central review status records that
+release-wide gate; individual completed pages no longer carry drafting notices.
 
-## Publication policy
+## What this edition covers
 
-The public website is published only for the latest stable GitHub Release
-after documentation review. Drafts and release candidates are excluded.
-The v1.1.0 handbook is the basis for the planned v1.1.1 licensing and
-documentation patch release. When that release is published, the documented
-release and visible site version will be advanced after verifying that the
-instructions apply to its distributed artifacts.
+| Scope | Description |
+| --- | --- |
+| Applications | Installation, data management, simulation, research, training and automation |
+| User development | Creating and testing compatible EAs, indicators, inference clients, Python workflows and user-owned definitions |
+| Reference | Released commands, input/output contracts, configuration, languages and diagnostics |
+| Not distributed | Project-private model and pipeline definitions, orchestrations, research queries and derived artifacts |
 
-Existing private model definitions, concrete pipelines, orchestration
-definitions, research queries and derived artifacts are excluded from the
-public distribution.
+Internal Suite maintenance, build/release engineering and descriptions of
+unshipped development features are outside this user handbook.
 
-[Official releases](https://github.com/develloup/mt5-suite/releases)
+## Version and publication
+
+The site identifies one exact stable Suite version. Its instructions, release
+downloads, installation paths and documented features refer to that version,
+not the development branch or a release candidate.
+
+The first edition is prepared for the v1.1.0 baseline. See the
+[release notes](releases/latest.md) for user-visible functionality and
+[release policy](releases/roadmap.md) for compatibility guidance. The
+[official releases](https://github.com/develloup/mt5-suite/releases)
+provide the authoritative published assets.

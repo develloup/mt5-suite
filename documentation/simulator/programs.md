@@ -1,9 +1,5 @@
 # Loading native programs and inference dependencies
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Suite's simulator executes native C++ shared-library programs built
 against the matching native SDK. Its program API identifies the category
 and exposes supported inputs and execution hooks.
@@ -79,6 +75,7 @@ mt5sim-cpp run --root-dir "$MT5_ROOT" \
   --market-data-dir "$MT5_STORE" --market-data-provider dukascopy \
   --ea "$INFERENCE_EA" --library-path "$INFERENCE_LIB_DIR" \
   --ea-config "ModelDirectory=$MODEL_DIR" \
+  --ea-config TradingEnabled=false \
   --symbol EURUSD --timeframe M5 \
   --start 02.07.2025 --end 02.07.2025 --calendar-mode utc \
   --output-dir "$MT5_OUTPUT_ROOT/Backtests/inference-example"
@@ -87,7 +84,8 @@ mt5sim-cpp run --root-dir "$MT5_ROOT" \
 Set INFERENCE_EA, INFERENCE_LIB_DIR and MODEL_DIR to existing paths in your
 installation and inspect the module's actual declared parameters first.
 The example is not a claim that a trained model is shipped or works with
-this symbol/timeframe. The model's expected feature, time and input
+this symbol/timeframe. The example disables trading explicitly because
+the module defaults to its specialized execution mode. The model's expected feature, time and input
 contracts determine the suitable dataset. Models, proprietary queries and
 private orchestration configurations are not included in the public release.
 

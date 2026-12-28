@@ -1,9 +1,5 @@
 # Trading and account APIs
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The SDK provides both terminal-style trade structures/functions and
 higher-level trade classes. These submit simulated requests within the
 runtime. This chapter describes an API workflow; it does not prescribe a

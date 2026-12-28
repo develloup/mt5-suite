@@ -1,9 +1,5 @@
 # Data flow
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The data path starts with historical source observations and ends with
 independently interpretable research, training or simulation outputs. Each
 step should retain sufficient information to explain how its input relates

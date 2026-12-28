@@ -1,9 +1,5 @@
 # Trading calendars and timeframes
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The timestamp of a tick identifies an instant. A candle additionally depends
 on how time is divided into intervals. The Suite keeps historical storage
 in UTC and applies the appropriate calendar when a consumer needs

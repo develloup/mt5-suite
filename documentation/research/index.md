@@ -1,9 +1,5 @@
 # Research
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Research in MT5 Suite v1.1.0 provides historical data analysis through
 `mt5-research`, part of `mt5-trading-research-py`. It consumes market
 observations and produces evidence for subsequent research decisions.

@@ -1,9 +1,5 @@
 # Native indicator development
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 An indicator is a native module with program category INDICATOR,
 a calculation callback and a descriptor that defines its buffers and plots.
 It normally computes output values rather than submitting trades.

@@ -1,9 +1,5 @@
 # Components and repositories
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Suite is assembled from individually maintained components. An end user
 normally works with compatible installed release tools rather than checking
 out all component repositories manually.

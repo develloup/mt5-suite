@@ -1,9 +1,5 @@
 # Trading, market data and indicator APIs
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The C++ SDK has a public module boundary and a set of C++ wrapper headers
 for terminal-style operations. Understanding this division avoids coupling a
 program to private simulator data structures.

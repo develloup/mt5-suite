@@ -1,9 +1,5 @@
 # MRQL results, explanations and comparison
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 `query run` returns one JSON result for a SELECT. Discovery and
 comparison return their own JSON contracts. Keep definitions and
 results separate.

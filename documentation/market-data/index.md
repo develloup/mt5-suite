@@ -1,9 +1,5 @@
 # Market Data
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Market data is the common foundation for local simulation, research and model
 training. MarketForge tools download or import source observations, prepare
 them in **MarketStore**, and let you inspect the result before passing it on

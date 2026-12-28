@@ -1,9 +1,5 @@
 # Linux installation
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Linux distribution is a Debian-format package for the supported
 Ubuntu-compatible x86-64 runtime. Use your normal user account for setting up
 and running the tools; administrator privileges are used only for system

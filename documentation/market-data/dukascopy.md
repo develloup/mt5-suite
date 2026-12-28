@@ -1,9 +1,5 @@
 # Dukascopy data acquisition
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The installed Dukascopy integration obtains raw daily ticks and writes a
 provider-specific archive. The managed v1.1.0 installation includes its
 private Node.js/downloader runtime; system npm and npx are not required

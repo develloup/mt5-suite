@@ -1,9 +1,5 @@
 # MRQL market objects
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Objects supply properties and, for selected objects, event anchors.
 A binding creates a configured rolling or derived market object.
 It does not create an order, change the input data or execute a strategy.

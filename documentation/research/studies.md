@@ -1,9 +1,5 @@
 # Study matrices
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 A study runs variations of a classic ResearchQuery across named
 cases and symbols. Use it for repeatable comparisons using the
 classic market-profile output; use MRQL DISCOVER for bounded

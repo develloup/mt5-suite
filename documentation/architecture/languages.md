@@ -1,9 +1,5 @@
 # Domain-specific languages
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 A domain-specific language describes an aspect of a trading-system workflow
 at the level of its domain rather than as an arbitrary sequence of general
 programming instructions.

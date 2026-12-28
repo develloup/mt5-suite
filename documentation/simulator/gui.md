@@ -1,9 +1,5 @@
 # Graphical user interface
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Launch **MarketForge Simulator** from the installed desktop application menu,
 or launch the native binary from MarketForge Terminal.
 

@@ -1,9 +1,5 @@
 # Platforms and MetaTrader 5
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 ## Execution environments
 
 There are three different environments to distinguish. Installing one does

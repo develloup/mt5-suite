@@ -1,9 +1,5 @@
 # Importing and converting market data
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Use `mt5-convert update` to populate or update MarketStore from registered
 native tick inputs. Data Manager uses the same incremental converter and
 does not create an alternate format.

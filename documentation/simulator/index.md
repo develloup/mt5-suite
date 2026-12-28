@@ -1,9 +1,5 @@
 # Trading Simulator
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Replay historical market observations locally with the MarketForge Simulator.
 The graphical application (`mt5sim-gui`) and command-line backtester
 (`mt5sim-cpp`) use the native C++ simulation runtime and prepared

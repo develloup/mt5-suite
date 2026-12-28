@@ -1,9 +1,5 @@
 # Data validation and comparison
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Before using data for a backtest, model or research result, inspect both
 the coverage of the original source and the integrity of its prepared
 representation. Individual file validation and store verification are

@@ -1,9 +1,5 @@
 # Classic JSON research
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The classic engine reads `ResearchQuery` definitions (version 1)
 and creates a structured market profile. It is separate from the
 MRQL JSON-v2 aggregate engine. It supports discovery and specific

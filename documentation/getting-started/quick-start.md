@@ -1,9 +1,5 @@
 # Quick start
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 In this example, prepare a small historical EURUSD dataset and execute a
 local backtest for 2 July 2025 using the bundled demonstration EA. Keep the
 example limited to a few days; it is intended to validate the toolchain,

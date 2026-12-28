@@ -1,9 +1,5 @@
 # MRQL language
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 MRQL describes statistics about historical market events. In v1.1.0
 the supported execution path is candle based. It does not expose a
 general SQL database, mutable variables or an order-execution engine.

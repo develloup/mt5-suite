@@ -1,9 +1,5 @@
 # Architecture
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 ## Architectural overview
 
 MarketForge separates the shared market-data layer, Python research and

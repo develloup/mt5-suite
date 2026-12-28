@@ -1,9 +1,5 @@
 # Inputs, presentation metadata and program properties
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Program inputs are an independent optional ABI. They let the GUI and CLI
 discover names, types and defaults and apply values chosen by the user.
 The host cannot discover arbitrary C++ variables by inspecting their names.

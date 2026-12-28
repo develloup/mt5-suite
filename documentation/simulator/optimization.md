@@ -1,9 +1,5 @@
 # Program inputs, SET files and optimization
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The input descriptor of a native program defines its input names, types,
 defaults and optionally optimization ranges, labels and discrete choices.
 Use the program's own inputs rather than assuming all EAs expose a standard

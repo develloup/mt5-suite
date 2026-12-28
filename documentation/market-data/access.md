@@ -1,9 +1,5 @@
 # Programmatic data access
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Python research and data tools and native C++ simulation use compatible
 readers rather than decompressing every historical container at startup.
 The data contract is shared; do not implement a separate storage parser

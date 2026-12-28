@@ -1,9 +1,5 @@
 # Reproducibility and version compatibility
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 ## What makes a run reproducible?
 
 A command by itself is not a complete run description. It is interpreted by a

@@ -1,9 +1,5 @@
 # Bounded MRQL discovery
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Discovery evaluates an explicitly bounded parameter grid, not an
 unrestricted search for profitable strategies. It uses the same
 query language, data provider and forward-window semantics.

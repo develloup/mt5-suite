@@ -1,9 +1,5 @@
 # Run your first backtest
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Use the prepared EURUSD data from the preceding example. This is a local
 simulation using the bundled `DemoEA`, which is intended for demonstration
 and diagnosis. It can place simulated orders. Do not use it as a live

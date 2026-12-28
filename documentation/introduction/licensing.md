@@ -1,9 +1,5 @@
 # Open source and licensing
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 MarketForge distinguishes the toolchain from the inputs, domain-specific
 content and outputs that may be used with it.
 

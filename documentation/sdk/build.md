@@ -1,9 +1,5 @@
 # Building and deploying native programs
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 A normal SDK consumer is a small CMake project outside the simulator
 source tree. A program becomes a native module, not an executable linked
 to an internal Simulator Runtime class.
@@ -132,14 +128,13 @@ configured paths or update the Environment deliberately. Refresh or reopen
 the relevant navigator. Keep custom binaries separate from bundled examples.
 
 The same opt-in installation mechanism is used by the SDK's example
-projects. Producer source projects use their own CMake options
-(`MT5SIM_GUI_PROGRAM_ROOT` and `MT5SIM_SDK_PACKAGE_DIR` where supported);
-do not conflate those with the standalone example options.
+projects. You do not need to configure or rebuild the simulator to
+install your own compatible modules.
 
 ## Build modes and debugging
 
 The packaged SDK is Release. Use its matching PDB/DWARF symbols and
 release-compatible module settings; additional diagnostic output can be
-enabled in your own code. Use a separate source qualification build if
-you need an entirely different runtime configuration/CRT. See
+enabled in your own code. Do not mix incompatible runtime configurations
+or CRTs in the same SDK consumer project. See
 [Testing and debugging](testing.md).

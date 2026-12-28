@@ -1,9 +1,5 @@
 # Events, time predicates and horizons
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 A query anchor identifies when an observation becomes available.
 The runtime supports Candle.completed, CandleSequence.completed and,
 through the corresponding object bindings, Trend.started,

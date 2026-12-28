@@ -1,9 +1,5 @@
 # Backtesting and tick replay
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The simulator uses prepared historical observations and an isolated program
 runtime. It is designed to reproduce the chronological progression of a
 test, rather than feeding complete future candles to a program.

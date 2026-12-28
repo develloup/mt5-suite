@@ -1,9 +1,5 @@
 # Expressions and grouped statistics
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 SELECT expressions must be supported aggregate functions.
 WHERE is evaluated per event, while aggregate filtering operates on
 grouped results.

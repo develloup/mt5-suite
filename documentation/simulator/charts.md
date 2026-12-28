@@ -1,9 +1,5 @@
 # Chart, objects and indicators
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The graphical simulator displays market history and runtime chart updates.
 It supports native chart programs, indicator panes and a subset of MT5-style
 chart operations. Chart rendering is distinct from the logic that evaluates

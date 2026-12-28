@@ -1,9 +1,5 @@
 # Simulated accounts, orders and execution
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The simulator models a local account, historical bid/ask quotes and native
 EA trade requests. All account amounts and orders in this chapter are
 simulation variables, not live trading instructions.

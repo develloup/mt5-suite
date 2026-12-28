@@ -1,9 +1,5 @@
 # MarketForge Data Manager
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Data Manager is the graphical Python application for Dukascopy market-data
 acquisition, instrument organization, coverage inspection and incremental
 MarketStore synchronization. It uses the same acquisition and conversion

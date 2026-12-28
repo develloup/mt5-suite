@@ -1,9 +1,5 @@
 # Porting MQL5 to C++
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 MarketForge allows developers to translate MQL5 programs they own or are
 authorized to adapt into native C++23 modules. The SDK preserves useful
 MQL5-shaped interfaces while the C++ program supplies an explicit exported

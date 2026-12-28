@@ -1,9 +1,5 @@
 # Installation and system requirements
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 MarketForge Suite v1.1.0 is distributed as a native application with an
 optional managed Python toolchain for Linux and Windows. Select the installer,
 not a repository source archive, for ordinary use.

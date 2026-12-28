@@ -1,9 +1,5 @@
 # Instrument configuration
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Instrument metadata associates canonical names with groups, descriptions
 and concrete source identities. The metadata layer organizes instruments; it
 does not modify data prices, rename existing datasets or make two providers'

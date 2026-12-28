@@ -1,9 +1,5 @@
 # Registering an external tick archive
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The indexed importer reads supported native daily CSV or Parquet files
 described by `marketdata.json`. The Dukascopy download workflow creates its
 native metadata automatically. Use this guide if you already have

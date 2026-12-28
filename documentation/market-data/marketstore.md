@@ -1,9 +1,5 @@
 # MarketStore
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 MarketStore is the shared indexed storage layer for prepared historical
 tick and candle data in the MT5 Suite. It separates acquisition of provider
 files from their efficient consumption in research, machine learning and the

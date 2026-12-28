@@ -1,9 +1,5 @@
 # Query context and market data
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 MRQL uses one symbol, timeframe and observation period per query.
 MarketStore data selection is independent of the query's event filters.
 

@@ -1,9 +1,5 @@
 # Strategy Tester
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Strategy Tester runs compatible native programs over an inclusive
 broker-calendar date range. Use it for bounded historical EA backtests,
 indicator runs and complete parameter optimization.

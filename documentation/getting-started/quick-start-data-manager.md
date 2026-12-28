@@ -1,9 +1,5 @@
 # Prepare data with Data Manager
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Use the graphical MarketForge Data Manager to download and convert a small
 historical interval into MarketStore. This example uses Dukascopy, the
 provider selected in the v1.1.0 Data Manager GUI.

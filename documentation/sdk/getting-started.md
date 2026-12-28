@@ -1,9 +1,5 @@
 # Getting started with the C++ SDK
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Use the SDK matching the exact installed MarketForge Suite release and
 platform. The simulator binary and the SDK must be treated as a coordinated
 installation. In particular do not mix headers from a development branch

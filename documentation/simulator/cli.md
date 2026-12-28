@@ -1,9 +1,5 @@
 # Command-line interface
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Use `mt5sim-cpp` for a repeatable, unattended EA simulation. It consumes
 the existing MarketStore directly. It does not download market data or
 compile a program during a run.

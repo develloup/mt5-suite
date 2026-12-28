@@ -1,9 +1,5 @@
 # Native dependencies and inference
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 An EA can declare native libraries through the independent Program
 Dependencies API. The simulator resolves them before using their
 interfaces. It does not interpret the dependency's application-level

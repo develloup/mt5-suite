@@ -1,9 +1,5 @@
 # Market Watch and historical replay
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Market Watch lets you browse prepared market data independently of a
 Strategy Tester run. It is not a live quote subscription. Downloads and
 conversion take place in the [Data Manager](../market-data/data-manager.md)

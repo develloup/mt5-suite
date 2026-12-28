@@ -1,9 +1,5 @@
 # The C++ Standard Library and SDK header layout
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Standard Library is exposed using the original MQL5 directory
 hierarchy **under mt5sim/**. A native header uses the .hpp extension.
 This keeps ported C++ includes distinct from installed system headers.

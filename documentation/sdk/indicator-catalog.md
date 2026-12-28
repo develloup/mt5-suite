@@ -1,9 +1,5 @@
 # Native indicator catalog
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The native indicator producer provides 71 module build targets. The inventory
 below uses the actual output filenames declared by the v1.1.0 source; add
 .so on Linux or .dll on Windows. The installer selection and configured

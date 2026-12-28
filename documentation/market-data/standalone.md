@@ -1,9 +1,5 @@
 # Standalone tick and candle file conversion
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 Some workflows need individual data files rather than the indexed
 MarketStore. The Common package provides standalone file converters for
 this purpose. Their output is not automatically inserted into MarketStore.

@@ -1,9 +1,5 @@
 # Consuming indicators from an EA
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The simulator supports handle-based indicator access through the shared
 MQL5 runtime wrappers. A handle identifies an instance/reference to a
 calculation block; it is not a pointer to a C++ class in your EA.

@@ -1,9 +1,5 @@
 # Simulator configuration
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The simulator supports three different kinds of settings. Keep them separate:
 
 | File or mechanism | Scope |

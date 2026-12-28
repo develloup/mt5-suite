@@ -1,9 +1,5 @@
 # Data sources
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 A data source describes where the observations originate, not simply where
 their files are placed. A symbol shared by two providers does not necessarily
 represent exactly the same quote stream, session or tradable instrument.

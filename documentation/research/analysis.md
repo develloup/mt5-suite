@@ -1,9 +1,5 @@
 # Post-analysis and label integrity
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The classic research CLI can analyze existing compatible hypothesis
 profiles. These commands do not execute MRQL queries. Their input
 directory is a previous classic result containing the required

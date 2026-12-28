@@ -1,9 +1,5 @@
 # Prepare data with CLI commands
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 This alternative uses the same workspace and date interval as the
 [Data Manager workflow](quick-start-data-manager.md). Run these commands
 inside MarketForge Terminal for v1.1.0, where the workspace variables have

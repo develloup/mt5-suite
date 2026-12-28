@@ -1,9 +1,5 @@
 # HistData, MetaTrader 5 and SEC data
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The Suite includes acquisition tools in addition to the Dukascopy GUI
 workflow. These tools operate on different input types and require their
 own provider access and normalization.

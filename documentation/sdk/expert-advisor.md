@@ -1,9 +1,5 @@
 # Expert Advisor tutorial
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 An Expert Advisor is a native program whose event table is registered with
 the simulator. Start with a module that performs no trading and logs the
 first visible historical tick. This isolates loading, runtime binding and

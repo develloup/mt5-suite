@@ -1,9 +1,5 @@
 # Getting Started
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 This chapter takes you from the v1.1.0 release download to a first local
 historical simulation. You do not need a source checkout, a MetaTrader
 account or an existing model definition for the basic workflow.

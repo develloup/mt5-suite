@@ -1,9 +1,5 @@
 # First research experiment
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 This tutorial uses the v1.1.0 research and market-data tools.
 Follow the [installation chapter](../getting-started/index.md) first.
 Use a fresh disposable working directory: the examples write files

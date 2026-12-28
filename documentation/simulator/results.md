@@ -1,9 +1,5 @@
 # Results, exports and compatibility
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 A completed simulator run produces a record of what was simulated, not a
 guarantee that the EA will behave identically in a live broker account.
 Inspect run status, data selection and trade history before interpreting

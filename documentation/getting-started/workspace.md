@@ -1,9 +1,5 @@
 # Workspace setup
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The managed v1.1.0 installation separates binaries and the SDK from the
 workspace containing user data, configuration, modules and results. The
 workspace is shared by the native simulator and Python tools.

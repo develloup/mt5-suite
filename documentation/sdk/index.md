@@ -1,9 +1,5 @@
 # EA & Indicator Development
 
-<!-- release-review-required -->
-
-> **Draft:** Review against the latest published stable release before publication.
-
 The MarketForge C++ SDK lets you write native Expert Advisors (EAs) and
 indicators for the [Trading Simulator](../simulator/index.md). It exposes
 MQL5-style runtime functions, the ported Standard Library headers and
