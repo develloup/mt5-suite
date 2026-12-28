@@ -196,6 +196,28 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn('private@example.invalid',json.dumps(metadata));self.assertNotIn('users.noreply.github.com',json.dumps(metadata))
         self.assertEqual(markdown.count('[`000000000000`]'),1+len(lock['components']))
 
+    def test_changelog_accepts_historical_stable_lock_without_dsl(self):
+        _,candidate=baseline()
+        old=mf.freeze(release.stable_manifest(candidate,'suite.json'),
+                      'c'*40,lambda *_:'d'*40)
+        current=copy.deepcopy(old)
+        current['version']='v1.1.0';current['suite_commit']='e'*40
+        old.pop('dsl_sources')
+        previous={'tag_name':'v1.0.0','assets':[{'name':'suite.lock.json','id':42}]}
+        calls=[]
+        class API:
+            def read_asset(inner,repository,id):
+                self.assertEqual(id,42);return json.dumps(old).encode()
+            def get(inner,path):
+                calls.append(path);return {'commits':[],'total_commits':0,'status':'ahead'}
+        _,metadata=notes.changelog(API(),API(),'test/suite',current,candidate,previous)
+        self.assertEqual(metadata['previous'],'v1.0.0')
+        self.assertEqual(metadata['repositories'][0]['base'],'c'*40)
+        self.assertIn('c'*40+'...'+'e'*40,calls[0])
+        old['version']='v1.1.0';previous['tag_name']='v1.1.0'
+        with self.assertRaisesRegex(ValueError,'DSL source repositories'):
+            notes.changelog(API(),API(),'test/suite',current,candidate,previous)
+
     def test_cpu_index_resolves_only_exact_official_wheel_and_preserves_hash(self):
         wheel='torch-2.0+cpu-cp312-cp312-linux_x86_64.whl'
         html=('<a href="https://download.pytorch.org/whl/cpu/'+wheel.replace('+','%2B')+'#sha256='+('a'*64)+'">torch</a>').encode()

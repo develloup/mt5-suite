@@ -1,5 +1,6 @@
 """Validate the stable build store, publish consumer assets, then retire managed RCs."""
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -56,15 +57,61 @@ def cleanup(api, repository, lock, release, *, include_drafts=False):
         api.request(endpoint, method='DELETE')
 
 
-def publish(store, lock_digest, api):
+def verify_recovery_baseline(api, repository, lock, candidate, manifest_path):
+    # The current checkout provides publication tooling only, never new build
+    # inputs. The original candidate, approval and promoted recipe must agree.
+    promotion = lock['promotion']
+    if (promotion['manifest'] != manifest_path or
+            not re.fullmatch(r'[A-Za-z0-9_./-]+', manifest_path) or
+            Path(manifest_path).is_absolute() or '..' in Path(manifest_path).parts):
+        raise ValueError('Recovery requires the original manifest path')
+    current = mf.read(Path(manifest_path))
+    original = rs.contents(api, repository, manifest_path, candidate['suite_commit'])
+    rs.verify_rc_configuration(current, original, candidate)
+    approval = rs.contents(api, repository, 'approvals/'+candidate['version']+'.json', 'marketforge-candidates')
+    if (approval.get('schema') != 1 or approval.get('repository') != repository or
+            approval.get('version') != candidate['version'] or
+            approval.get('suite_commit') != candidate['suite_commit'] or
+            approval.get('candidate_digest') != mf.digest(candidate)):
+        raise ValueError('Recovery requires the matching RC approval receipt')
+    expected = rs.stable_manifest(candidate, manifest_path, promotion.get('tooling_commit'))
+    stored = rs.contents(api, repository, manifest_path, lock['suite_commit'])
+    receipt = rs.contents(api, repository, 'releases/'+lock['version']+'.json', lock['suite_commit'])
+    expected_receipt = {'version': lock['version'], 'candidate': candidate}
+    if promotion.get('tooling_commit') is not None:
+        expected_receipt['tooling_commit'] = promotion['tooling_commit']
+    if (expected != {k:v for k,v in lock.items() if k != 'suite_commit'} or
+            stored != expected or receipt != expected_receipt):
+        raise ValueError('Recovery draft differs from its pinned promotion recipe')
+
+
+def publish_existing(api, repository, release_id, lock_digest, evidence_digest, manifest_path):
+    if (type(release_id) is not int or release_id <= 0 or
+            not all(re.fullmatch(r'sha256:[0-9a-f]{64}', digest)
+                    for digest in (lock_digest, evidence_digest))):
+        raise ValueError('Explicit stable draft ID, lock digest and evidence digest required')
+    row = api.get(f'repos/{repository}/releases/{release_id}')
+    if (row.get('id') != release_id or row.get('draft') is not True or
+            row.get('prerelease') is not False or
+            mf.versions(row['tag_name'])['prerelease']):
+        raise ValueError('Recovery requires an unpublished stable draft')
+    store = ReleaseArtifactStore(repository, release_id, row['tag_name'], row['target_commitish'])
+    publish(store, lock_digest, api, recovery_manifest=manifest_path,
+            evidence_digest=evidence_digest)
+
+
+def publish(store, lock_digest, api, *, recovery_manifest=None, evidence_digest=None):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         path = root/'lock.json'
         get_lock(store, path, lock_digest)
         lock = validate_lock(path, store)
         candidate = rs.contents(api, store.repository, 'candidates/'+lock['promotion']['candidate']+'.json', 'marketforge-candidates')
+        if recovery_manifest is not None:
+            verify_recovery_baseline(api, store.repository, lock, candidate, recovery_manifest)
         rows = store.assets()
-        before = validate_evidence(store, lock, lock_digest, rows[EVIDENCE]['digest'])
+        before = validate_evidence(store, lock, lock_digest,
+                                   evidence_digest if evidence_digest is not None else rows[EVIDENCE]['digest'])
         cells = root/'cells'
         for name in mf.expected_cells(lock):
             retrieve(store, name, cells/name, rows)
@@ -82,6 +129,14 @@ def publish(store, lock_digest, api):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--publish-existing']:
+        if (os.environ['GITHUB_EVENT_NAME'] != 'workflow_dispatch' or
+                os.environ['GITHUB_REF'] != 'refs/heads/'+os.environ['DEFAULT_BRANCH']):
+            raise ValueError('Explicit recovery on the default branch required')
+        publish_existing(rs.GitHub(), os.environ['GITHUB_REPOSITORY'],
+                         int(os.environ['MF_RELEASE_ID']), os.environ['MF_LOCK_ASSET_DIGEST'],
+                         os.environ['MF_EVIDENCE_DIGEST'], os.environ['MF_MANIFEST'])
+        sys.exit(0)
     if sys.argv[1:] == ['--cleanup-only']:
         lock = mf.validate(mf.read(Path('.marketforge/lock.json')), locked=True)
         repository = os.environ['GITHUB_REPOSITORY']

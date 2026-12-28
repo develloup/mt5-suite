@@ -52,7 +52,12 @@ def changelog(api,source_api,repository,lock,candidate,previous=None):
         assets=previous.get('assets',[])
         matches=[a for a in assets if a['name']=='suite.lock.json']
         if len(matches)!=1:raise ValueError('Previous stable release lacks a unique Suite lock; refusing an incomplete changelog')
-        old=json.loads(api.read_asset(repository,matches[0]['id']));mf.validate(old,locked=True)
+        old=json.loads(api.read_asset(repository,matches[0]['id']))
+        # Published pre-v1.1.0 locks predate mandatory DSL source declarations.
+        # This compatibility mode is for the historical changelog base only.
+        mf.validate(old,locked=True,historical_receipt=True)
+        if old['version']!=previous['tag_name'] or mf.versions(old['version'])['prerelease']:
+            raise ValueError('Previous stable release lock does not match its tag')
     records=[];contributors=set()
     suite_base=old['suite_commit'] if old else None
     definitions=[('suite',repository,lock['suite_commit'],suite_base,api)]

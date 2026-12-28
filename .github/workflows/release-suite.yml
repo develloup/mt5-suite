@@ -10,6 +10,18 @@ on:
         description: Delete managed untagged RC drafts of this cycle after verified stable publication
         type: boolean
         default: false
+      resume_stable_release_id:
+        description: Existing fully qualified stable draft ID (publication only)
+        type: string
+        default: ''
+      resume_stable_lock_digest:
+        description: SHA-256 digest of the draft lock (required for publication only)
+        type: string
+        default: ''
+      resume_stable_evidence_digest:
+        description: SHA-256 digest of the draft assembly evidence (required for publication only)
+        type: string
+        default: ''
   workflow_call:
     inputs:
       manifest:
@@ -35,6 +47,7 @@ jobs:
     with:
       manifest: ${{ inputs.manifest || 'suite.json' }}
   prepare:
+    if: ${{ !inputs.resume_stable_release_id && !inputs.resume_stable_lock_digest && !inputs.resume_stable_evidence_digest }}
     needs: config
     runs-on: ${{ needs.config.outputs.linux_runner }}
     outputs:
@@ -127,3 +140,33 @@ jobs:
           MF_LOCK_ASSET_DIGEST: ${{ needs.prepare.outputs.lock_asset_digest }}
           MF_CLEANUP_RC_DRAFTS: ${{ inputs.cleanup_rc_drafts }}
         run: python -I tools/publish_stable_draft.py
+
+  publish-existing-stable-draft:
+    if: ${{ inputs.resume_stable_release_id || inputs.resume_stable_lock_digest || inputs.resume_stable_evidence_digest }}
+    needs: config
+    runs-on: ${{ needs.config.outputs.linux_runner }}
+    steps:
+      # Use the corrected publication tooling, not the older promoted checkout.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ needs.config.outputs.tool_python }}
+          architecture: x64
+      - name: Check release tooling contracts
+        run: |
+          python -I -m unittest discover -s tests -v
+          python -I -m unittest discover -s tests -p release_integration.py -v
+      - name: Publish existing qualified stable draft and retire managed RCs
+        env:
+          GH_TOKEN: ${{ secrets.SUITE_RELEASE_TOKEN }}
+          MF_SOURCE_TOKEN: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MF_MANIFEST: ${{ inputs.manifest || 'suite.json' }}
+          MF_RELEASE_ID: ${{ inputs.resume_stable_release_id }}
+          MF_LOCK_ASSET_DIGEST: ${{ inputs.resume_stable_lock_digest }}
+          MF_EVIDENCE_DIGEST: ${{ inputs.resume_stable_evidence_digest }}
+          MF_CLEANUP_RC_DRAFTS: ${{ inputs.cleanup_rc_drafts }}
+        run: python -I tools/publish_stable_draft.py --publish-existing
