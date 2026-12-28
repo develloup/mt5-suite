@@ -55,6 +55,8 @@ class SDKTests(unittest.TestCase):
                           {'compiler_id':'MSVC' if windows else 'GNU','compiler_version':'19.44' if windows else '15.2'},mf,
                           lambda args:self.fail('No fixture ELF should be patched'),windows)
                 self.assertEqual(mf.read(target/'marketforge-sdk.json')['lock_digest'],mf.digest(lock))
+                self.assertEqual((target/'README.md').read_bytes(),
+                                 (ROOT/'maintenance/sdk.md').read_bytes())
                 self.assertFalse((target/'native').exists());self.assertFalse((target/'dependencies/debug').exists())
                 for family in sdk.FAMILIES:
                     installed=target/'inference'/family/('bin' if windows else 'lib')/lib

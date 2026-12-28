@@ -37,7 +37,7 @@ def stage(prefix,dependencies,runtime,variants,destination,lock,compiler,mf,run,
     shutil.copy2(ROOT/'packaging/sdk/MarketForgeSDK.cmake',destination/'cmake')
     for file in ('Developer-Terminal.cmd','Register-Developer-Terminal.ps1') if windows else ('install-sdk.sh',):
         shutil.copy2(ROOT/'packaging/sdk'/file,destination/file)
-    shutil.copy2(ROOT/'docs/sdk.md',destination/'README.md')
+    shutil.copy2(ROOT/'maintenance/sdk.md',destination/'README.md')
     (destination/'VERSION').write_text(lock['version']+'\n',encoding='utf-8')
     mf.write(destination/'marketforge-sdk.json',{'version':lock['version'],'lock_digest':mf.digest(lock),
         'platform':'windows' if windows else 'linux','compiler_id':compiler['compiler_id'],

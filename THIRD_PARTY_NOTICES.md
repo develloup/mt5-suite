@@ -33,7 +33,7 @@ corresponding-source distribution mechanism.
 
 The current DSL release job compiles private mt5-models and mt5-orchestrations
 inputs to YAML and publishes the versioned DSL configurations archive. See
-`docs/dsl-build-and-release.md` and `.github/workflows/build-suite.yml`.
+`maintenance/dsl-build-and-release.md` and `.github/workflows/build-suite.yml`.
 Keeping those repositories private does not keep the resulting downloadable
 configurations private. Release assets, lock/provenance manifests, test
 fixtures, installers and all additional archives must be reviewed before

@@ -20,20 +20,20 @@ The SDK is installed under /usr/local/lib/marketforge/sdk/<version>, with public
 
 Copy the examples folder to a writable project directory and run:
 
-    export MARKETFORGE_SDK_ROOT=/usr/local/lib/marketforge/sdk/v1.1.0-rc1
+    export MARKETFORGE_SDK_ROOT=/usr/local/lib/marketforge/sdk/v1.1.0
     cmake --preset linux-gcc-release
     cmake --build --preset linux-gcc-release
     ctest --preset linux-gcc-release
 
-Use your installed version in the path. GCC 14 or 15, CMake >= 3.28 and Ninja must already be installed.
+Replace the illustrative v1.1.0 path with the version in the archive VERSION file. GCC 14 or 15, CMake >= 3.28 and Ninja must already be installed.
 
 ## Windows (Visual Studio 2022 x64)
 
 Install Visual Studio 2022 or compatible MSVC Build Tools with **Desktop development with C++**, the x64 MSVC toolset, Windows SDK and CMake tools. Extract the SDK into a versioned directory, for example:
 
-    %LOCALAPPDATA%\MarketForge\SDK\v1.1.0-rc1
+    %LOCALAPPDATA%\MarketForge\SDK\v1.1.0
 
-For the regular Windows installation, open MarketForge Developer Terminal from the Start Menu or desktop. It activates the configured Python environment, sets MARKETFORGE_SDK_ROOT to the installed SDK, and discovers MSVC x64 at each launch. If MSVC is missing, install the C++ Build Tools and reopen the terminal; no MarketForge reinstall is needed. The SDK shortcut opens the installed SDK directory. The standalone SDK can also be extracted elsewhere. Run Register-Developer-Terminal.ps1 from that SDK using PowerShell (or run Developer-Terminal.cmd directly). Registration adds a versioned **MarketForge Developer Terminal** Start Menu shortcut and copies the examples once to the user's MarketForge\Projects\<version>\Examples without replacing existing projects.
+Replace the illustrative version directory with the actual archive version. For the regular Windows installation, open MarketForge Developer Terminal from the Start Menu or desktop. It activates the configured Python environment, sets MARKETFORGE_SDK_ROOT to the installed SDK, and discovers MSVC x64 at each launch. If MSVC is missing, install the C++ Build Tools and reopen the terminal; no MarketForge reinstall is needed. The SDK shortcut opens the installed SDK directory. The standalone SDK can also be extracted elsewhere. Run Register-Developer-Terminal.ps1 from that SDK using PowerShell (or run Developer-Terminal.cmd directly). Registration adds a versioned **MarketForge Developer Terminal** Start Menu shortcut and copies the examples once to the user's MarketForge\Projects\<version>\Examples without replacing existing projects.
 The terminal locates MSVC using vswhere, activates the x64 developer prompt and sets MARKETFORGE_SDK_ROOT only in that process. No Python activation.
 
 In that terminal:

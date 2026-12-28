@@ -1,8 +1,9 @@
 # Maintaining the public handbook
 
 The English handbook lives in `documentation/`. Zensical builds only that
-directory. The existing `docs/` directory is internal technical source material,
-not an automatic input to GitHub Pages.
+directory. `maintenance/` contains the separate technical maintainer guide and
+is not an input to GitHub Pages. Both directories are public repository
+content; never store confidential material in either.
 
 ## Local preview
 
@@ -35,15 +36,13 @@ The public site documents the **latest published stable GitHub Release**.
 Do not derive the documented version from the development manifest
 (`suite.json`), a release candidate or the branch name.
 
-The first complete handbook describes the supplied v1.1.0 functional
-baseline. DOC15 completes the user-facing pages and removes their drafting
-notices. The central scope remains **Draft** until the published distribution
-has been checked. A completed page is not evidence that an actual installer
-or SDK archive has passed acceptance.
-
-The planned v1.1.1 licensing/documentation patch release is a separate
-release operation. Do not edit the handbook's version to v1.1.1 before
-confirming that its released feature set and assets match the handbook.
+The first complete handbook describes the v1.1.0 functional baseline.
+The central review status remains the release-wide gate: a completed
+page is not evidence that an actual installer or SDK archive passed
+acceptance. When another stable release is published, verify its
+distributed contracts and advance the exact documented version only
+after that review. The Suite's current development version is not
+the handbook publication version.
 
 ### Release-wide acceptance checklist
 
@@ -83,8 +82,8 @@ confirming that its released feature set and assets match the handbook.
 8. Commit the reviewed handbook to main and deploy only when the release
    gate accepts the exact GitHub latest stable tag.
 
-For the v1.1.1 patch release, repeat step 5 after verifying the actual
-artifacts. A change to the visible handbook tag is not a request to change
+Repeat the version-specific review after every stable release. A change
+to the visible handbook tag is not a request to change
 the Suite manifest, component tags, installer code or application source in
 a documentation patch.
 
@@ -133,7 +132,7 @@ existing proprietary models, concrete pipelines, orchestration definitions,
 research queries, their generated artifacts or internal results. Verify the
 redistribution rights of all data, screenshots and third-party material.
 The documentation workflow must not fetch private dependencies or use
-SUITE_READ_TOKEN. Existing technical pages can be adapted only after review
+SUITE_READ_TOKEN. Existing maintenance pages can be adapted only after review
 against the release and the publication boundary.
 
 Organize docs by user tasks. Per-tool guides should cover purpose, use cases,
