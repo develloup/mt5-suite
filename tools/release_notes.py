@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import urllib.request
+import unicodedata
 from urllib.parse import quote,unquote,urljoin,urlsplit
 import zipfile
 
@@ -105,17 +106,53 @@ def cpu_links(filenames):
     return result
 
 
+def normalize_wheel_text(name,data):
+    # Checkout line endings also affect extensionless LICENSE/NOTICE files,
+    # Jsonnet, shell scripts and other UTF-8 package data. Do not rely on a
+    # suffix allowlist, and never normalize binary/control-containing members.
+    binary_suffixes={'.bin','.dat','.pkl','.pickle','.onnx','.pt','.pth',
+                     '.npy','.npz','.so','.dll','.pyd','.dylib','.exe','.pyc',
+                     '.zip','.gz','.xz','.tar','.7z','.pdf','.png','.jpg',
+                     '.jpeg','.gif','.ico','.webp','.woff','.woff2','.ttf'}
+    if Path(name).suffix.lower() in binary_suffixes or b'\r\n' not in data:
+        return data
+    try:
+        text=data.decode('utf-8',errors='strict')
+    except UnicodeDecodeError:
+        return data
+    if any(unicodedata.category(ch)=='Cc' and ch not in '\t\r\n\f' for ch in text):
+        return data
+    return data.replace(b'\r\n',b'\n')
+
+
 def wheel_contents(file):
     with zipfile.ZipFile(file) as archive:
         # ZIP timestamps/order and backend generator text are not package content.
-        files={n:archive.read(n) for n in archive.namelist() if not n.endswith('/') and not n.endswith('.dist-info/RECORD')}
+        names=[n for n in archive.namelist() if not n.endswith('/')]
+        if len(names)!=len(set(names)):
+            raise ValueError('Duplicate member in own release wheel: '+str(file))
+        files={n:archive.read(n) for n in names if not n.endswith('.dist-info/RECORD')}
         for name,data in files.items():
             if name.endswith('.dist-info/WHEEL'):
                 headers=email.parser.Parser().parsestr(data.decode('utf-8'))
                 files[name]=json.dumps(sorted((key,value) for key,value in headers.items() if key.lower()!='generator')).encode()
-            elif Path(name).suffix in {'.py','.json','.toml','.yaml','.yml','.txt','.md','.csv','.cfg','.ini','.rst'} or name.endswith('/METADATA'):
-                files[name]=data.replace(b'\r\n',b'\n')
+            else:
+                files[name]=normalize_wheel_text(name,data)
     return files
+
+
+def wheel_differences(expected,actual,limit=12):
+    import hashlib
+    changed=[]
+    for name in sorted(set(expected)|set(actual)):
+        if name not in actual:
+            changed.append('missing '+name)
+        elif name not in expected:
+            changed.append('unexpected '+name)
+        elif expected[name]!=actual[name]:
+            identity=lambda data: f'{len(data)} bytes, sha256={hashlib.sha256(data).hexdigest()}'
+            changed.append(f'{name}: expected {identity(expected[name])}; actual {identity(actual[name])}')
+    return changed[:limit]+([f'... {len(changed)-limit} more differing members'] if len(changed)>limit else [])
 
 
 def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
@@ -133,13 +170,18 @@ def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
         shutil.copy2(wheel,output/wheel.name)
     if set(by_name)!=set(mf.PYTHON_COMPONENTS.values()):raise ValueError('Unexpected own Python distributions')
     inventory=mf.read(bundle/'python-dependencies.json');torch={};needed=set();torch_hashes={}
+    wheel_errors=[]
     for runner in (lock['build']['linux_runner'],lock['build']['windows_runner']):
         for minor in lock['python']['supported_versions']:
             for profile in ('base','full'):
                 cell=f'marketforge-python-{runner}-{minor}-{profile}';folder=bundle/cell
                 found=[p for p in folder.rglob('*.whl') if 'wheelhouse' not in p.relative_to(folder).parts]
-                if {p.name for p in found}!=set(reference):raise ValueError('Python wheel set differs between cells: '+cell)
-                if any(wheel_contents(wheel)!=reference[wheel.name] for wheel in found):raise ValueError('Universal Python package content differs between cells: '+cell)
+                if len(found)!=len(reference) or {p.name for p in found}!=set(reference):
+                    raise ValueError('Python wheel set differs between cells: '+cell)
+                for wheel in sorted(found):
+                    differences=wheel_differences(reference[wheel.name],wheel_contents(wheel))
+                    if differences:
+                        wheel_errors.append(cell+' / '+wheel.name+':\n  '+'\n  '.join(differences))
                 summary=mf.read(next(folder.rglob('summary.json')))
                 if any(name.lower()=='torch' for name in inventory[cell]) and lock['python']['torch']['variant']=='cpu':
                     detail=summary.get('torch',{})
@@ -153,6 +195,8 @@ def python_assets(repository,lock,bundle,output,link_resolver=cpu_links):
                     if detail['wheel'] in torch_hashes and torch_hashes[detail['wheel']]!=digest:raise ValueError('CPU wheel contents differ between build cells')
                     torch_hashes[detail['wheel']]=digest
                     torch[cell]=detail['wheel'];needed.add(detail['wheel'])
+    if wheel_errors:
+        raise ValueError('Universal Python package content differs between cells:\n'+'\n'.join(wheel_errors))
     urls=link_resolver(needed)
     for name,digest in torch_hashes.items():
         fragment=urlsplit(urls[name]).fragment

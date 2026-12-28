@@ -28,8 +28,12 @@ def bundle_fixture(root,tooling_commit=None):
         for name in sorted(release.OWN_PYTHON):
             module=name.replace('-','_');metadata=module+'-1.0.0.dist-info'
             files={module+'.py':'VALUE="v1.0.0"\n',metadata+'/METADATA':'Metadata-Version: 2.3\nName: '+name+'\nVersion: 1.0.0\nRequires-Python: >=3.12,<3.15\n',
-                   metadata+'/WHEEL':'Wheel-Version: 1.0\nGenerator: Fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n'}
-            # Exercise harmless Windows checkout/writer newline differences.
+                   metadata+'/WHEEL':'Wheel-Version: 1.0\nGenerator: Fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
+                   metadata+'/licenses/LICENSE':'Example license\nCopyright 2026\n',
+                   module+'/config/defaults.jsonnet':'{\n  enabled: true,\n}\n',
+                   module+'/scripts/launch.ps1':'Write-Output "example"\n'}
+            # Exercise harmless Windows checkout/writer newline differences,
+            # including extensionless license files and non-Python text data.
             if lock['build']['windows_runner'] in cell:files={k:v.replace('\n','\r\n') for k,v in files.items()}
             files[metadata+'/RECORD']=''.join(n+',,\n' for n in [*files,metadata+'/RECORD'])
             with zipfile.ZipFile(dist/(module+'-1.0.0-py3-none-any.whl'),'w') as z:
@@ -112,7 +116,11 @@ class ReleaseIntegration(unittest.TestCase):
             code=next(n for n in files if n.endswith('.py'));files[code]=b'different_code=True\n'
             with zipfile.ZipFile(wheel,'w') as archive:
                 for name,value in files.items():archive.writestr(name,value)
-            with self.assertRaisesRegex(ValueError,'package content differs'):notes.python_assets('test/suite',lock,bundle,assets,lambda _: {})
+            with self.assertRaisesRegex(ValueError,'package content differs') as error:
+                notes.python_assets('test/suite',lock,bundle,assets,lambda _: {})
+            self.assertIn(wheel.name,str(error.exception))
+            self.assertIn(code,str(error.exception))
+            self.assertIn('sha256=',str(error.exception))
 
 
 if __name__=='__main__':unittest.main()

@@ -218,6 +218,28 @@ class ReleaseNotesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'DSL source repositories'):
             notes.changelog(API(),API(),'test/suite',current,candidate,previous)
 
+    def test_wheel_line_endings_only_normalize_utf8_text(self):
+        for name in ('LICENSE','NOTICE','defaults.jsonnet','launch.ps1','README','resources/icon.svg'):
+            with self.subTest(name=name):
+                self.assertEqual(notes.normalize_wheel_text(name,'Grüße\r\nText\r\n'.encode()),
+                                 'Grüße\nText\n'.encode())
+        for name,data in (('blob.bin',b'ASCII\r\n'),('data.unknown',b'\x00\r\n'),
+                          ('bad.txt',b'\xff\r\n'),('data.unknown',b'\x01\r\n')):
+            with self.subTest(name=name):
+                self.assertEqual(notes.normalize_wheel_text(name,data),data)
+        self.assertNotEqual(notes.normalize_wheel_text('LICENSE',b'License A\r\n'),
+                            notes.normalize_wheel_text('LICENSE',b'License B\n'))
+        self.assertEqual(notes.normalize_wheel_text('script.py',b'A\rB\r\n'),b'A\rB\n')
+
+    def test_wheel_differences_reports_members_and_binary_changes(self):
+        expected={'LICENSE':b'License A\n','blob.bin':b'X\n','missing':b'M'}
+        actual={'LICENSE':b'License B\n','blob.bin':b'X\r\n','extra':b'E'}
+        differences='\n'.join(notes.wheel_differences(expected,actual))
+        for value in ('LICENSE','blob.bin','missing missing','unexpected extra','sha256='):
+            self.assertIn(value,differences)
+        self.assertEqual(notes.wheel_differences(expected,expected),[])
+        self.assertIn('more differing members',notes.wheel_differences(expected,actual,limit=1)[-1])
+
     def test_cpu_index_resolves_only_exact_official_wheel_and_preserves_hash(self):
         wheel='torch-2.0+cpu-cp312-cp312-linux_x86_64.whl'
         html=('<a href="https://download.pytorch.org/whl/cpu/'+wheel.replace('+','%2B')+'#sha256='+('a'*64)+'">torch</a>').encode()
