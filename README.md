@@ -93,3 +93,19 @@ the native dependency identity. Ccache checks compiler content and compilation
 inputs; no relaxed hashing or version stripping is enabled. Linking, installation,
 packaging and qualification still run. Windows remains on the existing native
 build path. Cache statistics are printed even after failed builds.
+
+## License
+
+Copyright (c) 2026 Develloup.
+
+The independently authored, project-owned toolchain code and documentation
+are licensed under the [GNU General Public License, version 3 or later](LICENSE)
+(`GPL-3.0-or-later`). Third-party code, data and assets retain their own terms.
+Existing valid license grants are unaffected; see [third-party notices and
+licensing scope](THIRD_PARTY_NOTICES.md).
+
+**Publication blocker:** The current DSL release job has not yet been
+changed by this licensing patch. Public releases must exclude all existing
+private model, pipeline, orchestration and research/query definitions and
+their derived artifacts. See the [release boundary](THIRD_PARTY_NOTICES.md)
+and track the release-workflow changes independently.

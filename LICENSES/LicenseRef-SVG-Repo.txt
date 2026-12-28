@@ -1,0 +1,12 @@
+LicenseRef-SVG-Repo
+
+The identified upstream vector artwork is listed under the SVG Repo License.
+The authoritative terms and asset-specific source record are available at:
+https://www.svgrepo.com/page/licensing/#SVG%20Repo
+
+Asset-specific source:
+https://www.svgrepo.com/svg/474765/candle-sticks/
+
+This reference records the upstream license by name and URL; it is not a
+replacement license text. Retain the source attribution with adaptations and
+check the upstream terms for the intended use and redistribution.
