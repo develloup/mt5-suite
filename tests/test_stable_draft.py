@@ -44,3 +44,21 @@ class StableDraftTests(unittest.TestCase):
         draft_job = build.split('  draft:\n', 1)[1].split('  python-release:\n', 1)[0]
         self.assertIn('ref: ${{ inputs.source_commit || github.sha }}', draft_job)
         self.assertIn('MF_LOCK_ASSET_DIGEST: ${{ inputs.stable_lock_digest }}', draft_job)
+
+
+    def test_stable_installer_fixtures_run_only_on_tooling_manifest(self):
+        build = (ROOT / '.github/workflows/build-suite.yml').read_text()
+        preflight = (ROOT / '.github/workflows/suite-preflight.yml').read_text()
+        self.assertIn('run: python -I -m unittest discover -s tests -p installer_integration.py -v', preflight)
+        self.assertIn('needs: [config, preflight, suite-contracts]', build)
+        packages = build.split('  packages-release:\n', 1)[1].split('  verify-release:\n', 1)[0]
+        self.assertIn('needs: [draft, python-release, cpp-release]', packages)
+        self.assertIn(
+            "if: steps.resume.outputs.reused != 'true' && runner.os == 'Windows' && inputs.stable_release_id == ''\n"
+            '        run: python -I -m unittest discover -s tests -p installer_integration.py -v',
+            packages,
+        )
+        self.assertIn('run: python -I tools/package_suite.py', packages)
+        verify = build.split('  verify-release:\n', 1)[1].split('  assemble-release:\n', 1)[0]
+        self.assertIn('needs: [draft, packages-release]', verify)
+        self.assertIn('run: python -X utf8 -I tools/check_installation.py --execute', verify)

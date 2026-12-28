@@ -271,7 +271,9 @@ jobs:
           python -I tools/release_lock.py get
           python -I tools/release_package_bundle.py fetch installer
       - name: Check Windows installer and Python environment contracts
-        if: steps.resume.outputs.reused != 'true' && runner.os == 'Windows'
+        # The stable build already passed these fixture tests on the tooling
+        # commit in suite-contracts. Never repeat them on the promoted lock.
+        if: steps.resume.outputs.reused != 'true' && runner.os == 'Windows' && inputs.stable_release_id == ''
         run: python -I -m unittest discover -s tests -p installer_integration.py -v
       - name: Build installer from validated artifacts (no component rebuild)
         if: steps.resume.outputs.reused != 'true'
