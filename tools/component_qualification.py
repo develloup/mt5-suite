@@ -92,7 +92,8 @@ def run_python_tests(configuration, projects, metadata, install, execute, python
         simulator_report = output / evidence.PYTHON_REPORTS['simulator_cpp']
         # The component's pytest config, test discovery and source imports are
         # authoritative. Use absolute interpreter paths; no editable install.
-        execute([python, '-X', 'utf8', '-I', '-m', 'pytest', '-q', '--junitxml', common_report],
+        execute([python, '-X', 'utf8', '-X', 'faulthandler', '-I', '-m', 'pytest',
+                 '-vv', '-o', 'console_output_style=classic', '--junitxml', common_report],
                 cwd=common_source, log=log, extra_environment=env)
         common_receipt = evidence.receipt(common, common_report)
         # The native job has no Common-Python environment. Run its Python
