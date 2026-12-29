@@ -28,7 +28,7 @@ def stage(prefix,dependencies,runtime,variants,destination,lock,compiler,mf,run,
         variant=variants[family];target=destination/'inference'/family
         copy_tree(variant/'include',target/'include')
         copy_tree(variant/'lib',target/'lib')
-        closure=runtime/'Libraries/Inference'/family
+        closure=mf.workspace.inference(lock,runtime,family)
         copy_tree(closure,target/('bin' if windows else 'lib'))
     copy_tree(variants['lightgbm']/'include',destination/'include')
     copy_tree(runtime/'licenses',destination/'licenses')
@@ -36,12 +36,22 @@ def stage(prefix,dependencies,runtime,variants,destination,lock,compiler,mf,run,
     (destination/'cmake').mkdir()
     shutil.copy2(ROOT/'packaging/sdk/MarketForgeSDK.cmake',destination/'cmake')
     for file in ('Developer-Terminal.cmd','Register-Developer-Terminal.ps1') if windows else ('install-sdk.sh',):
-        shutil.copy2(ROOT/'packaging/sdk'/file,destination/file)
+        if file == 'Developer-Terminal.cmd':
+            text=(ROOT/'packaging/sdk'/file).read_text(encoding='utf-8')
+            env=mf.workspace.environment(lock,Path())
+            lines=[]
+            for variable,relative in env.items():
+                suffix='' if relative=='.' else '\\'+relative.replace('/', '\\')
+                lines.append(f'set "{variable}=%MARKETFORGE_HOME%{suffix}"')
+            (destination/file).write_text(text.replace('rem @WORKSPACE_ENVIRONMENT@', '\n'.join(lines)),encoding='utf-8')
+        else:
+            shutil.copy2(ROOT/'packaging/sdk'/file,destination/file)
     shutil.copy2(ROOT/'maintenance/sdk.md',destination/'README.md')
     (destination/'VERSION').write_text(lock['version']+'\n',encoding='utf-8')
     mf.write(destination/'marketforge-sdk.json',{'version':lock['version'],'lock_digest':mf.digest(lock),
         'platform':'windows' if windows else 'linux','compiler_id':compiler['compiler_id'],
-        'compiler_version':compiler['compiler_version'],'families':list(FAMILIES),'configuration':'Release'})
+        'compiler_version':compiler['compiler_version'],'families':list(FAMILIES),'configuration':'Release',
+        'workspace_paths':{key:mf.workspace.name(lock,key) for key in ('experts','indicators','libraries')}})
     if not windows:
         # The imported libraries must resolve after moving SDK directories.
         # All variant closures were already patched by stage_inference.
@@ -73,7 +83,7 @@ def validate_layout(root,windows):
         if windows:require(base/'lib/mt5_inference.lib')
 
 
-def symbols(runtime,sdk,build,windows,run):
+def symbols(runtime,sdk,build,windows,run,*,lock,mf):
     """Retain own release symbols (not third-party or debug-runtime builds)."""
     target=sdk/'symbols';target.mkdir()
     if windows:
@@ -95,7 +105,7 @@ def symbols(runtime,sdk,build,windows,run):
         files=[runtime/'bin'/x for x in ('mt5sim-cpp','mt5sim-gui','mt5sim_chart_replay_host.so','mt5-inference-cli')]
         files+=list((runtime/'bin/eas').glob('*.so'))+list((runtime/'bin/indicators').glob('*.so'))
         files+=list((runtime/'lib').glob('*mt5_trading_common*.so*'))
-        files += [runtime/'Libraries/Inference'/x/'libmt5_inference.so' for x in FAMILIES]
+        files += [mf.workspace.inference(lock,runtime,x)/'libmt5_inference.so' for x in FAMILIES]
         for file in files:
             dst=target/(file.relative_to(runtime).as_posix()+'.debug')
             dst.parent.mkdir(parents=True,exist_ok=True)

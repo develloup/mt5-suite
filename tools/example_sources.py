@@ -2,11 +2,8 @@
 from pathlib import Path
 import subprocess
 
-COMPONENTS = {'ea': 'Experts', 'indicator': 'Indicators', 'inference': 'Inferences'}
-
-
-def export(sources, destination):
-    for component, folder in COMPONENTS.items():
+def export(sources, destination, *, folders):
+    for component, folder in folders.items():
         source = sources[component]
         target = destination / folder
         names = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', '-z', 'HEAD'], cwd=source).decode('utf-8').split('\0')

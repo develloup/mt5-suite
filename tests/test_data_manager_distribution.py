@@ -1,5 +1,4 @@
 """Data Manager distribution: version-aware launchers, icons, registration and evidence."""
-from collections import Counter
 import hashlib
 import importlib.util
 import json
@@ -68,63 +67,25 @@ class DataManagerDistributionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Common-Python'):
                 pack.stage_data_manager_icon(payload,config,'linux')
 
-    def test_synthetic_ticks_satisfy_minimum_per_candle(self):
-        fixture = load('data_manager_fixture', ROOT/'tools/check_data_manager.py')
-        records = fixture.synthetic_ticks()
-        times = records['timestamp']
-        self.assertEqual(len(times), fixture.FIXTURE_TICKS)
-        self.assertEqual(times, sorted(set(times)))
-        buckets = Counter(ts // 60000 for ts in times)
-        self.assertEqual(len(buckets), fixture.FIXTURE_CANDLES)
-        self.assertEqual(list(buckets.values()), [2, 2])
-        for bid, ask in zip(records['bidPrice'], records['askPrice'], strict=True):
-            self.assertGreater(bid, 0)
-            self.assertAlmostEqual(ask - bid, 0.0001)
-
-
-    def test_node_wire_order_and_record_validation_rejects_price_loss(self):
-        fixture = load('data_manager_records', ROOT/'tools/check_data_manager.py')
-        records = fixture.synthetic_ticks()
-        rows = fixture.node_rows(records)
-        self.assertEqual(rows[0], (records['timestamp'][0], 1.0351, 1.0350, 3., 1.))
-        ticks = [dict(time_msc=ts, bid=bid, ask=ask, bid_volume=bv, ask_volume=av)
-                 for ts, ask, bid, av, bv in rows]
-        candles = [
-            dict(time_msc=fixture.FIXTURE_START_MS, tick_count=2, volume=3.,
-                 bid_open=1.0350, bid_high=1.0351, bid_low=1.0350, bid_close=1.0351,
-                 ask_open=1.0351, ask_high=1.0352, ask_low=1.0351, ask_close=1.0352),
-            dict(time_msc=fixture.FIXTURE_START_MS+60000, tick_count=2, volume=3.,
-                 bid_open=1.0352, bid_high=1.0352, bid_low=1.0351, bid_close=1.0351,
-                 ask_open=1.0353, ask_high=1.0353, ask_low=1.0352, ask_close=1.0352),
-        ]
-        fixture.verify_records(ticks, candles, records)
-        with self.assertRaisesRegex(RuntimeError, 'Wrong stored bid'):
-            fixture.verify_records([{**ticks[0], 'bid': 1.0}, *ticks[1:]], candles, records)
-        with self.assertRaisesRegex(RuntimeError, 'Wrong ask high'):
-            fixture.verify_records(ticks, [{**candles[0], 'ask_high': 1.0}, candles[1]], records)
-        with self.assertRaisesRegex(RuntimeError, 'Wrong candle volume'):
-            fixture.verify_records(ticks, [{**candles[0], 'volume': 0.}, candles[1]], records)
-        with self.assertRaisesRegex(RuntimeError, 'Wrong candle tick counts'):
-            fixture.verify_records(ticks, [{**candles[0], 'tick_count': 1}, candles[1]], records)
-
     def test_native_replay_requires_same_store_and_all_ticks_and_bars(self):
         fixture = load('data_manager_replay', ROOT/'tools/check_data_manager.py')
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            store = root/'MarketData'
+            store = root/'opaque-store'
+            scenario={'provider':'test-provider','ticks':7,'bars':3}
             inputs = {'effective': {'data': {'root_dir': str(root), 'market_data_dir': str(store),
-                                              'market_data_source': 'dukascopy'}}}
+                                              'market_data_source': scenario['provider']}}}
             report = {'status': 'completed', 'exit_code': 0}
-            log = 'Ticks processed          : 4\nBars processed           : 2\n'
-            self.assertEqual(fixture.verify_replay(log, report, inputs, root, store),
-                             {'status': 'completed', 'ticks': 4, 'bars': 2})
-            for broken in (log.replace(': 4', ': 0'), log.replace(': 2', ': 1'), log+log):
+            log = 'Ticks processed          : 7\nBars processed           : 3\n'
+            self.assertEqual(fixture.verify_replay(log, report, inputs, root, store, scenario),
+                             {'status': 'completed', 'ticks': 7, 'bars': 3})
+            for broken in (log.replace(': 7', ': 0'), log.replace(': 3', ': 1'), log+log):
                 with self.assertRaisesRegex(RuntimeError, r'Wrong C\+\+ replay'):
-                    fixture.verify_replay(broken, report, inputs, root, store)
+                    fixture.verify_replay(broken, report, inputs, root, store, scenario)
             with self.assertRaisesRegex(RuntimeError, 'did not complete'):
-                fixture.verify_replay(log, {**report, 'status': 'failed'}, inputs, root, store)
+                fixture.verify_replay(log, {**report, 'status': 'failed'}, inputs, root, store, scenario)
             with self.assertRaisesRegex(RuntimeError, 'wrong data root/provider'):
-                fixture.verify_replay(log, report, inputs, root, root/'other')
+                fixture.verify_replay(log, report, inputs, root, root/'other', scenario)
 
     def config(self,manager=True):
         lock=mf.read(ROOT/'suite.json')
@@ -244,7 +205,11 @@ class DataManagerDistributionTests(unittest.TestCase):
             fixture.windows=windows
             fixture.managed_user=Path('user')
             root=Path('installed program')
-            check.Verification.data_manager_gui(fixture,Path('installed python'),{'python_version':'1.2.0'},root)
+            fixture.lock={'build':{}}
+            with tempfile.TemporaryDirectory() as directory:
+                fixture.data_manager_test=Path(directory)/'legacy.py';fixture.data_manager_test.touch()
+                check.Verification.data_manager_gui(fixture,Path('installed python'),{'python_version':'1.2.0'},root)
+            self.assertIn(fixture.data_manager_test,fixture.args)
             self.assertIn(root/'bin'/('mt5sim-cpp.exe' if windows else 'mt5sim-cpp'),fixture.args)
             self.assertIn((fixture.managed_user/'Experts'/'demo_ea.dll' if windows else root/'bin/eas/demo_ea.so'),fixture.args)
             self.assertTrue(fixture.checked['data_manager_gui'])

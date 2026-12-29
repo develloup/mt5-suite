@@ -19,6 +19,10 @@ release=load('release_suite');notes=load('release_notes');mf=release.mf
 def baseline():
     manifest=mf.read(ROOT/'suite.json');manifest['version']='v1.0.0-rc6';manifest['verification']={'upgrade_from':None}
     manifest.pop('promotion',None);manifest.pop('python_dependencies',None);manifest.pop('inference_backends',None);manifest.pop('runtime_layout',None);manifest["build"].pop("dukascopy_qualification_source", None);manifest["build"].pop("external_runtime_source", None)
+    # The historical RC fixture predates component-owned workspace and S6
+    # test evidence. Do not inherit new release policies from today's manifest.
+    manifest['build'].pop('workspace_source', None)
+    manifest['build'].pop(mf.component_tests.POLICY_KEY, None)
     for entry in manifest['components'].values():entry.pop('commit',None);entry['ref']='main'
     lock=mf.freeze(manifest,'a'*40,lambda *_:'b'*40)
     lock['python_dependencies']={cell:{**{name:'1.0.0rc6' for name in release.OWN_PYTHON},'numpy':'2.0.0'} for cell in release.expected_cells(lock)}

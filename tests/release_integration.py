@@ -13,15 +13,39 @@ import venv
 import zipfile
 
 from test_release import baseline,release,notes,mf
+from component_metadata_fixture import workspace_loader
 
 
-def bundle_fixture(root,tooling_commit=None):
+def qualify_cell(lock, cell, folder, report):
+    contract = mf.component_tests
+    expected = contract.expected_reports(lock, cell)
+    if not expected:
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    records = {}
+    for component, filename in expected.items():
+        path = folder / filename
+        path.write_text('<testsuite tests="1" failures="0"><testcase name="fixture"/></testsuite>',
+                        encoding='utf-8')
+        records[component] = contract.receipt(lock['components'][component], path)
+    report['component_tests'] = records
+    if cell.startswith('marketforge-cpp-'):
+        report['conventions'] = contract.conventions_identity(lock)
+
+
+def bundle_fixture(root,tooling_commit=None, *, qualified=False):
     _,candidate=baseline()
+    if qualified:
+        # Exercise the S6 contract separately from the historical RC fixture.
+        candidate['build']['workspace_source'] = 'component'
+        candidate['build'][mf.component_tests.POLICY_KEY] = mf.component_tests.POLICY
+        mf.freeze_workspace(candidate, workspace_loader(mf))
     for packages in candidate['python_dependencies'].values():packages.pop('numpy')
     promoted=release.stable_manifest(candidate,'suite.json',tooling_commit);lock=mf.freeze(promoted,'c'*40,lambda *_:'b'*40)
     bundle=root/'bundle';bundle.mkdir()
     for cell,pins in lock['python_dependencies'].items():
         folder=bundle/cell;report={'success':True,'version':lock['version'],'lock_digest':mf.digest(lock)}
+        qualify_cell(lock, cell, folder, report)
         mf.write(folder/'summary.json',report);mf.write(folder/'marketforge-versions.json',report)
         mf.write(folder/'environment.json',{'installed':[{'metadata':{'name':n,'version':v}} for n,v in pins.items()]})
         dist=folder/'dist';dist.mkdir()
@@ -41,6 +65,7 @@ def bundle_fixture(root,tooling_commit=None):
     for runner,platform in [(lock['build']['linux_runner'],'linux'),(lock['build']['windows_runner'],'windows')]:
         for prefix in ('marketforge-cpp-','marketforge-installers-','marketforge-validation-'):
             folder=bundle/(prefix+runner);report={'success':True,'version':lock['version'],'lock_digest':mf.digest(lock)}
+            qualify_cell(lock, prefix+runner, folder, report)
             mf.write(folder/'summary.json',report);mf.write(folder/'marketforge-versions.json',report)
             if prefix=='marketforge-validation-':mf.write(folder/'installation.json',{**report,'upgrade_from':None,'checks':{k:True for k in ('fresh_install','native','python','reinstall','uninstall','data_preserved')}})
         native=bundle/('marketforge-cpp-'+runner)

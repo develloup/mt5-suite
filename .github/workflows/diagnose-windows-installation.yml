@@ -73,7 +73,7 @@ jobs:
         if: inputs.mode == 'upgrade'
         env:
           GH_TOKEN: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-        run: python -I tools/fetch_dukascopy_qualification.py
+        run: python -I tools/fetch_qualification_sources.py
       - name: Diagnose the exact installer without release credentials
         if: inputs.mode == 'native'
         run: python -X utf8 -I tools/check_installation.py --execute --diagnose-native --installers installer-input --output installation-validation

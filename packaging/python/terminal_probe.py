@@ -7,13 +7,11 @@ import runpy
 import shutil
 import site
 import sys
+from types import SimpleNamespace
 
 
 NATIVE_COMMANDS=('mt5sim-cpp','mt5sim-gui','mt5-inference-cli')
-USER_PATHS={'MT5_ROOT':'','MT5_STORE':'MarketData','MT5_MODELS_ROOT':'Models',
-            'MT5_ORCHESTRATIONS_ROOT':'Orchestrations','MT5_LOGS_ROOT':'Logs',
-            'MT5_REPORTS_ROOT':'Reports','MT5_OUTPUT_ROOT':'Output','MT5_BENCHMARK_ROOT':'Benchmark'}
-
+workspace = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('workspace_layout.py'))))
 
 def require(condition,message):
     if not condition:raise ValueError(message)
@@ -30,15 +28,16 @@ def probe(root,developer=False):
     config=json.loads((root/'python/distribution.json').read_text(encoding='utf-8'))
     target=Path(sys.prefix)
     user=Path(os.environ['MARKETFORGE_HOME'])
+    user_paths=workspace.environment(config,user)
     scripts=target/('Scripts' if os.name=='nt' else 'bin')
     suffix='.exe' if os.name=='nt' else ''
     require(sys.prefix!=sys.base_prefix and not site.ENABLE_USER_SITE,'Terminal Python is not isolated')
     require(norm(os.environ['VIRTUAL_ENV'])==norm(target),'Terminal VIRTUAL_ENV mismatch')
     require(Path.cwd().resolve()==user.resolve(),'Terminal working directory mismatch')
-    require(set(key.upper() for key in os.environ if key.upper().startswith(('MT5_','MT5SIM_')))==set(USER_PATHS),
+    require(set(key.upper() for key in os.environ if key.upper().startswith(('MT5_','MT5SIM_')))==set(user_paths),
             'Terminal inherited development MT5 settings')
-    for key,relative in USER_PATHS.items():
-        require(Path(os.environ[key]).resolve()==(user/relative).resolve(),'Terminal path mismatch: '+key)
+    for key,expected in user_paths.items():
+        require(Path(os.environ[key]).resolve()==Path(expected).resolve(),'Terminal path mismatch: '+key)
     require(not any(key.upper().startswith(('NODE_','NPM_','CONDA_','BASH_FUNC_')) for key in os.environ),
             'Terminal inherited foreign runtime settings')
     require(not any(key in os.environ for key in ('PYTHONPATH','PYTHONHOME','LD_LIBRARY_PATH','LD_PRELOAD',
@@ -62,13 +61,13 @@ def probe(root,developer=False):
         commands[name]=str(Path(path).absolute())
 
     result={'prefix':str(target),'virtual_env':os.environ['VIRTUAL_ENV'],'cwd':os.getcwd(),
-            'root':str(user),'store':os.environ['MT5_STORE'],'models':os.environ['MT5_MODELS_ROOT'],
+            'root':str(user),'store':os.environ[workspace.environment_name(config,'market_store')],'models':os.environ[workspace.environment_name(config,'models')],
             'sdk':os.environ.get('MARKETFORGE_SDK_ROOT'),'isolated':True,
             'installation':str(root),'commands':commands,'path_entries':parts,'clean_environment':True,
             'private_runtime_not_on_path':True,'developer':developer}
     if config.get('dukascopy_node'):
         require(Path(os.environ['MARKETFORGE_INSTALL_ROOT']).resolve()==root,'Terminal installation root mismatch')
-        marker=json.loads((target/'marketforge-environment.json').read_text(encoding='utf-8'))
+        marker=json.loads((workspace.environment_marker(target)).read_text(encoding='utf-8'))
         require(Path(marker['installation_root']).resolve()==root,'Terminal venv installation mismatch')
         from mt5_trading_common.market.ticks.dukascopy.runtime import command_prefix
         package='dukascopy-node@'+config['dukascopy_node']

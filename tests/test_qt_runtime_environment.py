@@ -1,3 +1,4 @@
+from component_metadata_fixture import workspace_loader
 import contextlib
 import importlib.util
 import io
@@ -36,7 +37,7 @@ class QtRuntimeEnvironmentTests(unittest.TestCase):
         value=driver.config()
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);(root/'cpp').mkdir();shutil.copy2(ROOT/'cpp/vcpkg.json',root/'cpp/vcpkg.json')
-            driver.mf.write(root / ".marketforge/lock.json", driver.mf.freeze(driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40))
+            driver.mf.write(root / ".marketforge/lock.json", driver.mf.freeze(driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40, workspace_loader=workspace_loader(driver.mf)))
             qt_root=root/'pinned Qt'
             def command(args,**kwargs):
                 if args==['cmake','--version']:

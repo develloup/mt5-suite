@@ -27,7 +27,10 @@
       "aqtinstall": "3.3.0"
     },
     "external_runtime_source": "component",
+    "workspace_source": "component",
+    "component_test_policy": "common-simulator-v1",
     "dukascopy_qualification_source": "component-v2",
+    "data_manager_qualification_source": "component",
     "node_runtime": {
       "version": "24.24.0",
       "sha256": {

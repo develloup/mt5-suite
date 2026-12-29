@@ -11,6 +11,7 @@ from artifact_archive import pack, unpack
 from artifact_store import ReleaseArtifactStore
 from release_lock import validate_lock
 from downstream_resume import prepare, recorder
+from replay_fixture_transport import stage as stage_replay_fixture
 
 
 def retrieve(store, name, destination, assets):
@@ -58,6 +59,7 @@ def publish_outputs(store, mode, runner, root, record=None):
                 shutil.copy2(path, stage)
             if not any(p.is_file() for p in (stage / 'dist').iterdir()):
                 raise ValueError('Missing installer')
+            stage_replay_fixture(root / 'package-input/native', stage)
             outputs = [(f'marketforge-installers-{runner}', stage)]
         for name, directory in outputs:
             if not any(p.is_file() for p in directory.rglob('*')):

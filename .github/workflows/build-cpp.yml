@@ -236,6 +236,14 @@ jobs:
           submodules: recursive
           path: cpp-deps/lightgbm
           persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          repository: ${{ needs.plan.outputs.common_py_repository }}
+          ref: ${{ needs.plan.outputs.common_py_ref }}
+          path: ${{ needs.plan.outputs.common_py_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
       - name: Prepare own component versions
         if: steps.reuse.outputs.reused != 'true'
         run: python -I tools/marketforge.py prepare --scope cpp

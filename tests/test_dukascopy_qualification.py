@@ -19,6 +19,7 @@ duka=mf.load_tool('dukascopy_runtime')
 
 def baseline():
     manifest=mf.read(ROOT/'suite.json');manifest['verification']={'upgrade_from':None}
+    manifest['build'].pop('data_manager_qualification_source',None) # independent historical DM contract
     lock=freeze_with_runtime(mf, manifest,'a'*40,lambda *_:'b'*40)
     lock['dukascopy_lock']=duka.make_record(fixture_lock(),TEST_VERSION)
     return lock

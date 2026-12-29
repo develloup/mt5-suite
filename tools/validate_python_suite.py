@@ -9,6 +9,7 @@ import datetime
 import email.parser
 import json
 import hashlib
+import importlib.util
 import os
 from pathlib import Path
 import re
@@ -23,6 +24,13 @@ import tomllib
 import uuid
 import venv
 import zipfile
+
+
+def load_tool(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def normalize(name):
@@ -134,12 +142,17 @@ def stop_process(process):
     process.wait(timeout=15)
 
 
-def execute(command, *, cwd, log, capture=False, timeout=1200):
+def execute(command, *, cwd, log, capture=False, timeout=1200, extra_environment=None):
     with tempfile.TemporaryDirectory(prefix="process-", dir=log.parent) as temporary, log.open("a", encoding="utf-8") as stream:
         description=repr([str(x) for x in command])
         stream.write("\n$ " + description + "\n");stream.flush()
         console_write("$ "+description+"\n")
         environment = clean_environment()
+        if extra_environment:
+            environment = {k: v for k, v in environment.items()
+                           if not k.upper().startswith(("MT5_", "MARKETFORGE_", "NODE_", "NPM_", "PYTEST_"))
+                           and k.upper() not in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH")}
+            environment.update(extra_environment)
         environment.update(TMPDIR=temporary, TEMP=temporary, TMP=temporary)
         options=({'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True})
         with subprocess.Popen([str(x) for x in command],cwd=cwd,env=environment,
@@ -418,6 +431,10 @@ def validate(manifest, output, profile, keep_environments=False, keep_wheelhouse
                 raise ValueError(f"Unknown extras for {project['name']}: {set(extras)-supported}")
             name = project["name"] + ("[" + ",".join(extras) + "]" if extras else "")
             requirements.append(name + " @ " + metadata[project["name"]][0].resolve().as_uri())
+        if profile == "base" and "component_tests" in configuration:
+            report["component_tests"] = load_tool("component_qualification").run_python_tests(
+                configuration, projects, metadata, install, execute, python, output, log,
+                load_tool("component_test_evidence"), load_tool("node_runtime"))
         # All prerequisite imports/builds are complete. Release the large ML
         # environment BEFORE downloading a second copy of its dependencies.
         if not keep_environments:

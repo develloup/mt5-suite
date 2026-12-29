@@ -28,7 +28,7 @@ internal static class DataManagerLauncher
             object layout;
             bool managed = config.TryGetValue("runtime_layout", out layout) && (string)layout == "marketforge-v1";
             string user = LauncherCommon.UserRoot(version, managed);
-            string logs = Path.Combine(user, "Logs", "DataManager");
+            string logs = Path.Combine(user, LauncherCommon.PythonEnvironmentPath(config, "data_manager_logs", Path.Combine("Logs", "DataManager")));
             Directory.CreateDirectory(logs);
             log = Path.Combine(logs, "launcher-" + Guid.NewGuid().ToString("N") + ".log");
             Log(log, "MarketForge " + version + " | " + user);

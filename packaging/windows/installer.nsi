@@ -6,6 +6,7 @@ Unicode True
 !include "x64.nsh"
 !include "WinVer.nsh"
 !include "build.nsh"
+!include "workspace.nsh"
 Name "MarketForge Suite ${MF_VERSION}"
 OutFile "${MF_OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\MarketForge\${MF_VERSION}"
@@ -73,61 +74,26 @@ Section "Simulator, Inference und SDK" Native
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MarketForge-${MF_VERSION}" "DataRoot" "$UserDataRoot"
   ; Initialize user data even for native-only installation.
   StrCpy $0 $UserDataRoot
-  CreateDirectory "$0\Config"
-  CreateDirectory "$0\Dukascopy"
-  CreateDirectory "$0\HistData"
-  CreateDirectory "$0\MarketData"
-  CreateDirectory "$0\Experts"
-  CreateDirectory "$0\Indicators"
-  CreateDirectory "$0\Inferences"
-  CreateDirectory "$0\Libraries"
-  CreateDirectory "$0\Models"
-  CreateDirectory "$0\Orchestrations"
-  CreateDirectory "$0\Files"
-  CreateDirectory "$0\History"
-  CreateDirectory "$0\Logs"
-  CreateDirectory "$0\Reports"
-  CreateDirectory "$0\Output"
-  CreateDirectory "$0\Benchmark"
-  CreateDirectory "$0\Runtime"
-  CreateDirectory "$0\Logs\Installer"
-  CreateDirectory "$0\Logs\Simulator"
-  CreateDirectory "$0\Logs\DataManager"
-  CreateDirectory "$0\Logs\Download"
-  CreateDirectory "$0\Logs\Conversion"
-  CreateDirectory "$0\Logs\Pipeline"
-  CreateDirectory "$0\Logs\Research"
-  CreateDirectory "$0\Logs\Orchestrator"
-  CreateDirectory "$0\Logs\Inference"
-  CreateDirectory "$0\Reports\Backtests"
-  CreateDirectory "$0\Reports\MarketData"
-  CreateDirectory "$0\Reports\Research"
-  CreateDirectory "$0\Reports\Training"
-  CreateDirectory "$0\Reports\Orchestrations"
-  CreateDirectory "$0\Output\Backtests"
-  CreateDirectory "$0\Output\Datasets"
-  CreateDirectory "$0\Output\Features"
-  CreateDirectory "$0\Output\Predictions"
-  CreateDirectory "$0\Output\Signals"
+  !insertmacro MF_InitializeWorkspace
 SectionEnd
 !ifdef MF_EXAMPLE_DATA
 SectionGroup "Examples" ExampleGroup
 Section "Expert Advisors" ExampleExperts
-  SetOutPath "$UserDataRoot\Experts"
+  SetOutPath "$UserDataRoot\${MF_WORKSPACE_EXPERTS}"
   SetOverwrite off
-  File /r "${MF_EXAMPLE_DATA}\Experts\*"
+  File /r "${MF_EXAMPLE_DATA}\${MF_WORKSPACE_EXPERTS}\*"
   SetOverwrite on
 SectionEnd
 Section "Indicators" ExampleIndicators
-  SetOutPath "$UserDataRoot\Indicators"
+  SetOutPath "$UserDataRoot\${MF_WORKSPACE_INDICATORS}"
   SetOverwrite off
-  File /r "${MF_EXAMPLE_DATA}\Indicators\*"
+  File /r "${MF_EXAMPLE_DATA}\${MF_WORKSPACE_INDICATORS}\*"
   SetOverwrite on
 SectionEnd
 Section "Inferences" ExampleInferences
-  SetOutPath "$UserDataRoot\Inferences"
+  SetOutPath "$UserDataRoot\${MF_WORKSPACE_INFERENCES}"
   SetOverwrite off
-  File /r "${MF_EXAMPLE_DATA}\Inferences\*"
+  File /r "${MF_EXAMPLE_DATA}\${MF_WORKSPACE_INFERENCES}\*"
   SetOverwrite on
 SectionEnd
 SectionGroupEnd

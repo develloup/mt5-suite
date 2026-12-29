@@ -7,6 +7,8 @@ import shutil
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from artifact_archive import pack
 from release_package_bundle import fetch_inputs, publish_outputs
+from replay_fixture_transport import ARCHIVE_NAME, NATIVE_REPORTS
+from artifact_archive import unpack
 
 
 class Store:
@@ -46,8 +48,17 @@ class PackageBundleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Missing installer'):
                 publish_outputs(store, 'installer', 'linux', root)
             (root / 'suite-packaging/dist/setup.deb').write_bytes(b'package')
+            with self.assertRaisesRegex(ValueError, 'Missing Common replay fixture archive'):
+                publish_outputs(store, 'installer', 'linux', root)
+            fixture = root / 'package-input/native' / NATIVE_REPORTS / ARCHIVE_NAME
+            fixture.parent.mkdir(parents=True)
+            pack(source, fixture)
             publish_outputs(store, 'installer', 'linux', root)
-            self.assertTrue((remote / 'marketforge-installers-linux.zip').is_file())
+            delivered = remote / 'marketforge-installers-linux.zip'
+            self.assertTrue(delivered.is_file())
+            unpack(delivered, root / 'installer-cell')
+            self.assertEqual((root / 'installer-cell' / ARCHIVE_NAME).read_bytes(), fixture.read_bytes())
+            self.assertEqual((root / 'installer-cell/dist/setup.deb').read_bytes(), b'package')
             (root / 'dsl-release').mkdir()
             (root / 'dsl-release/config.zip').write_bytes(b'config')
             (root / 'dsl-python-runtime.json').write_text('{}')

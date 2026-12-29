@@ -13,6 +13,8 @@ import time
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import replay_fixture_transport as replay_fixture
 KEYS = ("common", "inference", "simulator", "ea", "indicator")
 spec = importlib.util.spec_from_file_location("marketforge", ROOT / "tools/marketforge.py")
 mf = importlib.util.module_from_spec(spec); spec.loader.exec_module(mf)
@@ -20,7 +22,7 @@ sdk_spec = importlib.util.spec_from_file_location("sdk_release", ROOT / "tools/s
 sdk_release = importlib.util.module_from_spec(sdk_spec); sdk_spec.loader.exec_module(sdk_release)
 
 
-def verify_relocated_ea_paths(runtime, output, clean, smoke, windows, run):
+def verify_relocated_ea_paths(runtime, output, clean, smoke, windows, run, lock=None):
     """Use the real packaged EA outside bin/eas, with the installer's path contract."""
     suffix = ".exe" if windows else ""
     executable = runtime / "bin" / ("mt5sim-cpp" + suffix)
@@ -29,7 +31,7 @@ def verify_relocated_ea_paths(runtime, output, clean, smoke, windows, run):
     # the usual Western Windows ANSI code page. Do not normalize these names.
     for label in ("User data ü", "User data 日本"):
         user = output / "unicode-ea-probe" / label / "MarketForge"
-        module = user / "Experts" / source.name
+        module = mf.workspace.path(lock, user, "experts") / source.name
         module.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, module)
         if mf.file_sha256(module) != mf.file_sha256(source):
@@ -78,8 +80,8 @@ def stage_native_notices(runtime, sdk_root, family):
     mf.console_print(f"Redistribution notices for {family}: {', '.join(found)}")
 
 
-def stage_inference(runtime, native, variant, family, windows, run, extra_search=()):
-    target = mf.inference_paths(runtime, {"inference_backends": {}}, windows)[family]
+def stage_inference(runtime, native, variant, family, windows, run, extra_search=(), lock=None):
+    target = mf.inference_paths(runtime, lock if lock is not None else {"inference_backends": {}}, windows)[family]
     target.parent.mkdir(parents=True)
     source = variant / ("bin" if windows else "lib") / target.name
     shutil.copy2(source, target)
@@ -270,11 +272,12 @@ def compiler_identity(directory, windows):
     return fields
 
 
-def stage_programs(prefix, runtime, windows):
+def stage_programs(prefix, runtime, windows, lock=None):
     """Retain the archive layout until the installer layout is migrated."""
     suffix = "*.dll" if windows else "*.so"
     groups = {}
-    for folder, target in (("Experts", "eas"), ("Indicators", "indicators")):
+    for key, target in (("experts", "eas"), ("indicators", "indicators")):
+        folder = mf.workspace.name(lock, key)
         modules = sorted((prefix / folder).glob(suffix))
         if not modules:
             raise ValueError(f"Missing staged {folder} modules")
@@ -303,6 +306,7 @@ def build():
     if set(value.get("inference_backends", {})) != set(mf.INFERENCE_FAMILIES):
         raise ValueError("Current release requires all four inference backends")
     lock = mf.read(ROOT / ".marketforge/lock.json")
+    mf.workspace.layout(lock, required=True)
     output = ROOT / "cpp-validation"
     if output.exists():
         raise ValueError(f"Use a fresh run directory; already exists: {output}")
@@ -313,7 +317,7 @@ def build():
     summary = {"success": False, "backends": list(mf.INFERENCE_FAMILIES), "configuration": "Release",
                "tests": {"common": "all", "inference": "all", "ea": "all", "indicator": "all",
                          "sdk": "installed-package consumer",
-                         "simulator": "selected core contracts (see command log)"}}
+                         "simulator": "all registered native contracts"}}
     windows = sys.platform == "win32"
     triplet = "mt5-x64-windows" if windows else "mt5-x64-linux"
     sources = {key: ROOT / value["sources"][key].get("path", "cpp-sources/" + key) for key in KEYS}
@@ -372,18 +376,19 @@ def build():
         shutil.copyfile(directory / "CMakeCache.txt", reports / f"{name}-CMakeCache.txt")
         return directory
 
-    def compile_and_test(name, source, options=(), targets=(), regex=None, env=None):
+    def compile_and_test(name, source, options=(), env=None):
         print(f"C++ build: {name}", flush=True)
         directory = configure(name, source, options, env)
         command = ["cmake", "--build", directory, "--parallel", "2"]
-        if targets:
-            command += ["--target", *targets]
         run(command, env=env)
         command = ["ctest", "--test-dir", directory, "--output-on-failure", "--no-tests=error",
                    "--output-junit", reports / f"{name}-tests.xml"]
-        if regex:
-            command += ["-R", regex]
         run(command, env=env)
+        test_contract = mf.component_tests
+        component = name + "_cpp"
+        if test_contract.enabled(lock) and component in test_contract.NATIVE_REPORTS:
+            summary.setdefault("component_tests", {})[component] = test_contract.receipt(
+                lock["components"][component], reports / test_contract.NATIVE_REPORTS[component])
         run(["cmake", "--install", directory], env=env)
         shutil.copyfile(directory / "CMakeCache.txt", reports / f"{name}-CMakeCache.txt")
         return directory
@@ -406,6 +411,9 @@ def build():
         if json.loads((ROOT / "cpp/vcpkg.json").read_text())["builtin-baseline"] != value["dependencies"]["vcpkg"]:
             raise ValueError("vcpkg manifest baseline and checkout must match")
         run(["cmake", "--version"])
+        if mf.component_tests.enabled(lock):
+            summary["conventions"] = mf.load_tool("component_qualification").verify_conventions(
+                lock, ROOT, mf, run)
         # Fail before vcpkg or any backend compilation if the selected pair
         # cannot configure a C/C++ project with the production generator.
         probe = output / "compiler-probe"
@@ -454,7 +462,7 @@ def build():
             "-DUSE_MPI=OFF", "-DUSE_OPENMP=OFF", "-DBUILD_STATIC_LIB=OFF", "-DINSTALL_HEADERS=ON"])
         run(["cmake", "--build", native, "--parallel", "2"])
         run(["cmake", "--install", native])
-        compile_and_test("common", sources["common"], ["-DMT5_TRADING_COMMON_BUILD_SHARED=ON"])
+        common_build = compile_and_test("common", sources["common"], ["-DMT5_TRADING_COMMON_BUILD_SHARED=ON"])
         provenance = {"lightgbm": {"backend": "lightgbm", "version": value["inference_backends"]["lightgbm"],
                       "preset": preset, "mode": "source", "commit": resolved["resolved_commits"]["lightgbm"]}}
         shutil.copy2(lightgbm / "LICENSE", lightgbm_sdk / "LICENSE")
@@ -490,25 +498,19 @@ def build():
                 "-DMT5_INFERENCE_BUILD_ANALYZE=OFF", "-DMT5_INFERENCE_BUILD_CLI=ON"], env=variant_env)
             print(f"Qualifying native runtime closure: {family}", flush=True)
             staged[family] = stage_inference(runtime, sdk_root, variant_dir, family, windows, run,
-                extra_search=(prefix / "bin", prefix / "lib", dep_prefix / "bin", dep_prefix / "lib"))
+                extra_search=(prefix / "bin", prefix / "lib", dep_prefix / "bin", dep_prefix / "lib"), lock=lock)
         mf.validate_native_provenance(lock, provenance, windows)
         if "native_backend_provenance" in lock:
             platform_name = "windows" if windows else "linux"
             if provenance != lock["native_backend_provenance"][platform_name]:
                 raise ValueError("Native SDK provenance differs from the RC")
         summary["native_backend_provenance"] = provenance
-        sim_tests = ["mt5sim_indexed_tick_cursor_contract_test", "mt5sim_copy_rates_closed_contract_test",
-                     "mt5sim_profit_factor_text_contract_test", "mt5sim_path_input_validation_test",
-                     "mt5sim_sdk_portability_test", "mt5sim_network_contract_test"]
-        sim_regex = r"^mt5sim\.(indexed_tick_cursor_contract|copy_rates_closed_contract|profit_factor_text_contract|path_input_validation|sdk_portability|network_contract|qt_ulong_contract"
-        if mf.managed_layout(lock):
-            sim_tests.append("mt5sim_marketforge_runtime_contract_test")
-            sim_regex += "|marketforge_runtime_contract"
-        sim_regex += ")$"
+        # Let the Simulator's own CMake/CTest registry determine its coverage.
+        # Python benchmark integration runs in the Python base cells.
         compile_and_test("simulator", sources["simulator"], ["-DMT5SIM_USE_LOCAL_TRADING_COMMON=OFF",
-            "-DMT5SIM_BUILD_GUI=ON",
+            "-DMT5SIM_BUILD_GUI=ON", f"-DPython3_EXECUTABLE={sys.executable}",
             "-DMT5SIM_ENABLE_OPENCL=OFF", "-DMT5SIM_ENABLE_ONNX=OFF"],
-            ["mt5sim-cpp", "mt5sim-gui", "mt5sim_qt_ulong_contract_test", *sim_tests], sim_regex)
+            env={**environment, "QT_QPA_PLATFORM": "offscreen"})
         compile_and_test("ea", sources["ea"], [f"-DMT5_INFERENCE_INCLUDE_DIR={variants['lightgbm'] / 'include'}",
             "-DMT5SIM_GUI_PROGRAM_ROOT="])
         compile_and_test("indicator", sources["indicator"], ["-DMT5SIM_GUI_PROGRAM_ROOT="])
@@ -544,7 +546,7 @@ def build():
         qt_spec = importlib.util.spec_from_file_location("qt_runtime", ROOT / "tools/qt_runtime.py")
         qt_module = importlib.util.module_from_spec(qt_spec); qt_spec.loader.exec_module(qt_module)
         qt_module.deploy(qt_root, runtime, run)
-        groups = stage_programs(prefix, runtime, windows)
+        groups = stage_programs(prefix, runtime, windows, lock)
         modules = groups["eas"]
         indicators = groups["indicators"]
         chart_host = runtime / "bin" / ("mt5sim_chart_replay_host.dll" if windows else "mt5sim_chart_replay_host.so")
@@ -634,11 +636,11 @@ def build():
                 selected_env = {**clean, "MARKETFORGE_INFERENCE_BACKEND": family}
                 paths = run([runtime / "bin" / ("mt5sim-cpp" + exe_suffix), "--marketforge-paths"],
                             cwd=smoke, env=selected_env, capture=True)
-                mf.verify_managed_paths(runtime, managed_user, paths, family)
+                mf.verify_managed_paths(runtime, managed_user, paths, family, lock=lock)
                 run([runtime / "bin" / ("mt5sim-cpp" + exe_suffix), "ea", "check",
                      runtime / "bin/eas" / ("model_inference_ea.dll" if windows else "model_inference_ea.so")],
                     cwd=smoke, env=selected_env)
-            verify_relocated_ea_paths(runtime, output, clean, smoke, windows, run)
+            verify_relocated_ea_paths(runtime, output, clean, smoke, windows, run, lock)
         infos = {}
         for family, path in staged.items():
             info = run([runtime / "bin" / ("mt5-inference-cli" + exe_suffix), "--library", path, "--info"],
@@ -662,11 +664,9 @@ def build():
              "--runtime", runtime, "--lock", ROOT / ".marketforge/lock.json",
              "--output", reports / "marketforge-versions.json"], cwd=smoke, env=clean)
         # Real CLI replay through Common's indexed store and the actual EA/DLL.
-        fixture_spec = importlib.util.spec_from_file_location("cpp_fixture", ROOT / "tools/cpp_integration_fixture.py")
-        fixture = importlib.util.module_from_spec(fixture_spec)
-        fixture_spec.loader.exec_module(fixture)
         fixture_root = output / "integration-data"
-        fixture_store = fixture.generate(fixture_root)
+        fixture_store = replay_fixture.generate(common_build, fixture_root / "store", reports,
+                                                windows=windows, run=run)
         model = ROOT / "cpp/fixtures/lightgbm"
         native_report = reports / "integration"
         native_report.mkdir()
@@ -685,13 +685,13 @@ def build():
         sdk = output / "sdk"
         sdk_release.stage(prefix, dep_prefix, runtime, variants, sdk, lock,
                           summary["compilers"]["simulator"], mf, run, windows)
-        sdk_release.symbols(runtime, sdk, output / "build", windows, run)
+        sdk_release.symbols(runtime, sdk, output / "build", windows, run, lock=lock, mf=mf)
         if windows:
             source_spec = importlib.util.spec_from_file_location("example_sources", ROOT / "tools/example_sources.py")
             example_sources = importlib.util.module_from_spec(source_spec)
             source_spec.loader.exec_module(example_sources)
-            example_sources.export(sources, sdk / "example-sources")
-            for folder in ("Experts", "Indicators"):
+            example_sources.export(sources, sdk / "example-sources", folders={key: mf.workspace.name(lock, name) for key, name in (("ea", "experts"), ("indicator", "indicators"), ("inference", "inferences"))})
+            for folder in (mf.workspace.name(lock, key) for key in ("experts", "indicators")):
                 example_sources.configure_program_project(sdk / "example-sources" / folder, sdk)
         relocated = output / "relocated SDK"
         sdk.rename(relocated)
@@ -700,7 +700,7 @@ def build():
         if windows:
             # Compile the exported producer projects against the relocated SDK.
             # Keep their original source layout and all producer module targets.
-            for folder in ("Experts", "Indicators"):
+            for folder in (mf.workspace.name(lock, key) for key in ("experts", "indicators")):
                 project = relocated / "example-sources" / folder
                 build = output / "sdk-examples" / ("producer-" + folder)
                 env = {**os.environ, "MARKETFORGE_SDK_ROOT": str(relocated)}
@@ -709,7 +709,7 @@ def build():
         relocated.rename(sdk)
         if windows:
             for family in mf.INFERENCE_FAMILIES:
-                target = sdk / "example-sources" / "Inferences" / family
+                target = mf.workspace.path(lock, sdk / "example-sources", "inferences") / family
                 shutil.copytree(sdk / "examples", target)
                 presets = mf.read(target / "CMakePresets.json")
                 for preset in presets["configurePresets"]:

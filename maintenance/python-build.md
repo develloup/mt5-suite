@@ -107,3 +107,18 @@ metadata rather than hard-coding extra package installs into the Suite.
 
 The contract tests alone do not install and exercise all downstream
 dependencies on Linux and Windows. See [verification](verification.md).
+
+### Component qualification
+
+For new locks with `component_test_policy: common-simulator-v1`, each base
+cell executes the complete discovered Common Python pytest suite and the
+Simulator Python benchmark contract. The build-only environment installs
+Common's own `dev` extra from its built wheel; the runtime wheelhouse is
+resolved separately. Common tests run against a pristine export of the
+locked source (not the Suite-rewritten packaging metadata). The test Node
+binary is staged using the locked runtime checksum. JUnit reports and
+locked source identities travel with the release cells and are checked at
+assembly and publication. Empty, failed and entirely skipped runs cannot
+qualify a cell. Historical locks retain their previous evidence contract.
+This policy does not claim complete test execution for other Python
+components or every optional platform/configuration.

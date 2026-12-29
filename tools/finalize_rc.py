@@ -48,6 +48,9 @@ def validate_evidence(store, lock, lock_digest, evidence_digest, *, published=Fa
         if (summary.get('success') is not True or summary.get('version') != lock['version']
                 or summary.get('lock_digest') != mf.digest(lock) or summary.get('cells') != cells):
             raise ValueError('Incomplete assembly evidence')
+        test_contract = mf.component_tests
+        if test_contract.enabled(lock):
+            test_contract.verify_compact(lock, mf.read(folder / 'component-tests.json'), cells)
         if mf.read(folder / 'release-assets.json') != {name: before[name][2] for name in expected}:
             raise ValueError('Asset index mismatch')
         checksums = {p.relative_to(folder).as_posix(): mf.file_sha256(p)

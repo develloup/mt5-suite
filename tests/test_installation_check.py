@@ -21,7 +21,7 @@ reader=load('suite_reader',ROOT/'tools/read_suite.py');mf=check.mf
 class RunnerAndInstallationTests(unittest.TestCase):
     def manifest(self):
         value=mf.read(ROOT/'suite.json');value['version']='v1.0.0-rc1'
-        value['verification']={'upgrade_from':None};value.pop('inference_backends',None);value.pop('runtime_layout',None);value["build"].pop("dukascopy_qualification_source", None);value["build"].pop("external_runtime_source", None);return value
+        value['verification']={'upgrade_from':None};value.pop('inference_backends',None);value.pop('runtime_layout',None);value["build"].pop("dukascopy_qualification_source", None);value["build"].pop("external_runtime_source", None);value["build"].pop("component_test_policy", None);value["build"].pop("workspace_source", None);return value
 
     def lock(self):return mf.freeze(self.manifest(),'a'*40,lambda repo,ref:'b'*40)
 
@@ -131,6 +131,7 @@ class RunnerAndInstallationTests(unittest.TestCase):
     def test_ea_diagnostics_keep_original_dll_and_backend(self):
         with tempfile.TemporaryDirectory() as d:
             verification=object.__new__(check.Verification);verification.output=Path(d)
+            verification.lock={}
             verification.managed_user=Path(d)/'User data 日本/MarketForge'
             module=verification.managed_user/'Experts/model_inference_ea.dll'
             module.parent.mkdir(parents=True);module.write_bytes(b'original DLL')

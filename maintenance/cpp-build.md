@@ -87,9 +87,13 @@ public symbols and must not be combined into a single runtime directory.
 
 The driver uses assertions in Release qualification (including
 `-UNDEBUG` or `/UNDEBUG` where applicable). Component tests run according
-to the driver; the simulator has selected core contract tests. A
-successful native CI job does not mean the entire simulator test catalog
-was executed. Inspect the actual CTest commands and evidence.
+to the component CTest registrations. The native driver builds all targets
+and runs all registered Common and Simulator CTests. The Simulator Python
+benchmark contract runs in the Python base job. Optional tests can still
+be skipped according to component/platform requirements. Before native
+compilation, Common Python’s pinned generator checks the C++ bindings.
+JUnit reports and source identities are mandatory assembly evidence for
+new locks with `component_test_policy: common-simulator-v1`.
 
 Checks include installed CMake package consumption, module loading,
 Program API type/version and required callbacks, inference family/ABI,
@@ -98,6 +102,31 @@ The LightGBM end-to-end replay is an integration check rather than a
 model performance benchmark. The SDK gate compiles and executes
 independent example consumer projects against the relocated SDK for all
 four inference families.
+
+### Common-owned synthetic replay fixture
+
+The native build runs the locked Common component's full CTest suite, then
+uses its build-only `mt5-marketstore-test-fixture` executable to create the
+synthetic dataset for the native simulator and relocated SDK probes. Common
+owns the fixture schema, serialization, chunk limits, checksums and data
+contract tests. The Suite only specifies a disposable store root and invokes
+the installed simulator with that root. It never writes a catalog or segment.
+
+The generator's output is archived before any consumer opens it. The native
+cell carries `cpp-validation/reports/replay-fixture.zip`; installer packaging
+copies that archive unchanged into the installer **qualification cell**, not
+into the DEB/Setup payload. The hosted installation test safely extracts it
+into a fresh directory, and runs the same native replay and trade-success
+checks. The existing lock, cell inventories and release asset digests bind
+this transfer to the qualified native build. No generator executable or
+compiler is needed on the fresh installation runner, and neither the fixture
+archive nor its contents are public release assets.
+
+Missing fixture tooling or artifacts fail qualification. Pre-S3 native builds
+or draft installer cells without this archive require their original frozen
+build/diagnostic recipe; do not reconstruct an old physical store in the
+current Suite. Existing published release and qualification evidence remains
+valid under its historical contract.
 
 ## Native artifacts and SDK
 

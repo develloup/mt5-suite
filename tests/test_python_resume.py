@@ -1,4 +1,5 @@
 import sys
+import re
 from importlib.metadata import PackageNotFoundError, version
 import unittest
 from pathlib import Path
@@ -50,5 +51,29 @@ class PythonResumeTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/build-python.yml').read_text()
         check = workflow.index('id: reuse')
         self.assertLess(check, workflow.index('repository: ${{ needs.plan.outputs.common_py_repository }}'))
-        self.assertEqual(workflow.count("steps.reuse.outputs.reused != 'true'"), 9)
+        # Check each expensive step rather than the number of repeated guards.
+        # S6 adds the simulator checkout and the Common test runtime setup.
+        steps = workflow[check:].split('\n      - ')[1:]
+        markers = [f'needs.plan.outputs.{component}_repository' for component in
+                   ('common_py', 'pipeline_py', 'research_py', 'models_py',
+                    'orchestrator_py', 'simulator_cpp')]
+        markers += ['name: Provide Common test locale and Qt runtime',
+                    'name: Prepare own package versions',
+                    'name: Import verified wheel candidates from earlier RC',
+                    'name: Build and validate in NEW environments',
+                    'name: Store validated Python packages in draft']
+        for marker in markers:
+            with self.subTest(step=marker):
+                matches = [step for step in steps if marker in step]
+                self.assertEqual(len(matches), 1)
+                guard = re.search(r'^        if: (.+)$', matches[0], re.MULTILINE)
+                self.assertIsNotNone(guard)
+                self.assertIn("steps.reuse.outputs.reused != 'true'", guard.group(1))
+                if marker in ('needs.plan.outputs.simulator_cpp_repository',
+                              'name: Provide Common test locale and Qt runtime'):
+                    self.assertIn("matrix.profile == 'base'", guard.group(1))
+                if marker == 'name: Provide Common test locale and Qt runtime':
+                    self.assertIn("runner.os == 'Linux'", guard.group(1))
+                if marker == 'name: Store validated Python packages in draft':
+                    self.assertIn('success()', guard.group(1))
         self.assertIn('python_release_bundle.py --check-reuse', workflow)

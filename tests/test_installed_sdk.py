@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
+from component_metadata_fixture import workspace_loader
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('package_suite',ROOT/'tools/package_suite.py')
@@ -13,7 +14,8 @@ mf=pack.mf
 
 class InstalledSDKTests(unittest.TestCase):
     def test_sdk_archive_is_required_and_verified(self):
-        lock=mf.freeze(mf.read(ROOT/'suite.json'),'a'*40,lambda *_:'b'*40)
+        lock=mf.freeze(mf.read(ROOT/'suite.json'),'a'*40,lambda *_:'b'*40,
+                       workspace_loader=workspace_loader(mf))
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);native=root/'native';native.mkdir();payload=root/'payload'
             with self.assertRaisesRegex(ValueError,'Missing unique developer SDK'):
@@ -21,7 +23,8 @@ class InstalledSDKTests(unittest.TestCase):
             source=root/'source';source.mkdir()
             mf.write(source/'suite.lock.json',lock)
             mf.write(source/'marketforge-sdk.json',{'version':lock['version'],'lock_digest':mf.digest(lock),
-                'platform':'windows','configuration':'Release','families':list(mf.INFERENCE_FAMILIES)})
+                'platform':'windows','configuration':'Release','families':list(mf.INFERENCE_FAMILIES),
+                'workspace_paths':{key:mf.workspace.name(lock,key) for key in ('experts','indicators','libraries')}})
             (source/'examples').mkdir();(source/'examples/test.cpp').write_text('fixture')
             (source/'Developer-Terminal.cmd').write_text('standalone')
             mf.write(source/'SHA256SUMS.json',mf.payload_inventory(source))
@@ -38,7 +41,8 @@ class InstalledSDKTests(unittest.TestCase):
                 pack.stage_sdk(lock,native,payload,'windows')
 
     def test_complete_sdk_staging_preserves_archive_and_relocates_modules(self):
-        lock=mf.freeze(mf.read(ROOT/'suite.json'),'a'*40,lambda *_:'b'*40)
+        lock=mf.freeze(mf.read(ROOT/'suite.json'),'a'*40,lambda *_:'b'*40,
+                       workspace_loader=workspace_loader(mf))
         with tempfile.TemporaryDirectory() as d:
             root=Path(d); native=root/'native'; native.mkdir()
             payload=root/'payload'; source=root/'source'; source.mkdir()
@@ -65,7 +69,8 @@ class InstalledSDKTests(unittest.TestCase):
             mf.write(source/'suite.lock.json',lock)
             mf.write(source/'marketforge-sdk.json',{'version':lock['version'],
                 'lock_digest':mf.digest(lock),'platform':'windows',
-                'configuration':'Release','families':list(mf.INFERENCE_FAMILIES)})
+                'configuration':'Release','families':list(mf.INFERENCE_FAMILIES),
+                'workspace_paths':{key:mf.workspace.name(lock,key) for key in ('experts','indicators','libraries')}})
             mf.write(source/'SHA256SUMS.json',mf.payload_inventory(source))
             archive=Path(shutil.make_archive(str(native/f"marketforge-{lock['version']}-sdk-windows-x64-all-backends"),'zip',source))
             original=pack.sha(archive)

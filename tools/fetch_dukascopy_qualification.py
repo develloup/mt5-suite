@@ -5,14 +5,13 @@ Run before executing installed programs, with a read-only component token.
 No test source is installed into the production package or Python venv.
 """
 import argparse
-import base64
-import hashlib
 import os
 from pathlib import Path
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import marketforge as mf
+from qualification_source import fetch_source
 
 ROOT=Path(__file__).resolve().parents[1]
 COMPONENT_TEST=mf.DUKASCOPY_COMPONENT_TEST
@@ -27,20 +26,7 @@ def fetch(lock, output, suite_repository, *, loader=mf.gh_json):
         repository,commit,path=entry['repository'],entry['commit'],COMPONENT_TEST
     else:
         repository,commit,path=suite_repository,lock['suite_commit'],LEGACY_TEST
-    if not mf.SHA.fullmatch(commit):
-        raise ValueError('Qualification source requires a pinned commit')
-    result=loader([f'repos/{repository}/contents/{path}?ref={commit}'])
-    if result.get('type')!='file' or result.get('path')!=path or result.get('encoding')!='base64':
-        raise ValueError('Invalid pinned qualification source')
-    data=base64.b64decode(result['content'])
-    digest=hashlib.sha1(f'blob {len(data)}\0'.encode()+data).hexdigest()
-    if result.get('sha')!=digest:
-        raise ValueError('Pinned qualification source blob checksum mismatch')
-    output=Path(output)
-    output.parent.mkdir(parents=True,exist_ok=True)
-    output.write_bytes(data)
-    print(f'Qualification source: {repository}@{commit}:{path} ({digest})',flush=True)
-    return True
+    return fetch_source(repository,commit,path,output,loader=loader)
 
 
 def main():

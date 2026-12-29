@@ -18,7 +18,8 @@ import traceback
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 import marketforge as mf
-from cpp_integration_fixture import generate
+from replay_fixture_transport import restore as restore_replay_fixture
+from check_data_manager import replay as data_manager_replay, validate_handoff
 import qt_runtime as qt
 from windows_shortcut import verify_shortcut
 
@@ -103,7 +104,9 @@ def environment(output,windows):
     return result
 
 
-def verify_windows_distribution(root,user,lock,examples=("Experts","Indicators","Inferences")):
+def verify_windows_distribution(root,user,lock,examples=None):
+    example_names=tuple(mf.workspace.name(lock,key) for key in ("experts","indicators","inferences"))
+    if examples is None:examples=example_names
     sdk=root/'sdk'
     identity=mf.read(sdk/'marketforge-sdk.json')
     if (identity.get('version')!=lock['version'] or identity.get('lock_digest')!=mf.digest(lock)
@@ -117,10 +120,11 @@ def verify_windows_distribution(root,user,lock,examples=("Experts","Indicators",
     for name in ('cmake/MarketForgeSDK.cmake','include/mt5sim/program_api.h',
                  'lib/mt5sim_sdk_network.lib',*(f'inference/{family}/lib/mt5_inference.lib' for family in mf.INFERENCE_FAMILIES)):
         if not (sdk/name).is_file():raise ValueError('Missing installed SDK export: '+name)
-    for folder in (*mf.USER_DIRECTORIES,'Dukascopy','HistData','Inferences','Orchestrations','Benchmark',
-                   'Logs/Installer','Logs/Simulator','Reports/Backtests','Output/Backtests'):
+    for folder in (*mf.workspace.directories(lock),
+                   *(str(mf.workspace.path(lock,Path(),key)/child) for key,child in
+                     (('logs','Installer'),('logs','Simulator'),('reports','Backtests'),('output','Backtests')))):
         if not (user/folder).is_dir():raise ValueError('Missing installed data directory: '+folder)
-    for folder in ('Experts','Indicators','Inferences'):
+    for folder in example_names:
         base=user/folder
         if folder not in examples:
             if any(base.iterdir()):raise ValueError('Unselected example payload: '+folder)
@@ -129,10 +133,10 @@ def verify_windows_distribution(root,user,lock,examples=("Experts","Indicators",
             raise ValueError('Missing installed source project: '+folder)
         if any(p.is_dir() and p.name.lower()=='examples' for p in base.rglob('*')):
             raise ValueError('Unexpected Examples directory: '+folder)
-        if folder!='Inferences' and not any(base.glob('*.dll')):
+        if folder!=mf.workspace.name(lock,'inferences') and not any(base.glob('*.dll')):
             raise ValueError('Missing installed module: '+folder)
-    for family in (mf.INFERENCE_FAMILIES if "Inferences" in examples else ()):
-        base=user/'Inferences'/family
+    for family in (mf.INFERENCE_FAMILIES if mf.workspace.name(lock,"inferences") in examples else ()):
+        base=mf.workspace.path(lock,user,'inferences')/family
         if not (base/'CMakePresets.json').is_file() or not (base/'example_inference.dll').is_file() or not any(base.rglob('*.cpp')):
             raise ValueError('Missing installed inference example: '+family)
     for folder in ('eas','indicators'):
@@ -143,6 +147,7 @@ class Verification:
     def __init__(self,lock,installers,output):
         self.lock=lock;self.installers=installers;self.output=output;self.windows=sys.platform=='win32'
         self.dukascopy_test=ROOT/'.marketforge/dukascopy-qualification.py'
+        self.data_manager_test=ROOT/'.marketforge/data-manager-qualification.py'
         self.env=environment(output,self.windows);self.checked={};self.pending={};self.venvs=[];self.user_files={};self.public_files={}
         self.user=output/'User data ü';self.user.mkdir(parents=True)
         self.managed_user=self.user/('MarketForge' if self.windows else '.marketforge')
@@ -154,17 +159,16 @@ class Verification:
             # Leave a simulated development tree in the environment. The
             # application must not adopt or modify it, even on first startup.
             development=self.user/'Exchange/Metatrader5'
-            for folder in (development/'MarketData',development/'Experts',development/'Indicators',
-                           development/'Libraries',development/'Models',development/'Runtime',development/'Files',
+            for folder in (*[mf.workspace.path(lock,development,key) for key in ('market_store','experts','indicators','libraries','models','runtime','files')],
                            self.user/'.mtsim',self.user/'Projects/Production'):
                 folder.mkdir(parents=True,exist_ok=True)
                 sentinel=folder/'keep.txt';sentinel.write_bytes(b'development data\n')
                 self.development_files[sentinel]=sentinel.read_bytes()
             self.development_tree={p for base in (self.user/'Exchange',self.user/'.mtsim',self.user/'Projects')
                                    for p in base.rglob('*')}
-            self.env.update(MT5_ROOT=str(development),MT5_STORE=str(development/'MarketData'),
-                            MT5_MODELS_ROOT=str(development/'Models'),MT5_PROJECTS=str(self.user/'Projects/Production'),
-                            MT5SIM_RUNTIME_DATA_ROOT=str(development/'Runtime'),MT5SIM_FILES_ROOT=str(development/'Files'))
+            self.env.update(mf.workspace.environment(lock,development),MT5_PROJECTS=str(self.user/'Projects/Production'),
+                            MT5SIM_RUNTIME_DATA_ROOT=str(mf.workspace.path(lock,development,'runtime')),
+                            MT5SIM_FILES_ROOT=str(mf.workspace.path(lock,development,'files')))
 
         mf.write(output/'verification.lock.json',lock)
         self.evidence={'version':lock['version'],'lock_digest':mf.digest(lock),'checks':self.checked,
@@ -293,7 +297,7 @@ class Verification:
             if version == self.lock['version'] and mf.managed_layout(self.lock):
                 user=self.managed_user
                 paths=self.command(['/usr/bin/mt5sim-cpp','--marketforge-paths'])
-                mf.verify_managed_paths(root,user,paths)
+                mf.verify_managed_paths(root,user,paths,lock=self.lock)
             # The DEB has no root postinst; set up Python as the normal user.
             if not native_only:
                 self.command([sys.executable,'-X','utf8','-I',root/'python/setup.py','--root',root,'setup','--profile','base'],timeout=1200)
@@ -392,7 +396,7 @@ class Verification:
                                 working_directory=target.parent if current and name=='Simulator' else None,
                                 icon=root/'share/icons/marketforge-data-manager.ico' if current and name=='Data Manager' else None)
 
-    def windows_distribution(self,root,user,examples=("Experts","Indicators","Inferences")):
+    def windows_distribution(self,root,user,examples=None):
         """Inspect the actual installed SDK and optional source payload."""
         import winreg
         key='Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MarketForge-'+self.lock['version']
@@ -423,8 +427,8 @@ class Verification:
         # MainWindow, not just the executable's version/help output.
         config=mf.read(root/'python/distribution.json')
         user=self.managed_user
-        pointer=user/'Config/installations'/(config['version']+'-'+config['lock_digest'][:16])/'python-env.txt'
-        if pointer.exists() or (user/'.venv').exists():raise ValueError('Native-only install created a Python environment')
+        pointer=mf.workspace.environment_pointer(config,user)
+        if pointer.exists() or mf.workspace.venv_base(config,user).exists():raise ValueError('Native-only install created a Python environment')
         clean={k:v for k,v in self.env.items() if not k.startswith(('PYTHON','PIP_'))}
         binary=root/'bin'
         if self.windows:
@@ -446,13 +450,13 @@ class Verification:
             self.evidence['desktop_gui']=qt.verify_gui_probe(desktop,False,desktop=True)
         self.checked['desktop_gui']=True
         paths=self.command([binary/'mt5sim-cpp.exe' if self.windows else '/usr/bin/mt5sim-cpp','--marketforge-paths'],env=clean)
-        mf.verify_managed_paths(root,user,paths)
+        mf.verify_managed_paths(root,user,paths,lock=self.lock)
         override=self.user/'Override ü'
         path_info=self.command([binary/('mt5sim-cpp.exe' if self.windows else 'mt5sim-cpp'),'--marketforge-paths'],
                                env={**clean,'MARKETFORGE_HOME':str(override)})
-        mf.verify_managed_paths(root,override,path_info)
+        mf.verify_managed_paths(root,override,path_info,lock=self.lock)
         self.checked['default_user_root']=True
-        if pointer.exists() or (user/'.venv').exists():raise ValueError('GUI startup created a Python environment')
+        if pointer.exists() or mf.workspace.venv_base(config,user).exists():raise ValueError('GUI startup created a Python environment')
         self.checked['native_only_gui']=True
 
     def native_ea_check(self,root,module,family,inference,selected):
@@ -486,7 +490,7 @@ class Verification:
         base=self.output/'ea-diagnostics'
         copies=[]
         for name in ('User data u','User data ü'):
-            copy=base/name/'MarketForge'/'Experts'/module.name
+            copy=mf.workspace.path(self.lock,base/name/'MarketForge','experts')/module.name
             copy.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(module,copy)
             if mf.file_sha256(copy)!=mf.file_sha256(module):raise ValueError('Diagnostic DLL copy differs')
@@ -518,7 +522,7 @@ class Verification:
             installed_version(self.command([binary/(name+suffix),'--version'],env=clean),self.lock['version'])
         self.command([binary/('mt5sim-gui'+suffix),'--help'],env=clean)
         paths = mf.inference_paths(root, self.lock, self.windows)
-        expert_dir=self.managed_user/'Experts' if self.windows else binary/'eas'
+        expert_dir=mf.workspace.path(self.lock,self.managed_user,'experts') if self.windows else binary/'eas'
         model_ea=expert_dir/('model_inference_ea.dll' if self.windows else 'model_inference_ea.so')
         managed=mf.managed_layout(self.lock)
         for family, inference in paths.items():
@@ -528,7 +532,7 @@ class Verification:
             if managed:
                 selected={**clean,'MARKETFORGE_INFERENCE_BACKEND':family}
                 path_info=self.command([binary/('mt5sim-cpp'+suffix),'--marketforge-paths'],env=selected)
-                mf.verify_managed_paths(root,self.managed_user,path_info,family)
+                mf.verify_managed_paths(root,self.managed_user,path_info,family,lock=self.lock)
                 self.native_ea_check(root,model_ea,family,inference,selected)
         if managed:
             executable=binary/('mt5sim-cpp'+suffix)
@@ -547,7 +551,7 @@ class Verification:
         modules=sorted(expert_dir.glob('*.dll' if self.windows else '*.so'))
         if not modules:raise ValueError('No packaged EAs')
         for module in modules:self.command([binary/('mt5sim-cpp'+suffix),'ea','check',module,*explicit_library],env=clean)
-        data=self.output/'replay-data';store=generate(data);report=self.output/'replay-report'
+        data=self.output/'replay-data';store=restore_replay_fixture(self.installers,data/'store');report=self.output/'replay-report'
         self.command([binary/('mt5sim-cpp'+suffix),'run','--root-dir',data,'--market-data-dir',store,
             '--market-data-provider','dukascopy','--ea',model_ea,
             *explicit_library,'--symbol','EURUSD','--timeframe','M5','--ea-config','ModelDirectory='+str(ROOT/'cpp/fixtures/lightgbm'),
@@ -560,19 +564,19 @@ class Verification:
             self.checked['managed_layout']=True
             user=self.managed_user
             self.user_files.update({user/folder/'keep.txt':('keep '+folder+'\n').encode()
-                                    for folder in mf.USER_DIRECTORIES})
+                                    for folder in mf.workspace.directories(self.lock)})
             for family in mf.INFERENCE_FAMILIES:
-                self.user_files[user/'Libraries'/'Inference'/family/'keep.txt']=b'keep user inference\n'
+                self.user_files[mf.workspace.inference(self.lock,user,family)/'keep.txt']=b'keep user inference\n'
             for file,data in self.user_files.items():file.write_bytes(data)
 
     def python(self,root):
-        config=mf.read(root/'python/distribution.json');key=config['version']+'-'+config['lock_digest'][:16]
+        config=mf.read(root/'python/distribution.json')
         managed=mf.managed_layout(self.lock)
         cache=self.managed_user if managed else self.legacy_user
-        pointer=(cache/'Config' if managed else cache)/'installations'/key/'python-env.txt'
+        pointer=mf.workspace.environment_pointer(config,cache)
         target=Path(pointer.read_text(encoding='utf-8').strip())
-        if not target.resolve().is_relative_to((cache/('.venv' if managed else 'venvs')/key).resolve()):raise ValueError('Venv outside per-user installation')
-        marker=target/'marketforge-environment.json';identity=mf.read(marker)
+        if not target.resolve().is_relative_to(mf.workspace.venv_directory(config,cache).resolve()):raise ValueError('Venv outside per-user installation')
+        marker=mf.workspace.environment_marker(target);identity=mf.read(marker)
         expected_identity={'version':self.lock['version'],'lock_digest':mf.digest(self.lock),'python':self.lock['build']['tool_python'],'profile':'base'}
         if mf.dukascopy_record(self.lock):expected_identity['installation_root']=str(root.resolve())
         if identity!=expected_identity:
@@ -583,6 +587,9 @@ class Verification:
         self.command([executable,'-X','utf8','-I','-c',code,json.dumps([r['name'] for r in config['wheels']]),config['python_version']])
         self.cli(root,target,config)
         if mf.dukascopy_record(self.lock):self.dukascopy_common(executable,config,root)
+        if (self.lock['build'].get('data_manager_qualification_source')=='component'
+                and 'mt5-data-manager' not in config['entry_points']):
+            raise ValueError('Missing required installed Data Manager entry point')
         if 'mt5-data-manager' in config['entry_points']:
             if self.windows:self.data_manager_launcher(root,target,cache)
             self.data_manager_gui(executable,config,root)
@@ -609,7 +616,7 @@ class Verification:
         foreign=self.user/'foreign CLI environment'
         (foreign/'bin').mkdir(parents=True,exist_ok=True)
         env={**self.env,'VIRTUAL_ENV':str(foreign),'CONDA_PREFIX':str(foreign),
-             'MT5_ROOT':str(foreign),'MT5_STORE':str(foreign/'MarketData'),
+             **mf.workspace.environment(self.lock,foreign),
              'MT5_PROJECTS':str(foreign),'MT5SIM_FILES_ROOT':str(foreign),
              'MARKETFORGE_INSTALL_ROOT':str(foreign),'PYTHONPATH':str(foreign),
              'NODE_OPTIONS':'--marketforge-invalid-option','NPM_CONFIG_REGISTRY':'http://127.0.0.1:1',
@@ -643,7 +650,7 @@ class Verification:
                 other=Path(directory);other_env={**env,'MARKETFORGE_HOME':str(other)}
                 self.command([launcher,'--version'],env=other_env,cwd=caller,timeout=60,
                              expect_error='Python tools are not configured')
-                pointer=other/'Config/installations'/(config['version']+'-'+config['lock_digest'][:16])/'python-env.txt'
+                pointer=mf.workspace.environment_pointer(config,other)
                 pointer.parent.mkdir(parents=True,exist_ok=True)
                 pointer.write_text(str(target)+'\n',encoding='utf-8')
                 self.command([launcher,'--version'],env=other_env,cwd=caller,timeout=60,
@@ -671,7 +678,7 @@ class Verification:
         args=cmd_command(os.environ['ComSpec'],launcher,'-Check') if self.windows else [launcher,'--check']
         terminal=json.loads(self.command(args,env=env,timeout=120))
         mf.verify_terminal_report(terminal,platform,installation=root,user=cache,target=target,
-                                  entry_points=config['entry_points'],private_runtime=private)
+                                  entry_points=config['entry_points'],private_runtime=private,lock=self.lock)
         for path in terminal['path_entries']:
             if Path(path).resolve().is_relative_to(foreign.resolve()):
                 raise ValueError('Terminal retained a foreign environment PATH')
@@ -680,7 +687,7 @@ class Verification:
             args=cmd_command(os.environ['ComSpec'],root/'bin/marketforge-developer-terminal.cmd','-Check')
             developer=json.loads(self.command(args,env=env,timeout=180).splitlines()[-1])
             mf.verify_terminal_report(developer,platform,installation=root,user=cache,target=target,
-                                      entry_points=config['entry_points'],private_runtime=private,developer=True)
+                                      entry_points=config['entry_points'],private_runtime=private,developer=True,lock=self.lock)
             for path in developer['path_entries']:
                 if Path(path).resolve().is_relative_to(foreign.resolve()):
                     raise ValueError('Developer Terminal retained a foreign environment PATH')
@@ -780,7 +787,7 @@ class Verification:
         """Use registration, never MARKETFORGE_HOME, for the installed diagnostic."""
         env={k:v for k,v in self.env.items() if k.upper()!='MARKETFORGE_HOME'}
         config=mf.read(root/'python/distribution.json')
-        pointer=cache/'Config/installations'/(config['version']+'-'+config['lock_digest'][:16])/'python-env.txt'
+        pointer=mf.workspace.environment_pointer(config,cache)
         launcher=root/'bin/marketforge-python-doctor.cmd'
         before=pointer.read_bytes() if pointer.is_file() else None
         report=json.loads(self.command(cmd_command(os.environ['ComSpec'],launcher,'-Python '+subprocess.list2cmdline([sys.executable])),
@@ -803,7 +810,7 @@ class Verification:
                                      '-Check -Python '+subprocess.list2cmdline([sys.executable])),
                          env=env,timeout=60,expect_error='Python tools are not configured')
             if 'mt5-data-manager' in config['entry_points']:
-                directory=cache/'Logs/DataManager'
+                directory=mf.workspace.data_manager_logs(self.lock,cache)
                 before_logs=set(directory.glob('launcher-*.log'))
                 result=subprocess.run([root/'bin/marketforge-data-manager-gui.exe','--check'],
                                       env=env,cwd=self.output,timeout=60)
@@ -817,7 +824,7 @@ class Verification:
 
     def data_manager_launcher(self,root,target,cache):
         """Exercise the actual shortcut executable with no console or system Python."""
-        directory=cache/'Logs/DataManager'
+        directory=mf.workspace.data_manager_logs(self.lock,cache)
         before=set(directory.glob('launcher-*.log'))
         try:
             foreign=self.user/'foreign GUI environment'
@@ -833,7 +840,7 @@ class Verification:
         rows=[line[len(prefix):] for line in logs[0].read_text(encoding='utf-8').splitlines() if line.startswith(prefix)]
         if len(rows)!=1:raise ValueError('Missing Data Manager launcher probe')
         report=json.loads(rows[0])
-        for name,path in [('prefix',target),('root',cache),('store',cache/'MarketData'),
+        for name,path in [('prefix',target),('root',cache),('store',mf.workspace.path(self.lock,cache,'market_store')),
                           ('cwd',cache),('executable',target/'Scripts/pythonw.exe')]:
             if Path(report[name]).resolve()!=path.resolve():raise ValueError('Wrong Data Manager launcher '+name)
         if (report['console'] is not False or report['entry']!='mt5-data-manager'
@@ -842,22 +849,56 @@ class Verification:
             raise ValueError('Data Manager launcher did not use the windowed entry point')
 
     def data_manager_gui(self,executable,config,root):
-        # Use the installed Python venv and actual platform plugin. The test
-        # script owns its temporary root and INI; no installed user data is used.
-        env={**self.env,'QT_QPA_PLATFORM':'windows' if self.windows else 'xcb'}
+        # The installed wheel's component test creates and validates the data.
+        # The Suite owns the disposable workspace, platform and consumer replay.
+        env={key:value for key,value in self.env.items() if key.upper() not in
+             ('GH_TOKEN','GITHUB_TOKEN','MARKETFORGE_INSTALL_ROOT')}
+        env['QT_QPA_PLATFORM']='windows' if self.windows else 'xcb'
         suffix='.exe' if self.windows else ''
-        expert_dir=self.managed_user/'Experts' if self.windows else root/'bin/eas'
+        expert_dir=mf.workspace.path(self.lock,self.managed_user,'experts') if self.windows else root/'bin/eas'
         ea=expert_dir/('demo_ea.dll' if self.windows else 'demo_ea.so')
-        args=[executable,'-X','utf8','-I',ROOT/'tools/check_data_manager.py','--version',config['python_version'],
-              '--simulator',root/'bin'/('mt5sim-cpp'+suffix),'--ea',ea]
+        simulator=root/'bin'/('mt5sim-cpp'+suffix)
+        source=self.data_manager_test
+        if not source.is_file():
+            raise ValueError('Missing pinned Data Manager qualification source')
+        args=[executable,'-X','utf8','-I',source,'--version',config['python_version']]
         if not self.windows:args=['xvfb-run','-a',*args]
-        output=self.command(args,env=env,timeout=300)
-        prefix='[DATA_MANAGER_GUI] '
-        rows=[line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
-        if len(rows)!=1:raise ValueError('Missing unique Data Manager GUI report')
-        report=json.loads(rows[0])
-        mf.verify_data_manager_gui(report,'windows' if self.windows else 'linux')
-        self.evidence['data_manager_gui']=report
+
+        def report_from(output,prefix):
+            rows=[line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+            if len(rows)!=1:raise ValueError('Missing unique Data Manager GUI report')
+            report=json.loads(rows[0])
+            if not isinstance(report,dict):raise ValueError('Invalid Data Manager GUI report')
+            return report
+
+        platform='windows' if self.windows else 'linux'
+        if self.lock['build'].get('data_manager_qualification_source')=='component':
+            with tempfile.TemporaryDirectory(prefix='MarketForge data ü ') as name:
+                workspace=Path(name).resolve()
+                component=report_from(self.command([*args,'--root',workspace],env=env,timeout=300),
+                                      '[DATA_MANAGER_COMPONENT_TEST] ')
+                if component.get('common_version')!=config['python_version']:
+                    raise ValueError('Wrong installed Data Manager component version')
+                scenario=component.get('scenario')
+                store=validate_handoff(workspace,scenario)
+                expected={key:scenario[key] for key in ('ticks','bars')}
+                # Use the same data produced by the installed Python GUI; no
+                # alternate fixture or regeneration is permitted here.
+                native=data_manager_replay(simulator,ea,workspace,store,scenario,command=self.command,env=env,lock=self.lock)
+                report={'gui':component.get('gui'),'component_test':{
+                    'source':mf.data_manager_component_test_identity(self.lock),
+                    'common_version':component['common_version'],'passed':True},
+                    'integration':{'expected':expected,'replay':native}}
+        else:
+            # Preserve the frozen historical recipe and evidence contract.
+            report=report_from(self.command([*args,'--simulator',simulator,'--ea',ea],env=env,timeout=300),
+                               '[DATA_MANAGER_GUI] ')
+        mf.verify_data_manager_gui(report,platform,self.lock)
+        if self.lock['build'].get('data_manager_qualification_source')=='component':
+            phase='upgrade' if 'upgrade' in self.evidence.get('payloads',{}) else 'fresh'
+            self.evidence.setdefault('data_manager_gui_phases',{})[phase]=report
+        else:
+            self.evidence['data_manager_gui']=report
         self.checked['data_manager_gui']=True
 
     def uninstall(self,version):
@@ -934,14 +975,13 @@ class Verification:
 
     def preserve_legacy(self,root,version):
         config=mf.read(root/'python/distribution.json')
-        key=version+'-'+config['lock_digest'][:16]
         managed=config.get('runtime_layout')==mf.MANAGED_LAYOUT
         cache=self.managed_user if managed else self.legacy_user
-        pointer=(cache/'Config' if managed else cache)/'installations'/key/'python-env.txt'
+        pointer=mf.workspace.environment_pointer(config,cache)
         target=Path(pointer.read_text(encoding='utf-8').strip())
-        if not target.resolve().is_relative_to((cache/('.venv' if managed else 'venvs')/key).resolve()):
+        if not target.resolve().is_relative_to(mf.workspace.venv_directory(config,cache).resolve()):
             raise ValueError('Previous venv outside expected installation')
-        marker=target/'marketforge-environment.json'
+        marker=mf.workspace.environment_marker(target)
         identity=mf.read(marker)
         if identity.get('version')!=version or identity.get('lock_digest')!=config['lock_digest']:
             raise ValueError('Wrong previous Python environment identity')
@@ -1002,25 +1042,25 @@ class Verification:
             # Direct native invocation must honor registration, not the inherited
             # development MT5_ROOT or a launcher-provided MARKETFORGE_HOME.
             paths=self.command([root/'bin/mt5sim-cpp.exe','--marketforge-paths'])
-            mf.verify_managed_paths(root,custom,paths)
+            mf.verify_managed_paths(root,custom,paths,lock=self.lock)
             self.evidence['custom_data_root_gui']=self.windows_simulator_probe(root)
             if mf.dukascopy_record(self.lock):self.windows_python_doctor(root,custom,'custom_data_root')
             self.uninstall(version)
-            if not (custom/'Experts').is_dir():raise ValueError('Custom data removed during uninstall')
+            if not (mf.workspace.path(self.lock,custom,'experts')).is_dir():raise ValueError('Custom data removed during uninstall')
             self.checked['custom_data_root']=True
             # Fresh independent roots: retained examples must not mask exclusions.
             for label,flags,selected in (
                 ('none',('/NOEXAMPLES',),()),
-                ('experts',('/NOINDICATORS','/NOINFERENCES'),('Experts',)),
-                ('indicators',('/NOEXPERTS','/NOINFERENCES'),('Indicators',)),
-                ('inferences',('/NOEXPERTS','/NOINDICATORS'),('Inferences',)),
+                ('experts',('/NOINDICATORS','/NOINFERENCES'),(mf.workspace.name(self.lock,'experts'),)),
+                ('indicators',('/NOEXPERTS','/NOINFERENCES'),(mf.workspace.name(self.lock,'indicators'),)),
+                ('inferences',('/NOEXPERTS','/NOINDICATORS'),(mf.workspace.name(self.lock,'inferences'),)),
             ):
                 data=self.user/('Examples selection '+label)
                 root=self.install(file,version,native_only=True,extra=('/DATAROOT='+str(data),*flags))
                 self.windows_distribution(root,data,selected)
                 mf.verify_installed_payload(root)
                 markers={}
-                for name in ('Experts','Indicators','Inferences'):
+                for name in (mf.workspace.name(self.lock,key) for key in ('experts','indicators','inferences')):
                     for filename in ('user-module.cpp','user-module.dll'):
                         path=data/name/filename
                         path.write_bytes(b'user-owned module\n')
@@ -1089,6 +1129,7 @@ def main():
         raise ValueError('--execute is restricted to disposable GitHub-hosted runners')
     if f'{sys.version_info.major}.{sys.version_info.minor}'!=lock['build']['tool_python']:
         raise ValueError('Use the manifest build.tool_python for installation verification')
+    mf.workspace.layout(lock, required=True)
     output=args.output.resolve()
     if output.exists():raise ValueError('Use a NEW verification output directory')
     output.mkdir(parents=True);verification=Verification(lock,args.installers.resolve(),output);success=False

@@ -11,7 +11,7 @@ from artifact_store import ReleaseArtifactStore
 from cell_provenance import record_build, python_environment
 from cell_resume import reusable_cell
 
-PATTERNS = ('*.json', '*.txt', '*.log', 'dist/**/*.whl',
+PATTERNS = ('*.json', '*.txt', '*.log', '*.xml', 'dist/**/*.whl',
             'dist/**/*.tar.gz', 'wheelhouse/*.whl')
 
 

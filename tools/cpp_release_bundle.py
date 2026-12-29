@@ -11,11 +11,12 @@ from artifact_archive import pack
 from artifact_store import ReleaseArtifactStore
 from cell_provenance import record_build, native_environment
 from cell_resume import reusable_cell
+from replay_fixture_transport import ARCHIVE_NAME, NATIVE_REPORTS, require_archive
 
 
 def put_cpp(store, name, root, *, lock_path=None):
     root = Path(root)
-    reports = root / 'cpp-validation/reports'
+    reports = root / NATIVE_REPORTS
     packages = root / 'cpp-validation/packages'
     if json.loads((reports / 'summary.json').read_text(encoding='utf-8')).get('success') is not True:
         raise ValueError('Native build did not succeed')
@@ -24,6 +25,7 @@ def put_cpp(store, name, root, *, lock_path=None):
     archives = sorted(packages.glob('*.zip'))
     if not archives:
         raise ValueError('Missing native packages')
+    require_archive(reports / ARCHIVE_NAME)
     files = sorted(p for p in reports.rglob('*') if p.is_file()) + archives
     files += sorted(p for p in root.glob('cpp-deps/vcpkg/buildtrees/**/*.log') if p.is_file())
     with tempfile.TemporaryDirectory() as tmp:

@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import platform
 import re
+import runpy
+from types import SimpleNamespace
 import shutil
 import site
 import stat
@@ -21,6 +23,8 @@ import traceback
 import venv
 import zipfile
 
+
+workspace = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("workspace_layout.py"))))
 
 def read(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
@@ -39,6 +43,11 @@ def configuration(root):
     lock=read(root/'suite.lock.json')
     if config['version']!=lock['version'] or config['lock_digest']!=digest(lock) or config.get('runtime_layout')!=lock.get('runtime_layout'):
         raise ValueError('Installed Python configuration does not match Suite baseline')
+    workspace.layout(lock, required=True)
+    if config.get('workspace_layout') != lock.get('workspace_layout'):
+        raise ValueError('Installed workspace configuration does not match Suite baseline')
+    if ('workspace_layout' in lock or 'python_environment' in config) and config.get('python_environment') != workspace.python_environment_projection(lock):
+        raise ValueError('Installed Python paths do not match Suite baseline')
     expected_duka=lock.get('build',{}).get('dukascopy_node') if config.get('runtime_layout')=='marketforge-v1' else None
     if config.get('dukascopy_node')!=expected_duka:
         raise ValueError('Installed Dukascopy configuration does not match Suite baseline')
@@ -70,13 +79,9 @@ def registered_data_root(config):
         return None
 
 
-OUTPUT_DIRECTORIES = {
-    'Logs': ('Installer', 'Simulator', 'DataManager', 'Download', 'Conversion',
-             'Pipeline', 'Research', 'Orchestrator', 'Inference'),
-    'Reports': ('Backtests', 'MarketData', 'Research', 'Training', 'Orchestrations'),
-    'Output': ('Backtests', 'Datasets', 'Features', 'Predictions', 'Signals'),
-}
-
+# Compatibility view for legacy tooling; provisioning uses semantic keys.
+OUTPUT_DIRECTORIES = {workspace.name(None, key): children
+                      for key, children in workspace.OUTPUT_DIRECTORIES.items()}
 
 def cache_root(config=None):
     if managed(config):
@@ -101,30 +106,21 @@ def cache_root(config=None):
 def initialize_user(config):
     root=cache_root(config)
     if managed(config):
-        for name in ('Experts','Indicators','Libraries','MarketData','Models','Files','Output',
-                     'Reports','Logs','History','Config','Runtime','Dukascopy','HistData',
-                     'Inferences','Orchestrations','Benchmark'):
-            (root/name).mkdir(parents=True,exist_ok=True)
-        for category, names in OUTPUT_DIRECTORIES.items():
-            for name in names:
-                (root/category/name).mkdir(parents=True,exist_ok=True)
-        for family in ('lightgbm','xgboost','catboost','pytorch'):
-            (root/'Libraries/Inference'/family).mkdir(parents=True,exist_ok=True)
+        for directory in workspace.provisioned_paths(config, root):
+            directory.mkdir(parents=True, exist_ok=True)
     return root
 
 
 def key(config):
-    return config['version']+'-'+config['lock_digest'][:16]
+    return workspace.installation_key(config)
 
 
 def venv_root(config):
-    return cache_root(config)/('.venv' if managed(config) else 'venvs')/key(config)
+    return workspace.venv_directory(config,cache_root(config))
 
 
 def pointer(config):
-    root=cache_root(config)
-    if managed(config):root=root/'Config'
-    return root/'installations'/key(config)/'python-env.txt'
+    return workspace.environment_pointer(config,cache_root(config))
 
 
 def clean_environment(config=None):
@@ -132,10 +128,7 @@ def clean_environment(config=None):
     env['PYTHONUTF8']='1'
     if managed(config):
         root=cache_root(config)
-        env.update(MARKETFORGE_HOME=str(root),MT5_ROOT=str(root),MT5_STORE=str(root/'MarketData'),
-                   MT5_MODELS_ROOT=str(root/'Models'), MT5_ORCHESTRATIONS_ROOT=str(root/'Orchestrations'),
-                   MT5_LOGS_ROOT=str(root/'Logs'), MT5_REPORTS_ROOT=str(root/'Reports'),
-                   MT5_OUTPUT_ROOT=str(root/'Output'), MT5_BENCHMARK_ROOT=str(root/'Benchmark'))
+        env.update(workspace.environment(config, root), MARKETFORGE_HOME=str(root))
         env.pop('MT5_PROJECTS',None)
     return env
 
@@ -185,7 +178,7 @@ def setup(root,config,profile):
     target=parent/(minor+'-'+profile)
     identity={'version':config['version'],'lock_digest':config['lock_digest'],'python':minor,'profile':profile}
     if managed(config) and config.get('dukascopy_node'):identity['installation_root']=str(root.resolve())
-    marker=target/'marketforge-environment.json';lockfile=parent/(minor+'-'+profile+'.creating')
+    marker=workspace.environment_marker(target);lockfile=parent/(minor+'-'+profile+'.creating')
     python=target/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
     ptr=pointer(config)
     if marker.is_file() and read(marker)==identity and python.is_file():
@@ -195,7 +188,7 @@ def setup(root,config,profile):
     try: fd=os.open(lockfile,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
     except FileExistsError:raise ValueError(f'Another setup is running, or left a stale setup lock: {lockfile}')
     os.close(fd)
-    log_parent=user/'Logs/Python'/key(config) if managed(config) else parent
+    log_parent=workspace.python_logs(config,user) if managed(config) else parent
     log_parent.mkdir(parents=True,exist_ok=True)
     log=log_parent/(minor+'-'+profile+'-setup.log')
     temporary=parent/(minor+'-'+profile+'-downloads')
@@ -268,8 +261,8 @@ def selected_environment(config,root=None):
             or not target.resolve().is_relative_to(venv_root(config).resolve())):
         raise ValueError('Environment pointer escaped its installation')
     reject_windows_reparse(target,cache_root(config))
-    reject_windows_reparse(target/'marketforge-environment.json',target)
-    state=read(target/'marketforge-environment.json')
+    reject_windows_reparse(workspace.environment_marker(target),target)
+    state=read(workspace.environment_marker(target))
     if not isinstance(state,dict):raise ValueError('Invalid Python environment identity')
     if state.get('lock_digest')!=config['lock_digest'] or state.get('version')!=config['version']:
         raise ValueError('Environment belongs to another Suite baseline')
@@ -399,7 +392,7 @@ def gui(root, log_path, check=False):
                 if not callable(main):raise ValueError('Data Manager entry point is not callable')
             if check:
                 print('[DATA_MANAGER_LAUNCHER] '+json.dumps({'prefix':str(target),'root':str(user),
-                      'store':os.environ.get('MT5_STORE'),'executable':sys.executable,'console':False,
+                      'store':os.environ.get(workspace.environment_name(config,'market_store')),'executable':sys.executable,'console':False,
                       'entry':entry,'cwd':os.getcwd(),'installation':str(root),
                       'lock_digest':config['lock_digest'],'isolated':bool(sys.flags.isolated and not site.ENABLE_USER_SITE)}),flush=True)
                 return 0
@@ -413,9 +406,7 @@ def terminal_environment(root,config,target,user):
     """Build a child-only environment. Keep general system tools on PATH."""
     inherited=os.environ
     env=launch_environment(root,config)
-    managed_paths={name:value for name,value in env.items()
-                   if name in ('MT5_ROOT','MT5_STORE','MT5_MODELS_ROOT','MT5_ORCHESTRATIONS_ROOT',
-                               'MT5_LOGS_ROOT','MT5_REPORTS_ROOT','MT5_OUTPUT_ROOT','MT5_BENCHMARK_ROOT')}
+    managed_paths=workspace.environment(config,user)
     blocked=('PYTHON','PIP_','NODE_','NPM_','MT5_','MT5SIM_','QT_','CONDA_','VIRTUAL_ENV','BASH_FUNC_',
              'VSCMD_','__VSCMD_','CMAKE_','VCPKG_','MF_DEVELOPER_','MF_MSVC_','MF_SELECTED_')
     exact={'LD_LIBRARY_PATH','LD_PRELOAD','LD_AUDIT','QTDIR','BASH_ENV','ENV','SHELLOPTS','BASHOPTS',
@@ -438,7 +429,7 @@ def terminal_environment(root,config,target,user):
     # blacklist of user tools. Never treat a filesystem root as a prefix.
     old_roots=[]
     for key,value in inherited.items():
-        if (key.upper() in ('VIRTUAL_ENV','CONDA_PREFIX','MT5_ROOT','MT5_PROJECTS',
+        if (key.upper() in ('VIRTUAL_ENV','CONDA_PREFIX',workspace.root_environment(config),'MT5_PROJECTS',
                             'MARKETFORGE_INSTALL_ROOT','MARKETFORGE_SDK_ROOT')
                 or key.upper().startswith('CONDA_PREFIX_')):
             if value and os.path.isabs(value):

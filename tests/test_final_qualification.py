@@ -26,6 +26,7 @@ class FinalQualificationTests(unittest.TestCase):
     def lock(self):
         manifest=mf.read(ROOT/'suite.json')
         manifest['version']='v1.1.0-rc1';manifest['verification']={'upgrade_from':'v1.0.0'}
+        manifest['build'].pop('data_manager_qualification_source',None) # historical evidence fixture
         return mf.freeze(manifest,'a'*40,lambda repo,ref:'b'*40)
 
     def test_exact_installer_and_all_phase_evidence_required(self):

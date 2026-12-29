@@ -5,14 +5,19 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import runpy
+from types import SimpleNamespace
 import tempfile
 
 
 def probe():
+    root=Path(__file__).resolve().parent
+    config=json.loads((root/"distribution.json").read_text(encoding="utf-8")) if (root/"distribution.json").is_file() else {}
+    workspace=SimpleNamespace(**runpy.run_path(str(root/"workspace_layout.py")))
     ready = os.environ.get('MF_MSVC_READY') == '1'
     result = dict(prefix=sys.prefix, virtual_env=os.environ.get('VIRTUAL_ENV'),
-                  cwd=os.getcwd(), root=os.environ.get('MT5_ROOT'),
-                  store=os.environ.get('MT5_STORE'), models=os.environ.get('MT5_MODELS_ROOT'),
+                  cwd=os.getcwd(), root=os.environ.get(workspace.root_environment(config)),
+                  store=os.environ.get(workspace.environment_name(config,'market_store')), models=os.environ.get(workspace.environment_name(config,'models')),
                   sdk=os.environ.get('MARKETFORGE_SDK_ROOT'), isolated=sys.prefix != sys.base_prefix,
                   msvc_ready=ready, compiler_probe=False)
     if ready:

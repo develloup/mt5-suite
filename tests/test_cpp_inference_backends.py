@@ -213,7 +213,7 @@ class BackendTests(unittest.TestCase):
             for path in components:
                 path.parent.mkdir(parents=True,exist_ok=True)
                 path.touch()
-            def metadata(path, _):
+            def metadata(path, _, *, timeout=30):
                 return dict(component=components[path], commit="b"*40,
                             version=value["version"], lock_digest=mf.digest(value))
             def execute(args, **kwargs):

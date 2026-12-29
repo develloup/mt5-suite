@@ -215,6 +215,8 @@ def verify_rc_configuration(current,original,candidate):
         entry['commit'] = commit
         entry.pop('ref', None)
     mf.project_component_runtime(expected, required=True)
+    if original['build'].get('workspace_source') == 'component' and 'workspace_layout' in candidate:
+        expected['workspace_layout'] = copy.deepcopy(candidate['workspace_layout'])
     difference=first_difference({k:v for k,v in expected.items() if k not in {'python_dependencies','native_backend_provenance','dukascopy_lock'}},
                                 {k:v for k,v in candidate.items() if k not in {'python_dependencies','native_backend_provenance','dukascopy_lock'}},'RC lock')
     if difference:raise ValueError('RC lock differs from its original manifest: '+difference)

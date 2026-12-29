@@ -327,7 +327,7 @@ jobs:
         if: steps.resume.outputs.reused != 'true'
         env:
           GH_TOKEN: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-        run: python -I tools/fetch_dukascopy_qualification.py
+        run: python -I tools/fetch_qualification_sources.py
       - name: Install, run, reinstall and uninstall the delivered package
         if: steps.resume.outputs.reused != 'true'
         env:

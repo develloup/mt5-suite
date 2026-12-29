@@ -1,12 +1,11 @@
-from contextlib import closing, redirect_stdout
+from component_metadata_fixture import workspace_loader
+from contextlib import redirect_stdout
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
-import struct
 import subprocess
 import sys
 import tempfile
@@ -22,7 +21,6 @@ def load(name):
     return module
 
 driver = load("build_cpp_suite")
-fixture = load("cpp_integration_fixture")
 
 
 class CppWorkflowTests(unittest.TestCase):
@@ -95,7 +93,7 @@ class CppWorkflowTests(unittest.TestCase):
 
             (root / "cpp").mkdir()
             shutil.copy2(ROOT / "cpp/vcpkg.json", root / "cpp/vcpkg.json")
-            driver.mf.write(root / ".marketforge/lock.json", driver.mf.freeze(driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40))
+            driver.mf.write(root / ".marketforge/lock.json", driver.mf.freeze(driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40, workspace_loader=workspace_loader(driver.mf)))
             with patch.object(driver, "ROOT", root), patch.object(driver, "config", return_value=value), \
                     patch.object(driver.shutil, "which", side_effect=lambda name: str(root / name)), \
                     patch.object(driver.subprocess, "run", side_effect=execute):
@@ -110,7 +108,7 @@ class CppWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             driver.mf.write(root / ".marketforge/lock.json", driver.mf.freeze(
-                driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40))
+                driver.mf.read(ROOT / "suite.json"), "a"*40, lambda *_: "b"*40, workspace_loader=workspace_loader(driver.mf)))
             with patch.object(driver, "ROOT", root), patch.object(driver, "config", return_value=driver.config()), \
                     patch.object(driver.shutil, "which", side_effect=["/mock/cc", None]), \
                     patch.object(driver.subprocess, "run") as run, \
@@ -241,35 +239,6 @@ class CppWorkflowTests(unittest.TestCase):
             self.assertEqual(len(rows["lightgbm_ref"]), 40)
             self.assertEqual(rows["indicator_repository"], "develloup/mt5-indicator-cpp")
 
-    def test_fixture_contains_ticks_and_required_m1_partitions(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            store = fixture.generate(Path(tmp))
-            with closing(sqlite3.connect(store / "catalog.sqlite")) as db:
-                self.assertEqual(db.execute("PRAGMA application_id").fetchone()[0], 0x4D543532)
-                self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
-                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
-                rows = db.execute("SELECT s.dataset,s.day,c.path,c.offset,c.size,s.count FROM partition_slices s JOIN chunks c ON c.id=s.chunk_id").fetchall()
-            datasets = {tuple(json.loads(row[0])) for row in rows}
-            self.assertEqual(datasets, {("dukascopy", "EURUSD", "ticks", "base"),
-                                        ("dukascopy", "EURUSD", "candles", "M1")})
-            totals = {}
-            for dataset, day, filename, offset, size, expected_count in rows:
-                data = (store / filename).read_bytes()
-                magic, version, year, chunks, file_size = struct.unpack_from("<8sIIQQ", data)
-                self.assertEqual((magic, version, year, file_size), (b"MT5CPK01", 1, 2026, len(data)))
-                chunk = data[offset:offset+size]
-                magic, kind, layout, codec, count, encoded, stored, first, last, digest = struct.unpack_from("<8sIIIIQQqq32s", chunk)
-                self.assertEqual((magic, layout, codec, count), (b"MT5CHK01", 0, 0, expected_count))
-                self.assertEqual(kind, 1 if json.loads(dataset)[2] == "ticks" else 2)
-                self.assertEqual(encoded, count * (72 if kind == 1 else 184))
-                self.assertEqual(stored, len(chunk) - 88)
-                self.assertEqual(encoded, stored)
-                self.assertEqual(first // 86_400_000, day)
-                self.assertEqual(last // 86_400_000, day)
-                import hashlib
-                self.assertEqual(hashlib.sha256(chunk[88:]).digest(), digest)
-                totals[dataset] = totals.get(dataset, 0) + count
-            self.assertEqual(sorted(totals.values()), [6000, 6000])
 
 
 if __name__ == "__main__":

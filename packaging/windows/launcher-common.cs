@@ -99,19 +99,35 @@ internal static class LauncherCommon
             throw new InvalidDataException("Invalid MarketForge installation identity.");
     }
 
+    internal static string PythonEnvironmentPath(Dictionary<string, object> config, string key, string legacy)
+    {
+        object projection;
+        if (!config.TryGetValue("python_environment", out projection))
+        {
+            if (config.ContainsKey("workspace_layout"))
+                throw new InvalidDataException("Missing Suite Python path projection.");
+            return legacy;
+        }
+        string relative = Required((Dictionary<string, object>)projection, key);
+        foreach (string part in relative.Split('/'))
+            if (!Regex.IsMatch(part, @"^(?:[A-Za-z0-9][A-Za-z0-9._-]*|\.venv)$") || part.EndsWith("."))
+                throw new InvalidDataException("Invalid Suite Python path: " + key);
+        return relative.Replace('/', Path.DirectorySeparatorChar);
+    }
+
     internal static string Interpreter(string root, string user, Dictionary<string, object> config, bool managed, bool windowed)
     {
         string version = Required(config, "version"), digest = Required(config, "lock_digest");
         string key = version + "-" + digest.Substring(0, 16);
-        string pointer = Path.Combine(managed ? Path.Combine(user, "Config") : user,
-                                      "installations", key, "python-env.txt");
+        string pointer = Path.Combine(user, PythonEnvironmentPath(config, "pointer",
+            Path.Combine(managed ? "Config" : "", "installations", key, "python-env.txt")));
         if (!File.Exists(pointer)) throw new InvalidOperationException("Python tools are not configured. Run marketforge-python-setup first.");
         RejectReparseBelow(pointer, user);
         string target = AbsolutePath(File.ReadAllText(pointer, Utf8).Trim());
-        string parent = Path.GetFullPath(Path.Combine(user, managed ? ".venv" : "venvs", key));
+        string parent = Path.GetFullPath(Path.Combine(user, PythonEnvironmentPath(config, "venv_directory", Path.Combine(managed ? ".venv" : "venvs", key))));
         if (!Contained(target, parent)) throw new InvalidDataException("Environment pointer escaped its installation.");
         RejectReparseBelow(target, user);
-        string marker = Path.Combine(target, "marketforge-environment.json");
+        string marker = Path.Combine(target, PythonEnvironmentPath(config, "marker", "marketforge-environment.json"));
         RejectReparseBelow(marker, target);
         var state = ReadJson(marker);
         if (Required(state, "version") != version || Required(state, "lock_digest") != digest)

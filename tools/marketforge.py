@@ -13,6 +13,8 @@ import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
+import runpy
+from types import SimpleNamespace
 import shutil
 import subprocess
 import sys
@@ -20,6 +22,9 @@ import tomllib
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
+# The same stdlib adapter is shipped with the installed Python bootstrap.
+workspace = SimpleNamespace(**runpy.run_path(str(ROOT/'packaging/python/workspace_layout.py')))
+component_tests = SimpleNamespace(**runpy.run_path(str(ROOT/'tools/component_test_evidence.py')))
 PYTHON_COMPONENTS = {
     'common_py': 'mt5-trading-common',
     'models_py': 'mt5-trading-models',
@@ -33,6 +38,7 @@ COMPONENTS = LEGACY_COMPONENTS | {'indicator_cpp'}
 SHA = re.compile(r'[0-9a-f]{40}')
 REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 VERSION = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc([1-9][0-9]*))?')
+DATA_MANAGER_COMPONENT_TEST = 'tests/test_data_manager_gui_sync_contract.py'
 DUKASCOPY_COMPONENT_TEST = 'tests/test_dukascopy_private_runtime_integration.py'
 DUKASCOPY_COMPONENT_POLICIES = ('component', 'component-v2')
 EXACT_NPM_VERSION = re.compile(r'[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)')
@@ -182,8 +188,8 @@ def versions(text):
 
 MANAGED_LAYOUT = "marketforge-v1"
 RUNTIME_MARKER = "marketforge-runtime-v1"
-USER_DIRECTORIES = ("Experts", "Indicators", "Libraries", "MarketData", "Models", "Files",
-                    "Output", "Reports", "Logs", "History", "Config", "Runtime")
+# Historical compatibility alias for old test/recipe callers.
+USER_DIRECTORIES = workspace.directories(None)
 
 
 def managed_layout(lock):
@@ -196,13 +202,13 @@ def linux_payload_root(lock):
     return Path("/usr/lib/marketforge" if managed_layout(lock) else "/opt/marketforge")
 
 
-def verify_managed_paths(root, user, output, family="lightgbm"):
+def verify_managed_paths(root, user, output, family="lightgbm", *, lock=None):
     paths = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
-    wanted = {"root": user, "config": user/"Config", "experts": user/"Experts",
-              "indicators":user/"Indicators", "libraries":user/"Libraries",
-              "market_data":user/"MarketData", "output":user/"Output", "logs":user/"Logs",
+    wanted = {"root": user, **{key: workspace.path(lock, user, key) for key in
+              ("config", "experts", "indicators", "libraries", "output", "logs")},
+              "market_data":workspace.path(lock, user, "market_store"),
               "bundled_experts":root/"bin/eas", "bundled_indicators":root/"bin/indicators",
-              "bundled_inference":root/"Libraries/Inference"/family}
+              "bundled_inference":workspace.inference(lock, root, family)}
     if paths.get("inference_backend") != family:
         raise ValueError("Incorrect managed inference selection")
     for key, path in wanted.items():
@@ -211,11 +217,11 @@ def verify_managed_paths(root, user, output, family="lightgbm"):
         # Bundled module paths are legacy lookup locations, not required directories.
         if key not in ("bundled_experts", "bundled_indicators") and not path.is_dir():
             raise ValueError("Missing runtime directory: " + str(path))
-    for directory in USER_DIRECTORIES:
+    for directory in workspace.directories(lock):
         if not (user/directory).is_dir():
             raise ValueError("Missing managed user directory: " + directory)
     for backend in INFERENCE_FAMILIES:
-        if not (user/"Libraries/Inference"/backend).is_dir():
+        if not (workspace.inference(lock, user, backend)).is_dir():
             raise ValueError("Missing user inference directory: " + backend)
     return paths
 
@@ -232,7 +238,7 @@ def inference_paths(root, lock, windows):
     name = "mt5_inference.dll" if windows else "libmt5_inference.so"
     if "inference_backends" not in lock:
         return {"lightgbm": root / ("bin" if windows else "lib") / name}
-    return {family: root / "Libraries/Inference" / family / name
+    return {family: workspace.inference(lock, root, family) / name
             for family in INFERENCE_FAMILIES}
 
 
@@ -395,7 +401,38 @@ def verify_installed_payload(root, windows=None):
     return file_sha256(manifest)
 
 
-def verify_data_manager_gui(report, platform):
+def data_manager_component_test_identity(lock):
+    entry=lock['components']['common_py']
+    return {'repository':entry['repository'],'commit':entry['commit'],'path':DATA_MANAGER_COMPONENT_TEST}
+
+
+def verify_data_manager_gui(report, platform, lock=None):
+    if lock is not None and lock['build'].get('data_manager_qualification_source') == 'component':
+        if not isinstance(report,dict) or set(report) != {'gui','component_test','integration'}:
+            raise ValueError('Incomplete installed Data Manager component evidence')
+        receipt=report['component_test']
+        if (not isinstance(receipt,dict) or receipt != {'source':data_manager_component_test_identity(lock),
+                'common_version':versions(lock['version'])['python'],'passed':True}
+                or receipt.get('passed') is not True):
+            raise ValueError('Incomplete installed Data Manager component evidence')
+        gui=report['gui']
+        expected='windows' if platform=='windows' else 'xcb'
+        if (not isinstance(gui,dict) or gui.get('platform')!=expected or gui.get('window')!='shown'
+                or gui.get('icon') is not True or not isinstance(gui.get('style'),str) or not gui['style']):
+            raise ValueError('Incomplete installed Data Manager GUI qualification: '+platform)
+        if platform=='windows' and gui['style'].lower() not in ('windows11','windowsvista','windows'):
+            raise ValueError('Missing Data Manager Windows style')
+        integration=report['integration']
+        if not isinstance(integration,dict) or set(integration)!={'expected','replay'}:
+            raise ValueError('Incomplete Python/C++ MarketStore integration: '+platform)
+        expected=integration['expected'];replay=integration['replay']
+        if (not isinstance(expected,dict) or set(expected)!={'ticks','bars'}
+                or any(type(n) is not int or n<=0 for n in expected.values())
+                or not isinstance(replay,dict) or replay!={'status':'completed',**expected}
+                or any(type(replay.get(k)) is not int for k in expected)):
+            raise ValueError('Incomplete Python/C++ MarketStore integration: '+platform)
+        return
+    # Historical release evidence retains its original contract.
     expected='windows' if platform=='windows' else 'xcb'
     if (report.get('platform')!=expected or report.get('window')!='shown'
             or not report.get('style') or report.get('inventory') is not True
@@ -410,7 +447,7 @@ def verify_data_manager_gui(report, platform):
         raise ValueError('Incomplete Python/C++ MarketStore integration: '+platform)
 
 
-def verify_terminal_report(report,platform,*,installation,user,target,entry_points,private_runtime,developer=False):
+def verify_terminal_report(report,platform,*,installation,user,target,entry_points,private_runtime,developer=False,lock=None):
     """Validate path identities on the runner AND the cross-platform assembler."""
     path_type=PureWindowsPath if platform=='windows' else PurePosixPath
     root=path_type(installation);user=path_type(user);target=path_type(target)
@@ -419,7 +456,7 @@ def verify_terminal_report(report,platform,*,installation,user,target,entry_poin
     suffix='.exe' if platform=='windows' else ''
     scripts=target/('Scripts' if platform=='windows' else 'bin')
     expected={'prefix':target,'virtual_env':target,'cwd':user,'root':user,
-              'store':user/'MarketData','models':user/'Models','installation':root}
+              'store':workspace.path(lock,user,'market_store'),'models':workspace.path(lock,user,'models'),'installation':root}
     if (any(not isinstance(report.get(key),str) or path_type(report[key])!=path for key,path in expected.items())
             or any(report.get(key) is not True for key in ('isolated','clean_environment','private_runtime_not_on_path'))
             or report.get('developer') is not developer):
@@ -467,16 +504,16 @@ def verify_terminal_phases(lock,evidence,platform,private_runtime,expected_phase
     path_type=PureWindowsPath if platform=='windows' else PurePosixPath
     for phase,report in terminal.items():
         user=path_type(report['root']);target=path_type(report['prefix'])
-        wanted=user/'.venv'/(lock['version']+'-'+digest(lock)[:16])
+        wanted=workspace.venv_directory(lock,user)
         if not target.is_relative_to(wanted) or target==wanted:
             raise ValueError('Terminal venv outside managed user installation')
         if phase==('upgrade' if 'upgrade' in expected_phases else 'fresh') and target!=path_type(env['path']):
             raise ValueError('Terminal venv differs from qualified Python environment')
         verify_terminal_report(report,platform,installation=installation,user=user,target=target,
-                               entry_points=entries,private_runtime=private_runtime)
+                               entry_points=entries,private_runtime=private_runtime,lock=lock)
         if platform=='windows':
             verify_terminal_report(developer[phase],platform,installation=installation,user=user,target=target,
-                                   entry_points=entries,private_runtime=private_runtime,developer=True)
+                                   entry_points=entries,private_runtime=private_runtime,developer=True,lock=lock)
 
 
 def verify_cli_phases(lock,evidence,platform,expected_phases):
@@ -507,19 +544,18 @@ def verify_windows_doctor_phases(lock,evidence,expected_phases):
         raise ValueError('Missing Windows Python doctor qualification phases')
     env=evidence.get('environment',{})
     installation=PureWindowsPath(env['identity']['installation_root'])
-    key=lock['version']+'-'+digest(lock)[:16]
     for phase,report in reports.items():
         user=PureWindowsPath(report.get('data_root',''))
         pointer=PureWindowsPath(report.get('environment_pointer',''))
         ready=phase!='custom_data_root'
-        if (not user.is_absolute() or pointer!=user/'Config/installations'/key/'python-env.txt'
+        if (not user.is_absolute() or pointer!=workspace.environment_pointer(lock,user)
                 or PureWindowsPath(report.get('installation_root',''))!=installation
                 or report.get('version')!=lock['version'] or report.get('configured') is not ready
                 or report.get('status')!=('configured' if ready else 'not_configured')):
             raise ValueError('Wrong Windows Python doctor qualification: '+phase)
         if ready:
             target=PureWindowsPath(report.get('environment') or '')
-            if (target==user/'.venv'/key or not target.is_relative_to(user/'.venv'/key)
+            if (target==workspace.venv_directory(lock,user) or not target.is_relative_to(workspace.venv_directory(lock,user))
                     or target!=PureWindowsPath(evidence['terminal_phases'][phase]['prefix'])):
                 raise ValueError('Wrong Windows Python doctor environment: '+phase)
         elif (report.get('environment') is not None or report.get('missing_setup_rejected') is not True
@@ -581,10 +617,24 @@ def verify_installation_evidence(lock, evidence, installer_folder, platform):
         verify_cli_phases(lock,evidence,platform,common_wanted)
         if platform=='windows':verify_windows_doctor_phases(lock,evidence,common_wanted)
 
-    if 'mt5-data-manager' in evidence.get('environment',{}).get('entry_points',[]):
+    verify_data_manager_phases(lock,evidence,platform)
+
+
+def verify_data_manager_phases(lock,evidence,platform):
+    """Current releases require the installed component test in every Python phase."""
+    checks=evidence.get('checks',{})
+    exported='mt5-data-manager' in evidence.get('environment',{}).get('entry_points',[])
+    if lock['build'].get('data_manager_qualification_source')=='component':
+        phases=evidence.get('data_manager_gui_phases',{})
+        wanted={'fresh','upgrade'} if lock.get('verification',{}).get('upgrade_from') else {'fresh'}
+        if (not exported or checks.get('data_manager_gui') is not True
+                or not isinstance(phases,dict) or set(phases)!=wanted):
+            raise ValueError('Missing installed Data Manager GUI qualification phases: '+platform)
+        for report in phases.values():verify_data_manager_gui(report,platform,lock)
+    elif exported:
         if checks.get('data_manager_gui') is not True:
             raise ValueError('Missing installed Data Manager GUI qualification: '+platform)
-        verify_data_manager_gui(evidence.get('data_manager_gui',{}),platform)
+        verify_data_manager_gui(evidence.get('data_manager_gui',{}),platform,lock)
 
 
 def verify_sdk_evidence(lock, folder, summary, platform):
@@ -711,6 +761,15 @@ def validate(value, locked=False, *, historical_receipt=False):
     if value['python'].get('profiles') != ['base', 'full']:
         raise ValueError('Both base and full profiles are required')
     build = value['build']
+    test_policy = component_tests
+    if build.get(test_policy.POLICY_KEY) not in (None, test_policy.POLICY):
+        raise ValueError('Unknown component test policy')
+    if build.get('workspace_source') not in (None, 'component'):
+        raise ValueError('Unknown workspace source')
+    if 'workspace_layout' in value:
+        if build.get('workspace_source') != 'component' or not (locked or 'promotion' in value):
+            raise ValueError('Workspace layout must be frozen from Common, not defined by the Suite manifest')
+        workspace.validate_record(value['workspace_layout'], value['components']['common_py'])
     if not re.fullmatch(r'ubuntu-\d+\.\d+', build['linux_runner']) or not re.fullmatch(r'windows-\d+', build['windows_runner']):
         raise ValueError('Use explicit hosted-runner labels, not latest')
     if build['tool_python'] not in supported:
@@ -731,6 +790,8 @@ def validate(value, locked=False, *, historical_receipt=False):
                 or any(not isinstance(sha,str) or not re.fullmatch(r'[a-f0-9]{64}',sha)
                        for sha in node['sha256'].values())):
             raise ValueError('build.node_runtime must pin a Node.js version and both x64 archive SHA-256 values')
+    if build.get('data_manager_qualification_source') not in (None, 'component'):
+        raise ValueError('Unknown Data Manager qualification source')
     if build.get('dukascopy_qualification_source') not in (None, *DUKASCOPY_COMPONENT_POLICIES):
         raise ValueError('Unknown Dukascopy qualification source')
     if (build.get('dukascopy_qualification_source') in DUKASCOPY_COMPONENT_POLICIES
@@ -837,7 +898,28 @@ def discover_python_metadata(lock, loader):
     return lock
 
 
-def freeze(value, suite_commit, resolver, metadata_loader=None):
+def fetch_workspace_contract(repository, commit):
+    result = gh_json([f'repos/{repository}/contents/{workspace.SOURCE}?ref={commit}'])
+    if result.get('type') != 'file' or result.get('path') != workspace.SOURCE or result.get('encoding') != 'base64':
+        raise ValueError('Invalid pinned Common workspace source')
+    raw = base64.b64decode(result['content'].replace('\n', ''), validate=True)
+    if result.get('sha') != hashlib.sha1(f'blob {len(raw)}\0'.encode() + raw).hexdigest():
+        raise ValueError('Pinned Common workspace blob checksum mismatch')
+    return raw
+
+
+def freeze_workspace(lock, loader):
+    if lock['build'].get('workspace_source') == 'component':
+        component = lock['components']['common_py']
+        record = workspace.freeze_record(loader(component['repository'], component['commit']),
+                                         component['repository'], component['commit'])
+        if 'workspace_layout' in lock and lock['workspace_layout'] != record:
+            raise ValueError('Pinned Common workspace source differs from lock')
+        lock['workspace_layout'] = record
+    return lock
+
+
+def freeze(value, suite_commit, resolver, metadata_loader=None, workspace_loader=None):
     lock = copy.deepcopy(validate(value))
     if not SHA.fullmatch(suite_commit):
         raise ValueError('Suite commit must be a full SHA')
@@ -853,6 +935,8 @@ def freeze(value, suite_commit, resolver, metadata_loader=None):
     # The controller supplies a loader; pure source-ref planning and historical
     # fixtures may omit metadata. Packaging/publication requires the frozen pin.
     project_component_runtime(lock, required=metadata_loader is not None)
+    if workspace_loader is not None:
+        freeze_workspace(lock, workspace_loader)
     return validate(lock, locked=True)
 
 
@@ -899,6 +983,13 @@ def render(lock, directory):
     for key in PYTHON_COMPONENTS:
         entry = lock['components'][key]
         py['projects'].append({k: v for k, v in entry.items() if k in {'extras', 'windows_extras'}} | {'path': source_path(ROOT / entry['path'], directory), 'component_profiles': lock['python'].get('profile_source') == 'component'})
+    if component_tests.enabled(lock):
+        py['component_tests'] = {
+            key: {**{field: lock['components'][key][field] for field in ('repository', 'commit')},
+                  'source': str((ROOT / lock['components'][key]['path']).resolve())}
+            for key in ('common_py', 'simulator_cpp')}
+        py['component_tests']['common_py']['distribution'] = PYTHON_COMPONENTS['common_py']
+        py['component_tests']['node_runtime'] = lock['build']['node_runtime']
     write(directory / 'python.json', py)
     write(directory / 'cpp.json', cpp_config(lock))
 
@@ -958,12 +1049,17 @@ def collect(lock, artifacts, destination, *, copy_cells=True):
     inventories = {}
     native_provenance = {}
     reuse = {}
+    component_evidence = {}
+    test_contract = component_tests
     for name in expected:
         folder = artifacts / name
         summaries = list(folder.rglob('summary.json'))
         if len(summaries) != 1 or not read(summaries[0]).get('success'):
             raise ValueError('Missing/failed build cell: ' + name)
         cell_summary = read(summaries[0])
+        qualified = test_contract.verify_cell(lock, name, cell_summary, summaries[0].parent)
+        if qualified is not None:
+            component_evidence[name] = qualified
         for field in ('cross_rc_reuse', 'compiler_cache'):
             if field in cell_summary:
                 reuse.setdefault(name, {})[field] = cell_summary[field]
@@ -1019,6 +1115,9 @@ def collect(lock, artifacts, destination, *, copy_cells=True):
         for name in expected: shutil.copytree(artifacts / name, destination / name)
     write(destination / 'suite.lock.json', lock)
     write(destination / 'python-dependencies.json', inventories)
+    if test_contract.enabled(lock):
+        test_contract.verify_compact(lock, component_evidence, expected)
+        write(destination / 'component-tests.json', component_evidence)
     if reuse:
         write(destination / 'build-reuse.json', reuse)
     write(destination / 'summary.json', {'success': True, 'version': lock['version'], 'lock_digest': digest(lock), 'cells': expected})
@@ -1042,6 +1141,7 @@ def record_candidate(lock, repository, dependencies, native_provenance=None):
     if not versions(lock['version'])['prerelease']:
         raise ValueError('Only RC versions are recorded as candidates; use Release Suite for stable publication')
     dukascopy_record(lock,required=True)
+    workspace.layout(lock,required=True)
     branch = 'marketforge-candidates'
     try:
         gh_json([f'repos/{repository}/git/ref/heads/{branch}'])
@@ -1078,7 +1178,8 @@ def main():
         if subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=ROOT, text=True).strip():
             raise ValueError('Commit Suite changes before freezing a reproducible baseline')
         sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-        value = freeze(read(args.manifest), sha, lambda repo, ref: gh_json([f'repos/{repo}/commits/{quote(ref, safe="")}'])['sha'], fetch_component_metadata)
+        value = freeze(read(args.manifest), sha, lambda repo, ref: gh_json([f'repos/{repo}/commits/{quote(ref, safe="")}'])['sha'], fetch_component_metadata, fetch_workspace_contract)
+        workspace.layout(value, required=True)
         if os.environ.get('GITHUB_REPOSITORY'):
             previous = existing_candidate(value['version'], os.environ['GITHUB_REPOSITORY'])
             if previous:
@@ -1102,6 +1203,7 @@ def main():
         write(args.lock, value)
     value = validate(read(args.lock), locked=True)
     dukascopy_record(value,required=True)
+    workspace.layout(value, required=True)
     if value['python'].get('profile_source') == 'component' and any('python_metadata' not in value['components'][key] for key in PYTHON_COMPONENTS):
         raise ValueError('Missing pinned Python metadata; freeze a new baseline')
     actual_suite = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()

@@ -33,7 +33,7 @@ class MarketForgeTests(unittest.TestCase):
     def manifest(self):
         # This is a fixed RC fixture, independent of the version being released.
         value=json.loads((ROOT/'suite.json').read_text());value['version']='v1.0.0-rc1'
-        value['components'].pop('indicator_cpp',None);value.pop('promotion',None);value.pop('python_dependencies',None);value['verification']={'upgrade_from':None};value.pop('inference_backends',None);value.pop('runtime_layout',None);value["build"].pop("dukascopy_qualification_source", None);value["build"].pop("external_runtime_source", None)
+        value['components'].pop('indicator_cpp',None);value.pop('promotion',None);value.pop('python_dependencies',None);value['verification']={'upgrade_from':None};value.pop('inference_backends',None);value.pop('runtime_layout',None);value["build"].pop("dukascopy_qualification_source", None);value["build"].pop("external_runtime_source", None);value["build"].pop("component_test_policy", None)
         value['python'].pop('profile_source', None)
         value['build'].update(linux_runner='ubuntu-24.04',windows_runner='windows-2022')
         value['python']['supported_versions']=['3.12','3.13','3.14'];value['build']['tool_python']='3.14'

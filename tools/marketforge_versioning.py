@@ -105,6 +105,8 @@ def prepare(lock, root, scope='all'):
         if not source.is_relative_to(root): raise ValueError('Checkout escaped Suite workspace')
         actual = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
         if actual != entry['commit']: raise ValueError(key + ': checkout differs from locked commit')
+        if key == 'common_py' and 'workspace_layout' in lock:
+            contract.workspace.verify_source(lock,(source / contract.workspace.SOURCE).read_bytes())
         marker = source / '.marketforge/prepared.json'
         if marker.exists():
             previous = contract.read(marker)

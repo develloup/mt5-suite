@@ -176,11 +176,24 @@ class ToolingBaselineTests(unittest.TestCase):
         self.assertEqual(api.writes,writes)
 
     def test_rebuild_verification_accepts_recorded_tooling_but_rejects_forged_provenance(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            candidate,lock,bundle=integration.bundle_fixture(Path(tmp),tooling_commit='f'*40)
-            release.verify_build(candidate,lock,bundle)
-            forged=copy.deepcopy(lock);forged['promotion']['tooling_commit']='e'*40
-            with self.assertRaisesRegex(ValueError,'deviated from the promoted RC'):
-                release.verify_build(candidate,forged,bundle)
+        for qualified in (False, True):
+            with self.subTest(component_qualification=qualified), tempfile.TemporaryDirectory() as tmp:
+                candidate,lock,bundle=integration.bundle_fixture(Path(tmp),tooling_commit='f'*40,
+                                                               qualified=qualified)
+                self.assertEqual(mf.component_tests.enabled(lock), qualified)
+                release.verify_build(candidate,lock,bundle)
+                forged=copy.deepcopy(lock);forged['promotion']['tooling_commit']='e'*40
+                with self.assertRaisesRegex(ValueError,'deviated from the promoted RC'):
+                    release.verify_build(candidate,forged,bundle)
+                if qualified:
+                    # Even a recomputed outer inventory cannot substitute for
+                    # the component qualification receipts from the build cells.
+                    report=next(bundle.rglob('common-tests.xml'))
+                    report.unlink()
+                    hashes=mf.read(bundle/'SHA256SUMS.json')
+                    del hashes[report.relative_to(bundle).as_posix()]
+                    mf.write(bundle/'SHA256SUMS.json',hashes)
+                    with self.assertRaisesRegex(ValueError,'Missing component test report'):
+                        release.verify_build(candidate,lock,bundle)
 
 if __name__=='__main__':unittest.main()

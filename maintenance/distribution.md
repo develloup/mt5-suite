@@ -58,6 +58,31 @@ to that SVG digest (normalized line endings). Its shortcut uses the
 supported managed Python wrapper and windowed launch path; it must not
 start the native simulator or a hidden unrelated Python environment.
 
+For current locks (`build.data_manager_qualification_source = "component"`),
+Data Manager is a required installed entry point. The qualification runner
+fetches Common's `tests/test_data_manager_gui_sync_contract.py` from the exact
+locked Common commit and verifies the Git blob. It executes the test under
+`-I` with the installed base venv and the real desktop platform (`xcb` or
+`windows`); no pytest package is installed in the production venv. The test
+owns the offline synchronization scenario, native inputs, MarketStore and
+all record-level assertions. The Linux runner supplies Xvfb and the German
+numeric locale; the Windows runner must provide the equivalent native locale.
+The Suite consumes the test's relative store path and expected tick/bar counts,
+then replays that same disposable store using the installed C++ simulator.
+It checks the actual CLI inputs, completion and matching counts, not SQLite,
+Parquet, MarketStore layout or individual Common assertions.
+
+The release gate requires the component test's repository/commit/path and
+successful execution, GUI platform/window/icon evidence, and matching replay
+counts for `fresh` and (when requested) `upgrade`. Missing source, a failed
+component process, missing handoff or a failed simulator replay fails the
+qualification. Historical locks retain their historical evidence contract;
+when rerunning them the original qualification recipe is fetched from the
+frozen Suite commit if the old Common metadata exports the Data Manager.
+No test sources or fixture data enter the production package. Both pinned
+Python recipes are fetched by `tools/fetch_qualification_sources.py` in one
+read-only credential step before the actual tests run.
+
 Each Python console entry point retains its original command name.
 Managed direct launch and Terminal invocation select the matching
 release/profile venv; stale versions, mismatched markers or entry
@@ -173,3 +198,33 @@ See [verification](verification.md).
 The standalone SDK has its own included [README](sdk.md) and relocated
 consumer gate. Users should refer to the public handbook for installation
 and SDK application development rather than this internal packaging guide.
+
+### Component-owned workspace conventions (S5)
+
+New release baselines (`build.workspace_source = "component"`) freeze the
+workspace projection of Common Python's `paths/conventions.json` at the locked
+component commit. The lock records the source repository, commit, file path,
+SHA-256 (normalized LF), semantic workspace keys, directory names, environment
+mapping and a projection digest. The Git blob is verified when fetched; source
+preparation and the packaged Common wheel must match the frozen source and
+projection. Private MarketStore names and unrelated dependency settings are
+not included in the projection.
+
+The stdlib-only `packaging/python/workspace_layout.py` adapter serves the Suite
+build, packaging, installed Python bootstrap and integration checks. Windows
+installation uses a generated `workspace.nsh`; native Python launchers consume
+the generated relative `python_environment` paths from `distribution.json`.
+The Python bootstrap verifies those paths against the installed Suite lock.
+Neither bootstrap nor packaging needs to import Common. `MT5_ROOT` remains
+the existing public root environment interface unless Common explicitly
+specifies a root environment name. Suite-owned venv keys, pointers, installer
+paths and output subdirectory provisioning remain Suite responsibilities.
+
+To add a shared workspace directory, add its semantic key and name to Common's
+registry, optionally add its environment mapping, regenerate Common bindings,
+and commit Common before freezing a new Suite baseline. Generic provisioning
+and environment export consume the expanded registry automatically. New
+semantic consumers may still require code changes; this is not a migration of
+existing user data. Existing physical names are unchanged by S5. Historical
+locks without the new policy retain the legacy compatibility recipe; new
+builds, packaging and actual qualification require the frozen projection.

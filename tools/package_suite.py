@@ -168,8 +168,9 @@ def native_payload(lock,native,destination,platform):
                     raise ValueError("Simulator/MT5 backend closure differs: " + family)
 
 
-def relocate_example_modules(payload, examples):
-    for folder, native_folder in (('Experts', 'eas'), ('Indicators', 'indicators')):
+def relocate_example_modules(payload, examples, lock=None):
+    for key, native_folder in (('experts', 'eas'), ('indicators', 'indicators')):
+        folder = mf.workspace.name(lock, key)
         source = payload/'bin'/native_folder
         modules = sorted(source.glob('*.dll'))
         if not modules or not (examples/folder).is_dir():
@@ -204,6 +205,9 @@ def stage_sdk(lock, native, payload, platform):
             identity.get('configuration') != 'Release' or
             set(identity.get('families', [])) != set(mf.INFERENCE_FAMILIES)):
         raise ValueError('Developer SDK identity mismatch')
+    if mf.component_tests.enabled(lock) and identity.get('workspace_paths') != {
+            key: mf.workspace.name(lock, key) for key in ('experts', 'indicators', 'libraries')}:
+        raise ValueError('Developer SDK workspace identity mismatch')
     checks = mf.read(target/'SHA256SUMS.json')
     actual = {p.relative_to(target).as_posix() for p in target.rglob('*')
               if p.is_file() and p != target/'SHA256SUMS.json'}
@@ -220,7 +224,7 @@ def stage_sdk(lock, native, payload, platform):
         if not sources.is_dir():
             raise ValueError('Missing pinned example source trees')
         sources.rename(payload.parent/'example-data')
-        relocate_example_modules(payload, payload.parent/'example-data')
+        relocate_example_modules(payload, payload.parent/'example-data', lock)
     for name in ('Register-Developer-Terminal.ps1', 'Developer-Terminal.cmd', 'install-sdk.sh'):
         (target/name).unlink(missing_ok=True)
     mf.write(target/'SHA256SUMS.json', {p.relative_to(target).as_posix():sha(p)
@@ -256,6 +260,11 @@ def python_payload(lock,artifacts,destination,platform):
             component=info['component'];expected=lock['components'].get(component,{})
             if expected.get('kind')!='python' or info.get('commit')!=expected.get('commit') or info.get('lock_digest')!=mf.digest(lock):
                 raise ValueError('Wrong own wheel source identity: '+wheel.name)
+            if component=='common_py' and 'workspace_layout' in lock:
+                member=mf.workspace.SOURCE.removeprefix('src/')
+                if zip.namelist().count(member)!=1:
+                    raise ValueError('Common wheel lacks unique workspace contract')
+                mf.workspace.verify_source(lock,zip.read(member))
             pars=configparser.ConfigParser(interpolation=None)
             scripts=names[0].removesuffix('METADATA')+'entry_points.txt'
             if scripts in zip.namelist():pars.read_string(zip.read(scripts).decode('utf-8'))
@@ -275,8 +284,12 @@ def python_payload(lock,artifacts,destination,platform):
             'windows_python_id':'Python.Python.'+lock['build']['tool_python'],
             **({'runtime_layout':lock['runtime_layout']} if mf.managed_layout(lock) else {}),
             **({'dukascopy_node':lock['build']['dukascopy_node']} if mf.managed_layout(lock) and 'dukascopy_node' in lock['build'] else {}),'wheels':records,'entry_points':entry_points,'dependency_locks':inventories}
+    if 'workspace_layout' in lock:
+        config['workspace_layout']=lock['workspace_layout']
+    config['python_environment']=mf.workspace.python_environment_projection(lock)
     mf.write(destination/'python/distribution.json',config)
-    shutil.copy2(ROOT/'packaging/python/setup.py',destination/'python/setup.py')
+    for name in ('setup.py','workspace_layout.py'):
+        shutil.copy2(ROOT/'packaging/python'/name,destination/'python'/name)
     if mf.managed_layout(lock):
         shutil.copy2(ROOT/'packaging/python/terminal_probe.py',destination/'python/terminal_probe.py')
     if platform=='windows':
@@ -441,6 +454,19 @@ def nsis_compiler():
     return compiler
 
 
+def workspace_nsis(lock):
+    # The validated portable contract contains no NSIS metacharacters.
+    # Include is build-only: user installation needs no Common Python import.
+    lines = [f'!define MF_WORKSPACE_{key.upper()} "{mf.workspace.name(lock, key)}"'
+             for key in ('experts', 'indicators', 'inferences')]
+    lines.append('!macro MF_InitializeWorkspace')
+    for path in mf.workspace.provisioned_paths(lock, Path(), include_inference=False):
+        relative = str(path).replace('/', '\\')
+        lines.append('  CreateDirectory "$0\\' + relative + '"')
+    lines.append('!macroend')
+    return '\n'.join(lines) + '\n'
+
+
 def build_windows(lock,payload,output):
     compiler=nsis_compiler()
     if sys.platform=='win32':
@@ -451,6 +477,7 @@ def build_windows(lock,payload,output):
     build=output/'nsis';build.mkdir()
     for name in ('installer.nsi','installer-preflight.nsh'):
         shutil.copy2(ROOT/'packaging/windows'/name,build/name)
+    (build/'workspace.nsh').write_text(workspace_nsis(lock), encoding='utf-8')
     filename=(output/'dist'/f'marketforge-{lock["version"]}-windows-x64-setup.exe').resolve()
     (build/'build.nsh').write_text('!define MF_VERSION "'+lock['version']+'"\n!define MF_WINDOWS_VERSION "'+mf.versions(lock['version'])['numeric']+'.0"\n!define MF_PAYLOAD "'+nsis_string(payload.resolve())+'"\n!define MF_OUTPUT "'+nsis_string(filename)+'"\n',encoding='utf-8')
     if mf.managed_layout(lock):
@@ -480,6 +507,7 @@ def build_windows(lock,payload,output):
 
 def package(lock,native,python,output,platform,*,node_archive=None,dukascopy_lock=None):
     mf.validate(lock,locked=True)
+    mf.workspace.layout(lock, required=True)
     node_settings=lock['build'].get('node_runtime') if mf.managed_layout(lock) else None
     dukascopy_version=lock['build'].get('dukascopy_node') if node_settings else None
     frozen=mf.dukascopy_record(lock,required=True)

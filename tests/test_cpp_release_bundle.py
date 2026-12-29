@@ -7,6 +7,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from cpp_release_bundle import put_cpp
+from replay_fixture_transport import ARCHIVE_NAME, NATIVE_REPORTS
 
 
 class NativeBundleTests(unittest.TestCase):
@@ -26,6 +27,11 @@ class NativeBundleTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps({'success': True}))
             (root / 'secret.txt').write_text('excluded')
+            with self.assertRaisesRegex(ValueError, 'Missing Common replay fixture archive'):
+                put_cpp(Store(), 'native.zip', root)
+            fixture = NATIVE_REPORTS / ARCHIVE_NAME
+            (root / fixture).write_bytes(b'opaque test artifact')
+            names.append(fixture.as_posix())
             self.assertEqual(put_cpp(Store(), 'native.zip', root), sorted(names))
             (root / names[2]).unlink()
             with self.assertRaisesRegex(ValueError, 'Missing native packages'):

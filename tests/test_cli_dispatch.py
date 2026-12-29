@@ -37,9 +37,12 @@ class CliDispatchTests(unittest.TestCase):
                 'supported_versions':[minor],'python_version':mf.versions(lock['version'])['python'],
                 'dukascopy_node':lock['build']['dukascopy_node'],'entry_points':{ENTRY:'mt5-cli-fixture'},
                 'wheels':[{'name':'mt5-cli-fixture','component':'common_py'}]}
+        config['workspace_layout']=lock['workspace_layout']
+        config['python_environment']=mf.workspace.python_environment_projection(lock)
         mf.write(root/'suite.lock.json',lock)
         mf.write(root/'python/distribution.json',config)
-        shutil.copy2(ROOT/'packaging/python/setup.py',root/'python/setup.py')
+        for name in ('setup.py','workspace_layout.py'):
+            shutil.copy2(ROOT/'packaging/python'/name,root/'python'/name)
         env={**os.environ,'MARKETFORGE_HOME':str(user),'MARKETFORGE_INSTALL_ROOT':str(foreign),
              'MT5_ROOT':str(foreign),'MT5_STORE':str(foreign),'MT5_PROJECTS':str(foreign),
              'MT5SIM_FILES_ROOT':str(foreign),'MT5_SOURCE':'foreign','VIRTUAL_ENV':str(foreign),

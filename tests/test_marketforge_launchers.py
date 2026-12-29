@@ -32,9 +32,12 @@ class LauncherTests(unittest.TestCase):
         config={'runtime_layout':mf.MANAGED_LAYOUT,'version':lock['version'],'lock_digest':mf.digest(lock),
                 'supported_versions':[f'{sys.version_info.major}.{sys.version_info.minor}'],'entry_points':{},
                 'dukascopy_node':lock['build']['dukascopy_node']}
+        config['workspace_layout']=lock['workspace_layout']
+        config['python_environment']=mf.workspace.python_environment_projection(lock)
         mf.write(root/'suite.lock.json',lock)
         mf.write(root/'python/distribution.json',config)
-        shutil.copy2(ROOT/'packaging/python/setup.py',root/'python/setup.py')
+        for name in ('setup.py','workspace_layout.py'):
+            shutil.copy2(ROOT/'packaging/python'/name,root/'python'/name)
         shutil.copy2(ROOT/'packaging/python/terminal_probe.py',root/'python/terminal_probe.py')
         return config
 

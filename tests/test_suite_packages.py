@@ -37,7 +37,9 @@ class SuitePackagesTests(unittest.TestCase):
                 self.assertIn(f'steps.plan.outputs.{key}_{field}',workflow)
                 self.assertIn(f'steps.plan.outputs.{key}_{field}',action)
             self.assertEqual(output[key+'_ref'],lock['components'][key]['commit'])
-        self.assertEqual(workflow.count('token: ${{ secrets.SUITE_READ_TOKEN || github.token }}'),6)
+        self.assertEqual(workflow.count('token: ${{ secrets.SUITE_READ_TOKEN || github.token }}'),7)
+        self.assertIn('repository: ${{ needs.plan.outputs.simulator_cpp_repository }}',workflow)
+        self.assertIn("steps.reuse.outputs.reused != 'true' && matrix.profile == 'base'",workflow)
 
     def test_new_dependencies_and_python_corridor_are_suite_versioned(self):
         with tempfile.TemporaryDirectory() as tmp:

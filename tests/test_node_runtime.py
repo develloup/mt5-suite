@@ -198,6 +198,7 @@ class NodeRuntimeTests(unittest.TestCase):
                 manifest['build']['node_runtime']=settings
                 manifest['build'].pop("dukascopy_qualification_source", None);manifest['build'].pop("external_runtime_source", None)
                 manifest['build'].pop('dukascopy_node',None)
+                manifest['build'].pop('workspace_source',None) # historical Node-only installation
                 lock=mf.freeze(manifest,'a'*40,lambda *_:'b'*40)
                 config={'runtime_layout':mf.MANAGED_LAYOUT,'entry_points':{},'version':lock['version'],
                         'lock_digest':mf.digest(lock),'supported_versions':lock['python']['supported_versions'],'wheels':[]}

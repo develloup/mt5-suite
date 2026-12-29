@@ -25,8 +25,9 @@ class ExampleSourcesTests(unittest.TestCase):
             (repo/'src/main.cpp').write_text('modified')
             (repo/'src/untracked.cpp').write_text('untracked')
             target = root/'data'
-            module.export(dict.fromkeys(module.COMPONENTS, repo), target)
-            for folder in module.COMPONENTS.values():
+            folders = {'ea': 'Strategies', 'indicator': 'Charts', 'inference': 'Predictors'}
+            module.export(dict.fromkeys(folders, repo), target, folders=folders)
+            for folder in folders.values():
                 self.assertEqual((target/folder/'src/main.cpp').read_text(), 'committed')
                 self.assertFalse((target/folder/'src/untracked.cpp').exists())
                 self.assertFalse((target/folder/'secret.txt').exists())

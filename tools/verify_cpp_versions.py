@@ -36,14 +36,14 @@ finally:
 """
 
 
-def probe_library(path, root):
+def probe_library(path, root, *, timeout=30):
     # A separate process for every library also prevents dependencies loaded by
     # an earlier component from changing resolution for subsequent components.
     command = [sys.executable, "-X", "utf8", "-I", "-S", "-c", LIBRARY_PROBE,
                str(path.resolve()), str((root / "bin").resolve())]
     try:
         result = subprocess.run(command, capture_output=True, text=True,
-                                encoding="utf-8", timeout=120 if path.parent.parent.name == "Inference" else 30)
+                                encoding="utf-8", timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"Native version probe timed out: {path}") from exc
     if result.returncode:
@@ -82,10 +82,10 @@ def verify(root, lock, example_root=None):
             files.append((path, "inference_cpp"))
     else:
         files += [(p, 'inference_cpp') for p in folder.glob('*mt5_inference*') if p.is_file() and (p.suffix == '.dll' or '.so' in p.name)]
-    files += [(p, 'ea_cpp') for p in (example_root / 'Experts' if example_root else root / 'bin/eas').glob(suffix)]
+    files += [(p, 'ea_cpp') for p in (mf.workspace.path(lock,example_root,'experts') if example_root else root / 'bin/eas').glob(suffix)]
     required = {'common_cpp', 'inference_cpp', 'ea_cpp'}
     if 'indicator_cpp' in lock['components']:
-        files += [(p, 'indicator_cpp') for p in (example_root / 'Indicators' if example_root else root / 'bin/indicators').glob(suffix)]
+        files += [(p, 'indicator_cpp') for p in (mf.workspace.path(lock,example_root,'indicators') if example_root else root / 'bin/indicators').glob(suffix)]
         required.add('indicator_cpp')
         chart = root / 'bin' / ('mt5sim_chart_replay_host.dll' if sys.platform == 'win32' else 'mt5sim_chart_replay_host.so')
         if not chart.is_file():
@@ -95,7 +95,7 @@ def verify(root, lock, example_root=None):
     if not required.issubset({key for _, key in files}):
         raise ValueError('Missing own runtime libraries for version inspection')
     for path, component in files:
-        info = probe_library(path, root)
+        info = probe_library(path, root, timeout=120) if path in backend_files else probe_library(path, root)
         if info['version'] != lock['version'] or info['component'] != component or info['commit'] != lock['components'][component]['commit'] or info.get('lock_digest') != hashlib.sha256(json.dumps(lock, sort_keys=True, separators=(',', ':')).encode()).hexdigest():
             raise ValueError('Incorrect library Suite version/source: ' + str(path))
         rows.append({'file': str(path.relative_to(example_root) if example_root and path.is_relative_to(example_root) else path.relative_to(root)), **info, **({'backend': backend_files[path]} if path in backend_files else {})})

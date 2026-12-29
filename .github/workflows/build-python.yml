@@ -197,6 +197,21 @@ jobs:
           path: ${{ needs.plan.outputs.orchestrator_py_path }}
           token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
           persist-credentials: false
+      - uses: actions/checkout@v7
+        if: steps.reuse.outputs.reused != 'true' && matrix.profile == 'base'
+        with:
+          repository: ${{ needs.plan.outputs.simulator_cpp_repository }}
+          ref: ${{ needs.plan.outputs.simulator_cpp_ref }}
+          path: ${{ needs.plan.outputs.simulator_cpp_path }}
+          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Provide Common test locale and Qt runtime
+        if: steps.reuse.outputs.reused != 'true' && matrix.profile == 'base' && runner.os == 'Linux'
+        run: |
+          sudo -n apt-get update
+          sudo -n apt-get install -y locales
+          sudo -n locale-gen de_DE.UTF-8
+          python -I tools/qt_runtime.py install-linux-runtime
       - name: Prepare own package versions
         if: steps.reuse.outputs.reused != 'true'
         run: python -I tools/marketforge.py prepare --scope python
