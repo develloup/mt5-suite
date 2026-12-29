@@ -242,6 +242,8 @@ def prepare(api,repository,current,head,manifest_path):
     candidate=contents(api,repository,'candidates/'+current['version']+'.json','marketforge-candidates',missing=True)
     if candidate is None:raise ValueError('No successful recorded RC baseline. Run Build Suite for this RC first.')
     mf.validate(candidate,locked=True)
+    if candidate.get("dsl_sources"):
+        raise ValueError("Private DSL candidate cannot be promoted; build a new public RC")
     original=contents(api,repository,manifest_path,candidate['suite_commit'])
     verify_rc_configuration(current,original,candidate)
     promoted=stable_manifest(candidate,manifest_path,head)
@@ -327,26 +329,27 @@ def stage_assets(lock,bundle,output):
         matches=list(installer.rglob(name))
         if len(matches)!=1:raise ValueError('Missing/ambiguous installer: '+name)
         wanted.append(matches[0])
-    dsl = bundle / 'marketforge-dsl'
-    dsl_summary = mf.read(dsl / 'summary.json')
-    dsl_identity = mf.read(dsl / 'marketforge-versions.json')
-    if (not dsl_summary.get('success') or dsl_identity.get('version') != version or
-            dsl_identity.get('lock_digest') != mf.digest(lock)):
-        raise ValueError('Missing/invalid DSL release gate')
-    dsl_archive = dsl / f'marketforge-{version}-dsl-configurations.zip'
-    if not dsl_archive.is_file() or mf.file_sha256(dsl_archive) != dsl_summary.get('sha256'):
-        raise ValueError('DSL release archive checksum mismatch')
-    mf.verify_dsl_archive(dsl_archive)
-    mf.verify_dsl_attestation(lock, dsl)
-    wanted.append(dsl_archive)
-    # Make the independently verifiable provenance available to consumers of
-    # the public release, not only to the temporary CI assembly workspace.
-    for suffix, source in (('dsl-build-attestation.json', dsl / 'dsl-build-attestation.json'),
-                           ('dsl-python-runtime.json', dsl / 'dsl-python-runtime.json')):
-        target = output / f'marketforge-{version}-{suffix}'
-        if target.exists():
-            raise ValueError('Duplicate DSL attestation release asset')
-        shutil.copy2(source, target)
+    if lock.get('dsl_sources'):
+        dsl = bundle / 'marketforge-dsl'
+        dsl_summary = mf.read(dsl / 'summary.json')
+        dsl_identity = mf.read(dsl / 'marketforge-versions.json')
+        if (not dsl_summary.get('success') or dsl_identity.get('version') != version or
+                dsl_identity.get('lock_digest') != mf.digest(lock)):
+            raise ValueError('Missing/invalid DSL release gate')
+        dsl_archive = dsl / f'marketforge-{version}-dsl-configurations.zip'
+        if not dsl_archive.is_file() or mf.file_sha256(dsl_archive) != dsl_summary.get('sha256'):
+            raise ValueError('DSL release archive checksum mismatch')
+        mf.verify_dsl_archive(dsl_archive)
+        mf.verify_dsl_attestation(lock, dsl)
+        wanted.append(dsl_archive)
+        # Make the independently verifiable provenance available to consumers of
+        # the public release, not only to the temporary CI assembly workspace.
+        for suffix, source in (('dsl-build-attestation.json', dsl / 'dsl-build-attestation.json'),
+                               ('dsl-python-runtime.json', dsl / 'dsl-python-runtime.json')):
+            target = output / f'marketforge-{version}-{suffix}'
+            if target.exists():
+                raise ValueError('Duplicate DSL attestation release asset')
+            shutil.copy2(source, target)
 
     for source in wanted:
         if version not in source.name and version[1:].replace('-rc','~rc') not in source.name:raise ValueError('Unversioned release asset: '+source.name)
@@ -360,6 +363,8 @@ def stage_assets(lock,bundle,output):
 
 
 def publish(api,repository,lock,output,body, *, build_store=None, build_snapshot=None):
+    if lock.get("dsl_sources"):
+        raise ValueError("Private DSL releases cannot be published")
     mf.validate(lock,locked=True)
     if mf.versions(lock['version'])['prerelease'] or not lock.get('promotion'):raise ValueError('Only a promoted stable baseline can be published')
     plan=mf.read(output/'release-assets.json')

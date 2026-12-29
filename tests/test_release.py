@@ -206,7 +206,7 @@ class ReleaseNotesTests(unittest.TestCase):
                       'c'*40,lambda *_:'d'*40)
         current=copy.deepcopy(old)
         current['version']='v1.1.0';current['suite_commit']='e'*40
-        old.pop('dsl_sources')
+        old.pop('dsl_sources', None)
         previous={'tag_name':'v1.0.0','assets':[{'name':'suite.lock.json','id':42}]}
         calls=[]
         class API:
@@ -219,8 +219,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(metadata['repositories'][0]['base'],'c'*40)
         self.assertIn('c'*40+'...'+'e'*40,calls[0])
         old['version']='v1.1.0';previous['tag_name']='v1.1.0'
-        with self.assertRaisesRegex(ValueError,'DSL source repositories'):
-            notes.changelog(API(),API(),'test/suite',current,candidate,previous)
+        notes.changelog(API(),API(),'test/suite',current,candidate,previous)
 
     def test_wheel_line_endings_only_normalize_utf8_text(self):
         for name in ('LICENSE','NOTICE','defaults.jsonnet','launch.ps1','README','resources/icon.svg'):

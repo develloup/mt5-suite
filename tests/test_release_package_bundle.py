@@ -39,9 +39,7 @@ class PackageBundleTests(unittest.TestCase):
                 pack(source, remote / (name + '.zip'))
             lock = {'build': {'linux_runner': 'linux', 'windows_runner': 'windows', 'tool_python': '3.14'},
                     'python': {'supported_versions': ['3.14'], 'profiles': ['base', 'full']}}
-            fetch_inputs(store, lock, 'dsl', 'linux', root)
             fetch_inputs(store, lock, 'installer', 'linux', root)
-            self.assertTrue((root / 'dsl-python/summary.json').is_file())
             self.assertTrue((root / 'package-input/python/marketforge-python-linux-3.14-full/summary.json').is_file())
             self.assertTrue((root / 'package-input/native/summary.json').is_file())
             (root / 'suite-packaging/dist').mkdir(parents=True)
@@ -59,9 +57,3 @@ class PackageBundleTests(unittest.TestCase):
             unpack(delivered, root / 'installer-cell')
             self.assertEqual((root / 'installer-cell' / ARCHIVE_NAME).read_bytes(), fixture.read_bytes())
             self.assertEqual((root / 'installer-cell/dist/setup.deb').read_bytes(), b'package')
-            (root / 'dsl-release').mkdir()
-            (root / 'dsl-release/config.zip').write_bytes(b'config')
-            (root / 'dsl-python-runtime.json').write_text('{}')
-            publish_outputs(store, 'dsl', 'linux', root)
-            self.assertTrue((remote / 'marketforge-dsl.zip').is_file())
-            self.assertTrue((remote / 'marketforge-dsl-runtime.zip').is_file())

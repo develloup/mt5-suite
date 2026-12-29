@@ -52,7 +52,9 @@ def main():
         if row is not None:
             get_lock(store, args.lock, row['digest'])
             lock = validate_lock(args.lock, store)
-            allowed = {ASSET, 'marketforge-dsl-runtime.zip', 'marketforge-suite-evidence.zip'}
+            allowed = {ASSET, 'marketforge-suite-evidence.zip'}
+            if lock.get('dsl_sources'):
+                allowed.add('marketforge-dsl-runtime.zip')
             allowed.update(name + '.zip' for name in mf.expected_cells(lock))
             if set(assets) - allowed:
                 raise ValueError('Unexpected draft assets')

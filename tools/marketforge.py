@@ -690,6 +690,8 @@ def validate(value, locked=False, *, historical_receipt=False):
         raise ValueError('Manifest must contain all ten Python/C++ components (nine only before v1.1.0)')
     paths = set()
     for key, entry in value['components'].items():
+        if entry.get('repository', '').rsplit('/', 1)[-1].lower() in {'mt5-models', 'mt5-orchestrations', 'mt5-research-queries'}:
+            raise ValueError('Private content repository cannot be a runtime component: ' + key)
         if entry.get('kind') != ('python' if key.endswith('_py') else 'cpp') or not REPO.fullmatch(entry.get('repository', '')):
             raise ValueError('Invalid component kind/repository: ' + key)
         path = entry.get('path', '')
@@ -704,10 +706,10 @@ def validate(value, locked=False, *, historical_receipt=False):
                 raise ValueError('Missing full commit SHA: ' + key)
         elif not isinstance(entry.get('ref'), str) or not entry['ref'].strip() or any(c in entry['ref'] for c in '\r\n'):
             raise ValueError('Missing ref/commit: ' + key)
-    dsl = value.get('dsl_sources')
+    dsl = value.get('dsl_sources', {})
     if historical_receipt and historical and 'dsl_sources' not in value:
         dsl = {}
-    elif not isinstance(dsl, dict) or set(dsl) != {'models', 'orchestrations'}:
+    elif not isinstance(dsl, dict) or set(dsl) not in (set(), {'models', 'orchestrations'}):
         raise ValueError('Manifest must declare both DSL source repositories')
     for name, entry in dsl.items():
         if not isinstance(entry, dict) or set(entry) != ({'repository', 'path', 'commit'} if locked else
@@ -920,11 +922,13 @@ def freeze_workspace(lock, loader):
 
 
 def freeze(value, suite_commit, resolver, metadata_loader=None, workspace_loader=None):
+    if value.get("dsl_sources"):
+        raise ValueError("Private DSL sources are excluded from public distribution")
     lock = copy.deepcopy(validate(value))
     if not SHA.fullmatch(suite_commit):
         raise ValueError('Suite commit must be a full SHA')
     lock['suite_commit'] = suite_commit
-    for entry in [*lock['components'].values(), *lock['dsl_sources'].values()]:
+    for entry in [*lock['components'].values(), *lock.get('dsl_sources', {}).values()]:
         commit = entry.get('commit') or resolver(entry['repository'], entry['ref'])
         if not SHA.fullmatch(commit):
             raise ValueError('Resolver did not return a full SHA')
@@ -948,7 +952,7 @@ def outputs(lock):
     result['python_matrix'] = json.dumps({'os': systems, 'python': lock['python']['supported_versions'], 'profile': lock['python']['profiles']})
     result['cpp_matrix'] = json.dumps({'os': systems})
     result['package_matrix'] = json.dumps({'include':[{'os':systems[0],'platform':'linux'},{'os':systems[1],'platform':'windows'}]})
-    for key, entry in lock['dsl_sources'].items():
+    for key, entry in lock.get('dsl_sources', {}).items():
         result['dsl_' + key + '_repository'] = entry['repository']
         result['dsl_' + key + '_ref'] = entry['commit']
         result['dsl_' + key + '_path'] = entry['path']
@@ -1035,7 +1039,8 @@ def expected_cells(lock):
     expected += ['marketforge-python-' + os_name + '-' + py + '-' + profile
                  for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])
                  for py in lock['python']['supported_versions'] for profile in lock['python']['profiles']]
-    expected += ['marketforge-dsl']
+    if lock.get('dsl_sources'):
+        expected += ['marketforge-dsl']
     expected += ['marketforge-installers-' + os_name for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])]
     expected += ['marketforge-validation-' + os_name for os_name in (lock['build']['linux_runner'], lock['build']['windows_runner'])]
     return expected

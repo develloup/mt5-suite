@@ -33,7 +33,7 @@ def validate_evidence(store, lock, lock_digest, evidence_digest, *, published=Fa
     if published and release.get("draft") is not False:
         raise ValueError("Approval requires a published pre-release")
     cells = mf.expected_cells(lock)
-    expected = [ASSET, 'marketforge-dsl-runtime.zip'] + [name + '.zip' for name in cells]
+    expected = [ASSET] + (['marketforge-dsl-runtime.zip'] if lock.get('dsl_sources') else []) + [name + '.zip' for name in cells]
     before = snapshot(store, expected + [EVIDENCE])
     if before[ASSET][2] != lock_digest or before[EVIDENCE][2] != evidence_digest:
         raise ValueError('Workflow digest mismatch')
@@ -65,6 +65,8 @@ def validate_evidence(store, lock, lock_digest, evidence_digest, *, published=Fa
 
 
 def finalize(store, lock, lock_digest, evidence_digest):
+    if lock.get("dsl_sources"):
+        raise ValueError("Private DSL candidate cannot be published")
     if not mf.versions(lock['version'])['prerelease']:
         raise ValueError('Stable builds require stable publication')
     before = validate_evidence(store, lock, lock_digest, evidence_digest)

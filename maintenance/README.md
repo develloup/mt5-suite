@@ -39,13 +39,6 @@ contents, production traces or unpublished release evidence here.
   Existing project-private model, pipeline, orchestration, research/query
   definitions and their derived artifacts are excluded by project policy.
 
-**Current publication blocker:** the checked-in DSL release integration still
-requires and publishes generated artifacts from private configuration inputs.
-No new RC or stable publication to the public repository is authorized for
-those materials. See the [DSL boundary](dsl-build-and-release.md) and
-[third-party notices](../THIRD_PARTY_NOTICES.md). Updating this guide does
-not change that workflow or grant permission to publish old private content.
-
 ## Local first checks
 
 From the repository root with a supported interpreter for Suite tooling:

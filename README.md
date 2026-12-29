@@ -187,10 +187,6 @@ definitions, research queries and derived artifacts remain proprietary and
 are excluded from the intended public distribution. Users can create and
 run their own definitions and models using the supplied tools.
 
-**Publication note:** The existing DSL release job has not yet been adapted
-to this exclusion policy. Public release publication must wait until the
-release boundary is enforced.
-
 MarketForge Suite is intended for research, development and historical
 evaluation. It is not a brokerage service or a guarantee of future trading
 performance.

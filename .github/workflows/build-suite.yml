@@ -89,12 +89,6 @@ jobs:
       linux_runner: ${{ steps.release_plan.outputs.linux_runner }}
       tool_python: ${{ steps.release_plan.outputs.tool_python }}
       package_matrix: ${{ steps.release_plan.outputs.package_matrix }}
-      dsl_models_repository: ${{ steps.release_plan.outputs.dsl_models_repository }}
-      dsl_models_ref: ${{ steps.release_plan.outputs.dsl_models_ref }}
-      dsl_models_path: ${{ steps.release_plan.outputs.dsl_models_path }}
-      dsl_orchestrations_repository: ${{ steps.release_plan.outputs.dsl_orchestrations_repository }}
-      dsl_orchestrations_ref: ${{ steps.release_plan.outputs.dsl_orchestrations_ref }}
-      dsl_orchestrations_path: ${{ steps.release_plan.outputs.dsl_orchestrations_path }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -175,71 +169,6 @@ jobs:
       release_version: ${{ needs.draft.outputs.version }}
       lock_asset_digest: ${{ needs.draft.outputs.lock_asset_digest }}
     secrets: inherit
-  dsl-release:
-    needs: [draft, python-release]
-    permissions:
-      contents: write
-    runs-on: ${{ needs.draft.outputs.linux_runner }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.draft.outputs.source_commit }}
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ needs.draft.outputs.tool_python }}
-          architecture: x64
-      - name: Retrieve locked release inputs
-        id: resume
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
-          MF_VERSION: ${{ needs.draft.outputs.version }}
-          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
-          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
-          MF_RUNNER: ${{ needs.draft.outputs.linux_runner }}
-        run: |
-          python -I tools/release_lock.py get
-          python -I tools/release_package_bundle.py fetch dsl
-      - uses: actions/checkout@v7
-        if: steps.resume.outputs.reused != 'true'
-        with:
-          repository: ${{ needs.draft.outputs.dsl_models_repository }}
-          ref: ${{ needs.draft.outputs.dsl_models_ref }}
-          path: ${{ needs.draft.outputs.dsl_models_path }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        if: steps.resume.outputs.reused != 'true'
-        with:
-          repository: ${{ needs.draft.outputs.dsl_orchestrations_repository }}
-          ref: ${{ needs.draft.outputs.dsl_orchestrations_ref }}
-          path: ${{ needs.draft.outputs.dsl_orchestrations_path }}
-          token: ${{ secrets.SUITE_READ_TOKEN || github.token }}
-          persist-credentials: false
-      - name: Install DSL compilers in a fresh offline runtime
-        if: steps.resume.outputs.reused != 'true'
-        shell: bash
-        run: |
-          python -I tools/install_dsl_runtime.py \
-            --artifact dsl-python \
-            --venv dsl-venv \
-            --provenance dsl-python-runtime.json \
-            --require-selection
-      - name: Validate locked DSL sources, build YAML and package release archive
-        if: steps.resume.outputs.reused != 'true'
-        run: dsl-venv/bin/python -I tools/run_dsl_release.py --lock .marketforge/lock.json --output-dir dsl-release --runtime-provenance dsl-python-runtime.json
-      - name: Store successful release outputs
-        if: steps.resume.outputs.reused != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
-          MF_VERSION: ${{ needs.draft.outputs.version }}
-          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
-          MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
-          MF_RUNNER: ${{ needs.draft.outputs.linux_runner }}
-        run: python -I tools/release_package_bundle.py publish dsl
   packages-release:
     needs: [draft, python-release, cpp-release]
     strategy:
@@ -344,7 +273,7 @@ jobs:
           MF_RUNNER: ${{ matrix.os }}
         run: python -I tools/release_assembly.py publish
   assemble-release:
-    needs: [draft, python-release, cpp-release, dsl-release, packages-release, verify-release]
+    needs: [draft, python-release, cpp-release, packages-release, verify-release]
     runs-on: ${{ needs.draft.outputs.linux_runner }}
     permissions:
       contents: write
@@ -371,7 +300,7 @@ jobs:
           python -I tools/release_lock.py get
           python -I tools/release_assembly.py assemble
   finalize-release:
-    needs: [draft, python-release, cpp-release, dsl-release, packages-release, verify-release, assemble-release]
+    needs: [draft, python-release, cpp-release, packages-release, verify-release, assemble-release]
     if: ${{ success() && inputs.stable_release_id == '' }}
     runs-on: ${{ needs.draft.outputs.linux_runner }}
     permissions:

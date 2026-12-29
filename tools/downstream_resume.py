@@ -12,10 +12,6 @@ from release_lock import ASSET
 def inputs(lock, mode, runner):
     if runner not in (lock['build']['linux_runner'], lock['build']['windows_runner']):
         raise ValueError('Unknown runner')
-    if mode == 'dsl':
-        if runner != lock['build']['linux_runner']:
-            raise ValueError('DSL requires Linux')
-        return [f"marketforge-python-{runner}-{lock['build']['tool_python']}-base.zip"]
     if mode == 'installer':
         return [f'marketforge-cpp-{runner}.zip'] + [
             f'marketforge-python-{runner}-{minor}-{profile}.zip'
@@ -26,8 +22,7 @@ def inputs(lock, mode, runner):
 
 
 def outputs(mode, runner):
-    return {'dsl': ['marketforge-dsl.zip', 'marketforge-dsl-runtime.zip'],
-            'installer': [f'marketforge-installers-{runner}.zip'],
+    return {'installer': [f'marketforge-installers-{runner}.zip'],
             'verify': [f'marketforge-validation-{runner}.zip']}[mode]
 
 

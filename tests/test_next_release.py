@@ -86,9 +86,9 @@ class NextReleaseTests(unittest.TestCase):
         manifest_path = PREFIX + '/contents/suite.json' + suffix
         receipt = json.loads(base64.b64decode(api.responses[receipt_path]['content']))
         candidate = receipt['candidate']
-        candidate.pop('dsl_sources')
+        candidate.pop('dsl_sources', None)
         stable = json.loads(base64.b64decode(api.responses[manifest_path]['content']))
-        stable.pop('dsl_sources')
+        stable.pop('dsl_sources', None)
         stable['promotion']['candidate_digest'] = mf.digest(candidate)
         api.responses[receipt_path] = content(receipt)
         api.responses[manifest_path] = content(stable)
@@ -97,12 +97,6 @@ class NextReleaseTests(unittest.TestCase):
         new, result = nr.plan(api, REPO, current, 'minor')
         self.assertEqual(new, current)
         self.assertFalse(result['changed'])
-        with self.assertRaisesRegex(ValueError, 'DSL'):
-            mf.validate(candidate, locked=True)
-        candidate['version'] = 'v1.1.0-rc1'
-        with self.assertRaises(ValueError):
-            mf.validate(candidate, locked=True, historical_receipt=True)
-
     def test_numeric_version_order_and_pagination(self):
         api = API('v1.10.0')
         endpoint = PREFIX + '/releases?per_page=100&page='

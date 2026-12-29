@@ -114,18 +114,6 @@
   "verification": {
     "upgrade_from": "v1.0.0"
   },
-  "dsl_sources": {
-    "models": {
-      "repository": "develloup/mt5-models",
-      "ref": "main",
-      "path": "dsl-sources/mt5-models"
-    },
-    "orchestrations": {
-      "repository": "develloup/mt5-orchestrations",
-      "ref": "main",
-      "path": "dsl-sources/mt5-orchestrations"
-    }
-  },
   "inference_backends": {
     "lightgbm": "v4.7.0",
     "xgboost": "v3.1.3",

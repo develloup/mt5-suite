@@ -233,22 +233,7 @@ jobs:
           if [[ -f .marketforge/reuse-wheels.json ]]; then
             args+=(--reuse-wheelhouse .marketforge/reuse-wheels)
           fi
-          # Only the Linux tool-Python base profile feeds the P32 DSL job.
-          # Keep its *validated* offline wheelhouse; other matrix cells retain
-          # the existing disk-cleanup behavior.
-          if [[ "${{ matrix.os }}" == "${{ needs.plan.outputs.linux_runner }}" && \
-                "${{ matrix.python }}" == "${{ needs.plan.outputs.tool_python }}" && \
-                "${{ matrix.profile }}" == "base" ]]; then
-            args+=(--keep-wheelhouse)
-          fi
           python -I tools/validate_python_suite.py --manifest .marketforge/python.json --profile "${{ matrix.profile }}" --output validation/run "${args[@]}"
-          # Only after the entire Python base validation succeeds, reduce the
-          # retained wheelhouse by an offline pip dependency-resolution dry run.
-          if [[ "${{ matrix.os }}" == "${{ needs.plan.outputs.linux_runner }}" && \
-                "${{ matrix.python }}" == "${{ needs.plan.outputs.tool_python }}" && \
-                "${{ matrix.profile }}" == "base" ]]; then
-            python -I tools/minimize_dsl_wheelhouse.py --artifact validation
-          fi
       - name: Store validated Python packages in draft
         if: success() && inputs.release_id != '' && steps.reuse.outputs.reused != 'true'
         env:

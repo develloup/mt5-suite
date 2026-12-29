@@ -15,7 +15,7 @@ class FinalizeTests(unittest.TestCase):
         lock = {'version': 'v1.1.0-rc1', 'build': {'linux_runner': 'linux', 'windows_runner': 'windows'},
                 'python': {'supported_versions': ['3.14'], 'profiles': ['base']}}
         cells = f.mf.expected_cells(lock)
-        names = [f.ASSET, 'marketforge-dsl-runtime.zip'] + [n + '.zip' for n in cells]
+        names = [f.ASSET] + [n + '.zip' for n in cells]
         digest = 'sha256:' + 'a'*64
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); folder = root / 'evidence'; folder.mkdir()

@@ -51,14 +51,15 @@ def assemble(store, lock, root):
         return row
     names = mf.expected_cells(lock)
     index = {name: assets[name]['digest'] for name in
-             [ASSET, 'marketforge-dsl-runtime.zip'] + [n + '.zip' for n in names]}
+             [ASSET] + (['marketforge-dsl-runtime.zip'] if lock.get('dsl_sources') else []) + [n + '.zip' for n in names]}
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         tmp = Path(tmp)
         for name in names:
             retrieve(store, name, tmp / 'cells' / name, assets)
-        retrieve(store, 'marketforge-dsl-runtime', tmp / 'runtime', assets)
-        if (tmp / 'runtime/dsl-python-runtime.json').read_bytes() != (tmp / 'cells/marketforge-dsl/dsl-python-runtime.json').read_bytes():
-            raise ValueError('DSL runtime evidence differs')
+        if lock.get('dsl_sources'):
+            retrieve(store, 'marketforge-dsl-runtime', tmp / 'runtime', assets)
+            if (tmp / 'runtime/dsl-python-runtime.json').read_bytes() != (tmp / 'cells/marketforge-dsl/dsl-python-runtime.json').read_bytes():
+                raise ValueError('DSL runtime evidence differs')
         evidence = tmp / 'evidence'
         mf.collect(lock, tmp / 'cells', evidence, copy_cells=False)
         if lock.get('promotion') and mf.read(evidence / 'python-dependencies.json') != lock['python_dependencies']:

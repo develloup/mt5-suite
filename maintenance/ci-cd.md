@@ -61,7 +61,6 @@ your active production or development source directories for release stamping.
 | [Prepare Next Release](../.github/workflows/prepare-next-release.yml) | Manual version plan; dry run by default, optional review PR |
 | [Release Suite](../.github/workflows/release-suite.yml) | Manual stable promotion/resume, with explicit credential and evidence gates |
 | [Diagnose Windows Installation](../.github/workflows/diagnose-windows-installation.yml) | Read-only retrieval of identified release installer for diagnostic qualification |
-| [Rebuild Published DSL Release](../.github/workflows/rebuild-dsl-release.yml) | Manual historical verification, subject to private content boundary |
 | [Documentation](../.github/workflows/docs.yml) | Documentation-path push/PR checks; manual Pages deployment after review |
 
 Do not trigger expensive CI builds merely to view documentation. The runner
@@ -80,22 +79,17 @@ flowchart TD
     Preflight --> Draft
     Draft --> Python["Python matrix"]
     Draft --> Cpp["Native matrix"]
-    Python --> DSL["Legacy DSL compilation"]
     Python --> Packages["Platform installer packaging"]
     Cpp --> Packages
     Packages --> Verify["Installed qualification"]
     Python --> Assembly["Assembly / evidence"]
     Cpp --> Assembly
-    DSL --> Assembly
     Verify --> Assembly
     Assembly --> RC["RC finalization (RC only)"]
     Assembly --> Stable["Stable publication (Release Suite)"]
 ```
 
-The diagram shows the current checked-in integration, including the legacy
-DSL branch that must be separated before publishing new releases. It
-does not imply that private configuration artifacts are permitted in
-public releases. See [DSL publication boundary](dsl-build-and-release.md).
+Private configuration repositories are not part of the release graph. See [DSL publication boundary](dsl-build-and-release.md).
 
 ## Artifact identity and transport
 

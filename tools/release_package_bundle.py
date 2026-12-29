@@ -27,40 +27,31 @@ def fetch_inputs(store, lock, mode, runner, root):
     if runner not in (lock['build']['linux_runner'], lock['build']['windows_runner']):
         raise ValueError('Unknown runner')
     assets = store.assets()
-    if mode == 'dsl':
-        if runner != lock['build']['linux_runner']:
-            raise ValueError('DSL requires Linux')
-        name = f"marketforge-python-{runner}-{lock['build']['tool_python']}-base"
-        retrieve(store, name, root / 'dsl-python', assets)
-    else:
-        retrieve(store, f'marketforge-cpp-{runner}', root / 'package-input/native', assets)
-        for minor in lock['python']['supported_versions']:
-            for profile in lock['python']['profiles']:
-                name = f'marketforge-python-{runner}-{minor}-{profile}'
-                retrieve(store, name, root / 'package-input/python' / name, assets)
+    if mode != 'installer':
+        raise ValueError('Unknown package mode')
+    retrieve(store, f'marketforge-cpp-{runner}', root / 'package-input/native', assets)
+    for minor in lock['python']['supported_versions']:
+        for profile in lock['python']['profiles']:
+            name = f'marketforge-python-{runner}-{minor}-{profile}'
+            retrieve(store, name, root / 'package-input/python' / name, assets)
 
 
 def publish_outputs(store, mode, runner, root, record=None):
     root = Path(root)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        if mode == 'dsl':
-            outputs = [('marketforge-dsl', root / 'dsl-release')]
-            runtime = tmp / 'runtime'
-            runtime.mkdir()
-            shutil.copy2(root / 'dsl-python-runtime.json', runtime)
-            outputs.append(('marketforge-dsl-runtime', runtime))
-        else:
-            source = root / 'suite-packaging'
-            stage = tmp / 'installer'
-            stage.mkdir()
-            shutil.copytree(source / 'dist', stage / 'dist')
-            for path in source.glob('*.json'):
-                shutil.copy2(path, stage)
-            if not any(p.is_file() for p in (stage / 'dist').iterdir()):
-                raise ValueError('Missing installer')
-            stage_replay_fixture(root / 'package-input/native', stage)
-            outputs = [(f'marketforge-installers-{runner}', stage)]
+        if mode != 'installer':
+            raise ValueError('Unknown package mode')
+        source = root / 'suite-packaging'
+        stage = tmp / 'installer'
+        stage.mkdir()
+        shutil.copytree(source / 'dist', stage / 'dist')
+        for path in source.glob('*.json'):
+            shutil.copy2(path, stage)
+        if not any(p.is_file() for p in (stage / 'dist').iterdir()):
+            raise ValueError('Missing installer')
+        stage_replay_fixture(root / 'package-input/native', stage)
+        outputs = [(f'marketforge-installers-{runner}', stage)]
         for name, directory in outputs:
             if not any(p.is_file() for p in directory.rglob('*')):
                 raise ValueError(f'Empty output: {name}')
@@ -74,7 +65,7 @@ def publish_outputs(store, mode, runner, root, record=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['fetch', 'publish'])
-    parser.add_argument('mode', choices=['dsl', 'installer'])
+    parser.add_argument('mode', choices=['installer'])
     args = parser.parse_args()
     store = ReleaseArtifactStore(os.environ['GITHUB_REPOSITORY'], int(os.environ['MF_RELEASE_ID']),
                                  os.environ['MF_VERSION'], os.environ['MF_COMMIT'])
