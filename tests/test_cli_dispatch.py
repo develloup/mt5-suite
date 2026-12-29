@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import venv
 from unittest.mock import patch
+from component_metadata_fixture import freeze_with_runtime
 
 ROOT=Path(__file__).resolve().parents[1]
 def load(name,path):
@@ -30,7 +31,7 @@ class CliDispatchTests(unittest.TestCase):
         root=base/'Installed CLI ü';user=base/'User data ü';caller=base/'Caller ü';caller.mkdir()
         foreign=base/'foreign';(foreign/'bin').mkdir(parents=True)
         manifest=mf.read(ROOT/'suite.json')
-        lock=mf.freeze(manifest,'a'*40,lambda *_:'b'*40)
+        lock=freeze_with_runtime(mf, manifest,'a'*40,lambda *_:'b'*40)
         minor=f'{sys.version_info.major}.{sys.version_info.minor}'
         config={'runtime_layout':mf.MANAGED_LAYOUT,'version':lock['version'],'lock_digest':mf.digest(lock),
                 'supported_versions':[minor],'python_version':mf.versions(lock['version'])['python'],

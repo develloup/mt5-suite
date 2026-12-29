@@ -69,6 +69,11 @@ jobs:
             gh release download $old --repo $env:GITHUB_REPOSITORY --pattern ("marketforge-{0}-windows-x64-setup.exe" -f $old) --dir installer-input/previous-release
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      - name: Fetch pinned qualification source for upgrade diagnostics
+        if: inputs.mode == 'upgrade'
+        env:
+          GH_TOKEN: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+        run: python -I tools/fetch_dukascopy_qualification.py
       - name: Diagnose the exact installer without release credentials
         if: inputs.mode == 'native'
         run: python -X utf8 -I tools/check_installation.py --execute --diagnose-native --installers installer-input --output installation-validation

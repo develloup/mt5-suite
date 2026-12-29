@@ -21,7 +21,7 @@ reader=load('suite_reader',ROOT/'tools/read_suite.py');mf=check.mf
 class RunnerAndInstallationTests(unittest.TestCase):
     def manifest(self):
         value=mf.read(ROOT/'suite.json');value['version']='v1.0.0-rc1'
-        value['verification']={'upgrade_from':None};value.pop('inference_backends',None);value.pop('runtime_layout',None);return value
+        value['verification']={'upgrade_from':None};value.pop('inference_backends',None);value.pop('runtime_layout',None);value["build"].pop("dukascopy_qualification_source", None);value["build"].pop("external_runtime_source", None);return value
 
     def lock(self):return mf.freeze(self.manifest(),'a'*40,lambda repo,ref:'b'*40)
 
@@ -156,7 +156,9 @@ class RunnerAndInstallationTests(unittest.TestCase):
     def test_diagnostic_workflow_is_read_only_and_never_qualifies_release(self):
         workflow=(ROOT/'.github/workflows/diagnose-windows-installation.yml').read_text()
         self.assertIn('contents: write',workflow) # draft visibility
-        self.assertEqual(workflow.count('GH_TOKEN:'),1)
+        self.assertEqual(workflow.count('GH_TOKEN:'),2)
+        self.assertIn('GH_TOKEN: ${{ secrets.SUITE_READ_TOKEN || github.token }}',workflow)
+        self.assertNotIn('GH_TOKEN:',workflow.split('      - name: Diagnose the exact installer without release credentials',1)[1])
         self.assertIn('--execute --diagnose-native',workflow)
         self.assertIn('--execute --diagnose-upgrade',workflow)
         self.assertIn('gh release download',workflow)

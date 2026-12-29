@@ -1,3 +1,4 @@
+from component_metadata_fixture import freeze_with_runtime
 """P6 native GUI and activated terminal contracts."""
 import importlib.util
 import json
@@ -27,7 +28,7 @@ mf=package.mf
 
 class LauncherTests(unittest.TestCase):
     def config(self,root):
-        lock=mf.freeze(mf.read(ROOT/'suite.json'),'a'*40,lambda *_:'b'*40)
+        lock=freeze_with_runtime(mf, mf.read(ROOT/'suite.json'),'a'*40,lambda *_:'b'*40)
         config={'runtime_layout':mf.MANAGED_LAYOUT,'version':lock['version'],'lock_digest':mf.digest(lock),
                 'supported_versions':[f'{sys.version_info.major}.{sys.version_info.minor}'],'entry_points':{},
                 'dukascopy_node':lock['build']['dukascopy_node']}

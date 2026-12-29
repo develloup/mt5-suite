@@ -32,7 +32,7 @@ class API:
         historical = fixture(base + '-rc2')
         if nr.parts(base) < (1, 1, 0):
             historical['components'].pop('indicator_cpp')
-        historical.pop("inference_backends", None);historical.pop("runtime_layout", None)
+        historical.pop("inference_backends", None);historical.pop("runtime_layout", None);historical["build"].pop("dukascopy_qualification_source", None);historical["build"].pop("external_runtime_source", None)
         candidate = mf.freeze(historical, 'a' * 40, lambda *_: 'b' * 40)
         candidate['python_dependencies'] = {
             cell: {name: mf.versions(candidate['version'])['python'] for name in nr.release.OWN_PYTHON}

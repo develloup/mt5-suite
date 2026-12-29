@@ -26,7 +26,7 @@ mf=pack.mf
 class InstallerTests(unittest.TestCase):
     def fixture(self,root,platform='linux'):
         manifest=mf.read(ROOT/'suite.json');manifest['version']='v1.0.0-rc1'
-        manifest['components'].pop('indicator_cpp',None);manifest.pop('promotion',None);manifest.pop('python_dependencies',None);manifest['verification']={'upgrade_from':None};manifest.pop('inference_backends',None);manifest.pop('runtime_layout',None)
+        manifest['components'].pop('indicator_cpp',None);manifest.pop('promotion',None);manifest.pop('python_dependencies',None);manifest['verification']={'upgrade_from':None};manifest.pop('inference_backends',None);manifest.pop('runtime_layout',None);manifest["build"].pop("dukascopy_qualification_source", None);manifest["build"].pop("external_runtime_source", None)
         for entry in manifest['components'].values():entry.pop('commit',None);entry['ref']='main'
         lock=mf.freeze(manifest,'a'*40,lambda repo,ref:'b'*40)
         native=root/'native';python=root/'python';payload=root/'native-tree';(payload/'bin').mkdir(parents=True)

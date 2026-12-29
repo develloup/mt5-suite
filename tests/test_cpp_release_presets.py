@@ -50,7 +50,7 @@ class CppReleasePresetsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ten"):
             mf.validate(missing)
         missing["version"] = "v1.0.0"
-        missing.pop("inference_backends", None);missing.pop("runtime_layout", None)
+        missing.pop("inference_backends", None);missing.pop("runtime_layout", None);missing["build"].pop("dukascopy_qualification_source", None);missing["build"].pop("external_runtime_source", None)
         missing["verification"] = {"upgrade_from": None}
         historic = mf.freeze(missing, "a"*40, lambda *_: "b"*40)
         self.assertEqual(len(historic["components"]), 9)
@@ -121,7 +121,7 @@ class CppReleasePresetsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()
             locked = mf.freeze(mf.read(ROOT/"suite.json"), "a"*40, lambda *_: "b"*40)
-            locked.pop("inference_backends", None);locked.pop("runtime_layout", None)
+            locked.pop("inference_backends", None);locked.pop("runtime_layout", None);locked["build"].pop("dukascopy_qualification_source", None);locked["build"].pop("external_runtime_source", None)
             windows = sys.platform == "win32"
             suffix = ".dll" if windows else ".so"
             folder = root/("bin" if windows else "lib")
@@ -150,7 +150,7 @@ class CppReleasePresetsTests(unittest.TestCase):
     def test_packaging_rejects_missing_indicator_version_evidence(self):
         pack = load("package_suite")
         locked = mf.freeze(mf.read(ROOT/"suite.json"), "a"*40, lambda *_: "b"*40)
-        locked.pop("inference_backends", None);locked.pop("runtime_layout", None)
+        locked.pop("inference_backends", None);locked.pop("runtime_layout", None);locked["build"].pop("dukascopy_qualification_source", None);locked["build"].pop("external_runtime_source", None)
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             native = root/"native"; native.mkdir()

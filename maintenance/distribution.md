@@ -87,8 +87,17 @@ supplied official archive through `--node-archive`, but the same pinned
 hash verification remains mandatory.
 
 `runtime/dukascopy` contains the frozen downloader npm dependency graph,
-production modules, selected JavaScript CLI and metadata. The Linux
-release controller resolves the transitive npm lock once against the
+production modules, selected JavaScript CLI and metadata. The maintained
+Suite manifest selects `build.external_runtime_source = "component"`;
+Common Python owns the exact downloader package requirement. During freeze,
+the controller reads `tool.marketforge.external-runtime.dukascopy.package`
+from `pyproject.toml` at the pinned Common commit. A missing, unsupported,
+unpinned or conflicting requirement fails before npm resolution. The Suite
+must not independently pin `build.dukascopy_node` in the maintained manifest.
+The frozen lock retains that field as a validated, generated projection for
+installer compatibility; older locks without the source policy remain valid.
+
+The Linux release controller resolves the transitive npm lock once against the
 verified Node archive, binds its canonical digest to the Suite lock
 and retains it for draft recovery/stable promotion. Reuse from an earlier
 RC requires matching Node archive pins and downloader version plus a
@@ -96,6 +105,40 @@ verified graph. The packager consumes that graph with npm ci; it does not
 resolve new versions. An explicit `--dukascopy-lock` asserts equality with
 the frozen graph. Network retrieval of pinned tarballs at packaging time
 may still be required.
+
+To update the downloader, edit Common Python's
+`external_runtime.dukascopy.version` in `paths/conventions.json`, run its
+`python scripts/sync_conventions.py` and commit the updated projections.
+Freeze a new Suite candidate with that component commit. Do not edit the
+Suite manifest or tests to specify the package version; use a new candidate
+identity if the previous baseline was frozen. Stable promotion preserves
+the entire RC npm graph. This adapter currently accepts exact stable
+Dukascopy versions (positive major, numeric minor and patch), not npm
+ranges, tags, or prerelease versions. Node archive version/hash changes are
+still Suite-owned runtime provisioning changes.
+
+### Component-owned offline downloader test
+
+`build.dukascopy_qualification_source = "component-v2"` selects the Common
+Python test at `tests/test_dukascopy_private_runtime_integration.py` from
+its frozen commit. The installer qualification fetches that one source
+file before running installed programs, verifies its Git blob identity,
+and executes it with the installed wheel's isolated Python interpreter
+and the exact bundled Node executable. This test is required on fresh
+installation and on upgrade (when configured); failure, missing source,
+or missing evidence fails qualification. It does not install pytest or
+ship test code in the production payload. Local Common pytest runs also
+exercise the same test when Node is available (`MT5_TEST_NODE` can specify
+an executable). No provider requests occur. The Suite's own probe only
+checks the installed venv, marker, package version and Node/CLI resolution.
+The release evidence separates `integration` (installed wheel/runtime
+identity and marker resolution) from `component_test` (pinned repository,
+commit, test path, package and successful process exit). Component-specific
+assertions and diagnostics belong to Common and its command log; the Suite
+no longer requires particular tick counts or coverage results. The legacy
+`component` policy retains the combined S2a report contract. Historical locks
+without either policy fetch their original Suite probe from the pinned Suite
+commit. Both historical contracts remain verifiable.
 
 Retain package-lock, runtime identities, inventories of notices/license
 files and SHA-256 evidence for installed files. Missing license declarations

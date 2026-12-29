@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from test_dukascopy_runtime import fixture_lock
+from component_metadata_fixture import TEST_VERSION, freeze_with_runtime
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('check_installation_duka',ROOT/'tools/check_installation.py')
@@ -18,8 +19,8 @@ duka=mf.load_tool('dukascopy_runtime')
 
 def baseline():
     manifest=mf.read(ROOT/'suite.json');manifest['verification']={'upgrade_from':None}
-    lock=mf.freeze(manifest,'a'*40,lambda *_:'b'*40)
-    lock['dukascopy_lock']=duka.make_record(fixture_lock(),'1.52.0')
+    lock=freeze_with_runtime(mf, manifest,'a'*40,lambda *_:'b'*40)
+    lock['dukascopy_lock']=duka.make_record(fixture_lock(),TEST_VERSION)
     return lock
 
 
@@ -36,12 +37,12 @@ def fixture(root,lock,platform):
     project=root/'runtime/dukascopy';module=project/'node_modules/dukascopy-node'
     module.mkdir(parents=True);(module/'cli.js').write_bytes(b'cli')
     duka.write_json(project/'package-lock.json',lock['dukascopy_lock']['package_lock'])
-    duka.write_json(module/'package.json',{'name':'dukascopy-node','version':'1.52.0','bin':'cli.js'})
+    duka.write_json(module/'package.json',{'name':'dukascopy-node','version':TEST_VERSION,'bin':'cli.js'})
     duka.write_json(project/'licenses.json',{'packages':{'node_modules/dukascopy-node':{
-        'version':'1.52.0','installed':True,'notice_files':{},'license':'MIT','review_required':True}}})
+        'version':TEST_VERSION,'installed':True,'notice_files':{},'license':'MIT','review_required':True}}})
     duka.write_json(project/'SHA256SUMS.json',{p.relative_to(project).as_posix():mf.file_sha256(p)
                     for p in project.rglob('*') if p.is_file()})
-    record={'package':'dukascopy-node@1.52.0','entry':'node_modules/dukascopy-node/cli.js',
+    record={'package':f'dukascopy-node@{TEST_VERSION}','entry':'node_modules/dukascopy-node/cli.js',
             'package_lock_source':'suite-lock','package_lock_sha256':lock['dukascopy_lock']['package_lock_sha256'],
             'license_inventory_sha256':mf.file_sha256(project/'licenses.json'),
             'file_inventory_sha256':mf.file_sha256(project/'SHA256SUMS.json')}
@@ -49,11 +50,21 @@ def fixture(root,lock,platform):
     return node_record,record,probe
 
 
-def common_report(lock):
+def legacy_common_report(lock):
     return {'package':lock['dukascopy_lock']['package'],'common_version':mf.versions(lock['version'])['python'],
             'provider':'offline-js-fixture','parquet_ticks':2,**dict.fromkeys(
                 ('marker_resolution','foreign_configuration_rejected','missing_node_rejected','missing_cli_rejected',
                  'isolated_child','coverage_complete','repeat_skipped','child_failure_rejected'),True)}
+
+
+def common_report(lock):
+    if lock['build'].get('dukascopy_qualification_source')!='component-v2':
+        return legacy_common_report(lock)
+    return {'integration':{'package':lock['dukascopy_lock']['package'],
+                           'common_version':mf.versions(lock['version'])['python'],
+                           'marker_resolution':True},
+            'component_test':{'source':mf.dukascopy_component_test_identity(lock),
+                              'package':lock['dukascopy_lock']['package'],'passed':True}}
 
 
 class DukascopyQualificationTests(unittest.TestCase):
@@ -172,23 +183,102 @@ class DukascopyQualificationTests(unittest.TestCase):
                     bad=copy.deepcopy(evidence);bad['terminal_phases']={}
                     with self.assertRaisesRegex(ValueError,'Missing terminal qualification phases'):
                         mf.verify_installation_evidence(lock,bad,root,platform)
-                    bad=copy.deepcopy(evidence);bad['dukascopy_common_phases']['fresh']['repeat_skipped']=False
+                    bad=copy.deepcopy(evidence);bad['dukascopy_common_phases']['fresh']['component_test']['passed']=False
                     with self.assertRaisesRegex(ValueError,'Common/Dukascopy'):
                         mf.verify_installation_evidence(lock,bad,root,platform)
 
     def test_common_qualification_requires_real_installed_interpreter_and_unique_report(self):
         lock=baseline()
         verifier=object.__new__(check.Verification);verifier.lock=lock;verifier.checked={}
-        verifier.evidence={'payloads':{'fresh':'checksum'}};verifier.env={'MARKETFORGE_INSTALL_ROOT':'foreign','PATH':'system'}
+        verifier.evidence={'payloads':{'fresh':'checksum'}};verifier.env={'MARKETFORGE_INSTALL_ROOT':'foreign','PATH':'system','GH_TOKEN':'secret'}
+        verifier.windows=False
         report=common_report(lock);exe=Path('venv/bin/python');root=Path('installed ü')
-        with patch.object(verifier,'command',return_value='[DUKASCOPY_COMMON] '+json.dumps(report)) as command:
-            verifier.dukascopy_common(exe,{'python_version':report['common_version']},root)
-        self.assertEqual(command.call_args.args[0][:4],[exe,'-X','utf8','-I'])
-        self.assertNotIn('MARKETFORGE_INSTALL_ROOT',command.call_args.kwargs['env'])
-        self.assertEqual(verifier.evidence['dukascopy_common_phases']['fresh'],report)
-        with patch.object(verifier,'command',return_value='unexpected'):
-            with self.assertRaisesRegex(ValueError,'Missing unique'):
-                verifier.dukascopy_common(exe,{'python_version':report['common_version']},root)
+        integration=report['integration']
+        component={'package':integration['package'],'arbitrary_component_diagnostics':{'count':42}}
+        responses=['[DUKASCOPY_COMMON] '+json.dumps(integration),'[DUKASCOPY_COMPONENT_TEST] '+json.dumps(component)]
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/'component.py';source.touch();verifier.dukascopy_test=source
+            with patch.object(verifier,'command',side_effect=responses) as command:
+                verifier.dukascopy_common(exe,{'python_version':integration['common_version']},root)
+            self.assertEqual(command.call_count,2)
+            for call in command.call_args_list:
+                self.assertEqual(call.args[0][:4],[exe,'-X','utf8','-I'])
+                self.assertNotIn('MARKETFORGE_INSTALL_ROOT',call.kwargs['env'])
+                self.assertNotIn('GH_TOKEN',call.kwargs['env'])
+            self.assertEqual(command.call_args.args[0][4:],[source,'--node',root/'runtime/node/node'])
+            self.assertEqual(verifier.evidence['dukascopy_common_phases']['fresh'],report)
+            for broken in ('unexpected','[DUKASCOPY_COMPONENT_TEST] '+json.dumps({**component,'package':'wrong'})):
+                with patch.object(verifier,'command',side_effect=[responses[0],broken]):
+                    with self.assertRaisesRegex(ValueError,'Common/Dukascopy'):
+                        verifier.dukascopy_common(exe,{'python_version':integration['common_version']},root)
+            with patch.object(verifier,'command',side_effect=[responses[0],RuntimeError('component failed')]):
+                with self.assertRaisesRegex(RuntimeError,'component failed'):
+                    verifier.dukascopy_common(exe,{'python_version':integration['common_version']},root)
+            source.unlink()
+            with self.assertRaisesRegex(ValueError,'Missing pinned'):
+                verifier.dukascopy_common(exe,{'python_version':integration['common_version']},root)
+
+    def test_evidence_contract_is_selected_by_frozen_policy(self):
+        lock=baseline()
+        report=common_report(lock)
+        mf.verify_dukascopy_common(report,lock)
+        for field,value in (('passed',False),('package','foreign'),('source',{})):
+            bad=copy.deepcopy(report);bad['component_test'][field]=value
+            with self.assertRaisesRegex(ValueError,'Common/Dukascopy'):
+                mf.verify_dukascopy_common(bad,lock)
+        for key in ('integration','component_test'):
+            bad=copy.deepcopy(report);del bad[key]
+            with self.assertRaisesRegex(ValueError,'Common/Dukascopy'):
+                mf.verify_dukascopy_common(bad,lock)
+        bad=copy.deepcopy(report);bad['integration']['marker_resolution']=False
+        with self.assertRaisesRegex(ValueError,'Common/Dukascopy'):
+            mf.verify_dukascopy_common(bad,lock)
+        legacy=legacy_common_report(lock)
+        with self.assertRaisesRegex(ValueError,'Common/Dukascopy'):
+            mf.verify_dukascopy_common(legacy,lock)
+        for policy in ('component',None):
+            old=copy.deepcopy(lock)
+            if policy is None:old['build'].pop('dukascopy_qualification_source')
+            else:old['build']['dukascopy_qualification_source']=policy
+            mf.verify_dukascopy_common(legacy,old)
+            with self.assertRaisesRegex(ValueError,'Common/Dukascopy'):
+                mf.verify_dukascopy_common(report,old)
+            bad=copy.deepcopy(legacy);bad['repeat_skipped']=False
+            with self.assertRaisesRegex(ValueError,'Common/Dukascopy'):
+                mf.verify_dukascopy_common(bad,old)
+
+    def test_historical_qualification_uses_pinned_legacy_recipe(self):
+        lock=baseline();lock['build'].pop('dukascopy_qualification_source')
+        report=common_report(lock)
+        verifier=object.__new__(check.Verification);verifier.lock=lock;verifier.checked={}
+        verifier.evidence={'payloads':{'fresh':'checksum'}};verifier.env={}
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/'legacy.py';source.touch();verifier.dukascopy_test=source
+            with patch.object(verifier,'command',return_value='[DUKASCOPY_COMMON] '+json.dumps(report)) as command:
+                verifier.dukascopy_common(Path('python'),{'python_version':report['common_version']},Path('installed'))
+            self.assertEqual(command.call_count,1)
+            self.assertEqual(command.call_args.args[0][4],source)
+
+    def test_fetch_uses_exact_component_commit_and_checks_blob(self):
+        import base64
+        import hashlib
+        fetch=mf.load_tool('fetch_dukascopy_qualification')
+        lock=baseline();data=b'print("fixture")\n'
+        blob=hashlib.sha1(f'blob {len(data)}\0'.encode()+data).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)/'test.py'
+            for historical in (False,True):
+                if historical:lock['build'].pop('dukascopy_qualification_source')
+                entry=lock['components']['common_py']
+                repo,commit,path=('suite/repo',lock['suite_commit'],fetch.LEGACY_TEST) if historical else (entry['repository'],entry['commit'],fetch.COMPONENT_TEST)
+                response={'type':'file','path':path,'encoding':'base64','content':base64.b64encode(data).decode(),'sha':blob}
+                with patch.object(fetch,'print',create=True):
+                    loader=unittest.mock.Mock(return_value=response)
+                    self.assertTrue(fetch.fetch(lock,output,'suite/repo',loader=loader))
+                    loader.assert_called_once_with([f'repos/{repo}/contents/{path}?ref={commit}'])
+                self.assertEqual(output.read_bytes(),data)
+                with self.assertRaisesRegex(ValueError,'checksum'):
+                    fetch.fetch(lock,output,'suite/repo',loader=lambda _:dict(response,sha='0'*40))
 
 
 if __name__=='__main__':unittest.main()

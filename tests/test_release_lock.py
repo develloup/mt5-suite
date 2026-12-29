@@ -1,3 +1,4 @@
+from component_metadata_fixture import freeze_with_runtime
 import base64
 import json
 from pathlib import Path
@@ -16,9 +17,9 @@ class ReleaseLockTests(unittest.TestCase):
     def test_transfer_and_identity(self):
         commit = 'a' * 40
         manifest=mf.read(ROOT / 'suite.json')
-        lock = mf.freeze(manifest, commit, lambda *_: 'b' * 40)
+        lock = freeze_with_runtime(mf, manifest, commit, lambda *_: 'b' * 40)
         store = Mock(version=lock['version'], commit=commit)
-        version=manifest['build']['dukascopy_node']
+        version=lock['build']['dukascopy_node']
         record=mf.load_tool('dukascopy_runtime').make_record({'lockfileVersion':3,'packages':{
             '':{'dependencies':{'dukascopy-node':version}},'node_modules/dukascopy-node':{
                 'version':version,'resolved':'https://registry.npmjs.org/fixture.tgz',

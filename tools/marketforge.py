@@ -33,6 +33,9 @@ COMPONENTS = LEGACY_COMPONENTS | {'indicator_cpp'}
 SHA = re.compile(r'[0-9a-f]{40}')
 REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 VERSION = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc([1-9][0-9]*))?')
+DUKASCOPY_COMPONENT_TEST = 'tests/test_dukascopy_private_runtime_integration.py'
+DUKASCOPY_COMPONENT_POLICIES = ('component', 'component-v2')
+EXACT_NPM_VERSION = re.compile(r'[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)')
 
 
 def load_tool(name):
@@ -41,8 +44,57 @@ def load_tool(name):
     return module
 
 
+def component_dukascopy_version(lock, *, required=False):
+    """Resolve the managed downloader requirement from pinned component metadata.
+
+    The Suite owns the Node distribution, not the npm package requirement.
+    Old locks without external_runtime_source retain their historical semantics.
+    """
+    if lock['build'].get('external_runtime_source') != 'component':
+        return lock['build'].get('dukascopy_node')
+    metadata = lock['components']['common_py'].get('python_metadata')
+    if metadata is None:
+        if required:
+            raise ValueError('Missing pinned Common Python external runtime metadata')
+        return None
+    def requirement(record, key):
+        if not isinstance(record, dict) or not isinstance(record.get('external_runtime', {}), dict):
+            raise ValueError('Invalid pinned external runtime metadata: ' + key)
+        return record.get('external_runtime', {}).get('dukascopy')
+
+    runtime = requirement(metadata, 'common_py')
+    package = runtime.get('package') if isinstance(runtime, dict) else None
+    if not isinstance(package, str) or not package.startswith('dukascopy-node@'):
+        raise ValueError('Common Python must declare an exact dukascopy-node package version')
+    version = package.split('@', 1)[1]
+    if not EXACT_NPM_VERSION.fullmatch(version):
+        raise ValueError('Common Python must declare an exact dukascopy-node package version')
+    for key in PYTHON_COMPONENTS:
+        other = requirement(lock['components'][key].get('python_metadata', {}), key)
+        if other is not None and (not isinstance(other, dict) or other.get('package') != package):
+            raise ValueError('Conflicting Dukascopy runtime requirement: ' + key)
+    if not managed_layout(lock) or 'node_runtime' not in lock['build']:
+        raise ValueError('Component Dukascopy requirement needs a managed private Node.js runtime')
+    return version
+
+
+def project_component_runtime(lock, *, required=False):
+    """Freeze a compatibility projection for existing installers and readers."""
+    if lock['build'].get('external_runtime_source') == 'component':
+        version = component_dukascopy_version(lock, required=required)
+        if version is not None:
+            previous = lock['build'].get('dukascopy_node', version)
+            if previous != version:
+                raise ValueError('Frozen Dukascopy version differs from component metadata')
+            lock['build']['dukascopy_node'] = version
+    return lock
+
+
 def dukascopy_record(lock, *, required=False):
     version=lock.get('build',{}).get('dukascopy_node') if managed_layout(lock) else None
+    if required and lock.get('build', {}).get('external_runtime_source') == 'component':
+        if version != component_dukascopy_version(lock, required=True):
+            raise ValueError('Missing or inconsistent frozen Dukascopy requirement')
     if 'dukascopy_lock' not in lock:
         if version and required:raise ValueError('Missing frozen Dukascopy lock; freeze a new release baseline')
         return None
@@ -52,6 +104,7 @@ def dukascopy_record(lock, *, required=False):
 
 def freeze_dukascopy(lock, *, resolver=None, reuse=None):
     """Preserve any validated baseline; otherwise resolve exactly once."""
+    project_component_runtime(lock, required=True)
     version=lock['build'].get('dukascopy_node') if managed_layout(lock) else None
     if not version:return lock
     if dukascopy_record(lock):return lock
@@ -229,7 +282,32 @@ def verify_private_runtime_probe(report,identity,platform):
         raise ValueError('Incomplete installed private runtime qualification: '+platform)
 
 
+def dukascopy_component_test_identity(lock):
+    entry=lock['components']['common_py']
+    return {'repository':entry['repository'],'commit':entry['commit'],
+            'path':DUKASCOPY_COMPONENT_TEST}
+
+
+def verify_dukascopy_integration(report,lock):
+    expected={'package':lock['dukascopy_lock']['package'],
+              'common_version':versions(lock['version'])['python'],
+              'marker_resolution':True}
+    if not isinstance(report,dict) or report != expected or report.get('marker_resolution') is not True:
+        raise ValueError('Incomplete installed Common/Dukascopy integration')
+
+
 def verify_dukascopy_common(report,lock):
+    if lock['build'].get('dukascopy_qualification_source')=='component-v2':
+        if not isinstance(report,dict) or set(report)!={'integration','component_test'}:
+            raise ValueError('Incomplete installed Common/Dukascopy evidence')
+        verify_dukascopy_integration(report['integration'],lock)
+        receipt=report['component_test']
+        expected={'source':dukascopy_component_test_identity(lock),
+                  'package':lock['dukascopy_lock']['package'],'passed':True}
+        if (not isinstance(receipt,dict) or receipt!=expected or receipt.get('passed') is not True):
+            raise ValueError('Incomplete installed Common/Dukascopy component test evidence')
+        return
+    # Frozen historical locks retain their original evidence contract.
     if (report.get('package')!=lock['dukascopy_lock']['package']
             or report.get('common_version')!=versions(lock['version'])['python']
             or report.get('provider')!='offline-js-fixture' or report.get('parquet_ticks')!=2
@@ -653,10 +731,29 @@ def validate(value, locked=False, *, historical_receipt=False):
                 or any(not isinstance(sha,str) or not re.fullmatch(r'[a-f0-9]{64}',sha)
                        for sha in node['sha256'].values())):
             raise ValueError('build.node_runtime must pin a Node.js version and both x64 archive SHA-256 values')
+    if build.get('dukascopy_qualification_source') not in (None, *DUKASCOPY_COMPONENT_POLICIES):
+        raise ValueError('Unknown Dukascopy qualification source')
+    if (build.get('dukascopy_qualification_source') in DUKASCOPY_COMPONENT_POLICIES
+            and build.get('external_runtime_source') != 'component'):
+        raise ValueError('Component qualification requires component runtime metadata')
+    if build.get('external_runtime_source') not in (None, 'component'):
+        raise ValueError('Unknown external runtime source')
+    if build.get('external_runtime_source') == 'component':
+        if value['python'].get('profile_source') != 'component':
+            raise ValueError('Component runtime source requires component Python metadata')
+        if not managed_layout(value) or 'node_runtime' not in build:
+            raise ValueError('Component runtime source requires managed Node.js runtime')
+        if 'dukascopy_node' in build and not (locked or 'promotion' in value):
+            raise ValueError('Suite manifest cannot pin component-owned build.dukascopy_node')
+        version = component_dukascopy_version(value)
+        if version is not None and build.get('dukascopy_node') != version:
+            raise ValueError('Frozen Dukascopy version differs from component metadata')
+        if version is None and 'dukascopy_node' in build:
+            raise ValueError('Frozen Dukascopy version requires pinned component metadata')
     if 'dukascopy_node' in build:
         version=build['dukascopy_node']
         if ('node_runtime' not in build or not isinstance(version,str)
-                or not re.fullmatch(r'[1-9][0-9]*\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)',version)):
+                or not EXACT_NPM_VERSION.fullmatch(version)):
             raise ValueError('build.dukascopy_node requires a private Node.js runtime and an exact version')
     dukascopy_record(value)
     verification=value.get('verification',{})
@@ -753,6 +850,9 @@ def freeze(value, suite_commit, resolver, metadata_loader=None):
         entry.pop('ref', None)
     if metadata_loader is not None:
         discover_python_metadata(lock, metadata_loader)
+    # The controller supplies a loader; pure source-ref planning and historical
+    # fixtures may omit metadata. Packaging/publication requires the frozen pin.
+    project_component_runtime(lock, required=metadata_loader is not None)
     return validate(lock, locked=True)
 
 

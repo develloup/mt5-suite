@@ -323,6 +323,11 @@ jobs:
         run: |
           sudo -n apt-get install -y xvfb xauth locales
           sudo -n locale-gen de_DE.UTF-8
+      - name: Fetch pinned Common qualification source
+        if: steps.resume.outputs.reused != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SUITE_READ_TOKEN || github.token }}
+        run: python -I tools/fetch_dukascopy_qualification.py
       - name: Install, run, reinstall and uninstall the delivered package
         if: steps.resume.outputs.reused != 'true'
         env:

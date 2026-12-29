@@ -26,7 +26,8 @@
       "version": "6.8.3",
       "aqtinstall": "3.3.0"
     },
-    "dukascopy_node": "1.52.0",
+    "external_runtime_source": "component",
+    "dukascopy_qualification_source": "component-v2",
     "node_runtime": {
       "version": "24.24.0",
       "sha256": {

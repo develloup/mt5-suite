@@ -196,6 +196,7 @@ class NodeRuntimeTests(unittest.TestCase):
                 settings,archive,spec=self.make_archive(root,platform)
                 manifest=self.manifest()
                 manifest['build']['node_runtime']=settings
+                manifest['build'].pop("dukascopy_qualification_source", None);manifest['build'].pop("external_runtime_source", None)
                 manifest['build'].pop('dukascopy_node',None)
                 lock=mf.freeze(manifest,'a'*40,lambda *_:'b'*40)
                 config={'runtime_layout':mf.MANAGED_LAYOUT,'entry_points':{},'version':lock['version'],

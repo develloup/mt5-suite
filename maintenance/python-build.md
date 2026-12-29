@@ -24,7 +24,11 @@ During freeze, the Suite inspects pinned project metadata, validates
 selected minors and static dependencies, and records the metadata and
 normalized source digest. Preparation rechecks it, preserves
 `requires-python` and adapts first-party release versions and requirements.
-Historical locks retain their recorded metadata contracts.
+Historical locks retain their recorded metadata contracts. The same metadata
+freeze also supplies the component-owned external downloader requirement
+(see [bundled Node and Dukascopy CLI](distribution.md#bundled-node-and-dukascopy-cli)).
+The Suite provisions the runtime; it does not maintain a second npm package
+version.
 
 ## Build order
 

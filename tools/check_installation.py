@@ -142,6 +142,7 @@ def verify_windows_distribution(root,user,lock,examples=("Experts","Indicators",
 class Verification:
     def __init__(self,lock,installers,output):
         self.lock=lock;self.installers=installers;self.output=output;self.windows=sys.platform=='win32'
+        self.dukascopy_test=ROOT/'.marketforge/dukascopy-qualification.py'
         self.env=environment(output,self.windows);self.checked={};self.pending={};self.venvs=[];self.user_files={};self.public_files={}
         self.user=output/'User data ü';self.user.mkdir(parents=True)
         self.managed_user=self.user/('MarketForge' if self.windows else '.marketforge')
@@ -689,14 +690,47 @@ class Verification:
         self.checked['terminal']=True
 
     def dukascopy_common(self,executable,config,root):
-        env={key:value for key,value in self.env.items() if key.upper()!='MARKETFORGE_INSTALL_ROOT'}
-        output=self.command([executable,'-X','utf8','-I',ROOT/'tools/check_dukascopy.py',
+        env={key:value for key,value in self.env.items() if key.upper() not in
+             ('MARKETFORGE_INSTALL_ROOT','GH_TOKEN','GITHUB_TOKEN')}
+        policy=self.lock['build'].get('dukascopy_qualification_source')
+        component_owned=policy in mf.DUKASCOPY_COMPONENT_POLICIES
+        source=self.dukascopy_test
+        if not source.is_file():
+            raise ValueError('Missing pinned Dukascopy qualification source; run fetch_dukascopy_qualification.py')
+
+        def report_from(output,prefix):
+            rows=[line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
+            if len(rows)!=1:raise ValueError('Missing unique installed Common/Dukascopy report: '+prefix)
+            report=json.loads(rows[0])
+            if not isinstance(report,dict):raise ValueError('Invalid Common/Dukascopy report')
+            return report
+
+        # Historical locks retain their original test recipe, fetched from the
+        # frozen Suite commit. New releases execute the component-owned test.
+        integration=ROOT/'tools/check_dukascopy.py' if component_owned else source
+        output=self.command([executable,'-X','utf8','-I',integration,
                              '--root',root,'--package',self.lock['dukascopy_lock']['package'],
                              '--version',config['python_version']],env=env,timeout=180)
-        prefix='[DUKASCOPY_COMMON] '
-        rows=[line[len(prefix):] for line in output.splitlines() if line.startswith(prefix)]
-        if len(rows)!=1:raise ValueError('Missing unique installed Common/Dukascopy report')
-        report=json.loads(rows[0]);mf.verify_dukascopy_common(report,self.lock)
+        report=report_from(output,'[DUKASCOPY_COMMON] ')
+        if policy=='component-v2':
+            mf.verify_dukascopy_integration(report,self.lock)
+        if component_owned:
+            node=root/'runtime/node'/('node.exe' if self.windows else 'node')
+            output=self.command([executable,'-X','utf8','-I',source,'--node',node],env=env,timeout=180)
+            component=report_from(output,'[DUKASCOPY_COMPONENT_TEST] ')
+            if component.get('package')!=report.get('package'):
+                raise ValueError('Common/Dukascopy component evidence conflicts with installation evidence')
+            if policy=='component-v2':
+                # command() raises on any nonzero exit. Component-specific
+                # diagnostics remain in commands.log, not the release contract.
+                report={'integration':report,'component_test':{
+                    'source':mf.dukascopy_component_test_identity(self.lock),
+                    'package':component['package'],'passed':True}}
+            else:
+                if (set(component)&set(report))-{'package'}:
+                    raise ValueError('Common/Dukascopy component evidence conflicts with installation evidence')
+                report.update(component)
+        mf.verify_dukascopy_common(report,self.lock)
         phase='upgrade' if 'upgrade' in self.evidence.get('payloads',{}) else 'fresh'
         self.evidence.setdefault('dukascopy_common_phases',{})[phase]=report
         self.checked['dukascopy_common']=True

@@ -1,0 +1,23 @@
+"""Synthetic component requirements for offline Suite contract tests."""
+
+TEST_VERSION = '7.8.9'
+
+
+def metadata_loader(mf, manifest, version=TEST_VERSION):
+    names = {manifest['components'][key]['repository']: name
+             for key, name in mf.PYTHON_COMPONENTS.items()}
+    common = manifest['components']['common_py']['repository']
+
+    def load(repository, commit):
+        raw = (f'[project]\nname="{names[repository]}"\nrequires-python=">=3.12"\n'
+               '[project.optional-dependencies]\nfull=[]\n')
+        if repository == common:
+            raw += ('[tool.marketforge.external-runtime.dukascopy]\n'
+                    'commands=["node", "npm", "npx"]\n'
+                    f'package="dukascopy-node@{version}"\n')
+        return raw.encode()
+    return load
+
+
+def freeze_with_runtime(mf, manifest, suite_commit, resolver, version=TEST_VERSION):
+    return mf.freeze(manifest, suite_commit, resolver, metadata_loader(mf, manifest, version))
