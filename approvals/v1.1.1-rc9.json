@@ -1,0 +1,10 @@
+{
+  "candidate_digest": "3c7b482d55564678bcd214f922b460058a3def16c7db050d9b5509ad94c1f39f",
+  "evidence_digest": "sha256:5ad2dfc53963f73dffab6a7cef080a8fd0d362360355dd36c3d961e1abc27b41",
+  "lock_digest": "sha256:7ee3856f8d3f283578bb822509419c47d42000e9823cab1cecb2f42127fbb8a0",
+  "release_id": 504343217,
+  "repository": "develloup/mt5-suite",
+  "schema": 1,
+  "suite_commit": "5f3318858e9497745b9aefd2106fdea932632eac",
+  "version": "v1.1.1-rc9"
+}
