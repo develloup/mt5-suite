@@ -8,7 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import marketforge as mf
-from artifact_store import ReleaseArtifactStore
+from artifact_store import ReleaseArtifactStore, diagnostic_asset
 
 ASSET = 'marketforge-suite-lock.json'
 
@@ -56,7 +56,7 @@ def main():
             if lock.get('dsl_sources'):
                 allowed.add('marketforge-dsl-runtime.zip')
             allowed.update(name + '.zip' for name in mf.expected_cells(lock))
-            if set(assets) - allowed:
+            if {name for name in assets if not diagnostic_asset(name)} - allowed:
                 raise ValueError('Unexpected draft assets')
         elif assets:
             raise ValueError('Draft assets require a frozen baseline')

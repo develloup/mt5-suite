@@ -383,7 +383,20 @@ def build():
         run(command, env=env)
         command = ["ctest", "--test-dir", directory, "--output-on-failure", "--no-tests=error",
                    "--output-junit", reports / f"{name}-tests.xml"]
-        run(command, env=env)
+        try:
+            run(command, env=env)
+        except RuntimeError:
+            # The generic command tail omits early failing CTests. Preserve and
+            # print the complete CTest output (including failed assertions).
+            diagnostics = directory / "Testing" / "Temporary"
+            for filename in ("LastTest.log", "LastTestsFailed.log"):
+                source_log = diagnostics / filename
+                if source_log.is_file():
+                    shutil.copyfile(source_log, reports / f"{name}-{filename}")
+            test_log = reports / f"{name}-LastTest.log"
+            if test_log.is_file():
+                mf.console_print(test_log.read_text(encoding="utf-8", errors="replace"))
+            raise
         test_contract = mf.component_tests
         component = name + "_cpp"
         if test_contract.enabled(lock) and component in test_contract.NATIVE_REPORTS:

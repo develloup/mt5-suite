@@ -99,7 +99,7 @@ def run_python_tests(configuration, projects, metadata, install, execute, python
         # The native job has no Common-Python environment. Run its Python
         # benchmark integration contract here against the just-built Common.
         # Keep cwd outside Common's source tree so it imports the built wheel.
-        execute([python, '-X', 'utf8', '-I', '-m', 'pytest', '-q', '--junitxml', simulator_report,
+        execute([python, '-X', 'utf8', '-X', 'faulthandler', '-I', '-m', 'pytest', '-vv', '-o', 'console_output_style=classic', '--junitxml', simulator_report,
                  simulator_source / 'tests/test_benchmark_market_store_backtest.py'],
                 cwd=work, log=log, extra_environment=env)
         return {'common_py': common_receipt, 'simulator_cpp': evidence.receipt(simulator, simulator_report)}

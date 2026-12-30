@@ -206,7 +206,7 @@ jobs:
         run: python -I -m unittest discover -s tests -p installer_integration.py -v
       - name: Build installer from validated artifacts (no component rebuild)
         if: steps.resume.outputs.reused != 'true'
-        run: python -I tools/package_suite.py --native package-input/native --python package-input/python --platform ${{ matrix.platform }} --output suite-packaging
+        run: python -I tools/release_diagnostics.py capture failure-reports/package.log python -I tools/package_suite.py --native package-input/native --python package-input/python --platform ${{ matrix.platform }} --output suite-packaging
       - name: Store successful release outputs
         if: steps.resume.outputs.reused != 'true'
         env:
@@ -217,6 +217,15 @@ jobs:
           MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
           MF_RUNNER: ${{ matrix.os }}
         run: python -I tools/release_package_bundle.py publish installer
+      - name: Store failure diagnostics in draft release
+        if: failure()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+        run: python -I tools/release_diagnostics.py upload package-${{ matrix.os }} failure-reports suite-packaging
   verify-release:
     needs: [draft, packages-release]
     strategy:
@@ -261,7 +270,7 @@ jobs:
         if: steps.resume.outputs.reused != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python -X utf8 -I tools/check_installation.py --execute --installers installer-input --output installation-validation
+        run: python -I tools/release_diagnostics.py capture failure-reports/verify.log python -X utf8 -I tools/check_installation.py --execute --installers installer-input --output installation-validation
       - name: Store successful installation evidence
         if: steps.resume.outputs.reused != 'true'
         env:
@@ -272,6 +281,15 @@ jobs:
           MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
           MF_RUNNER: ${{ matrix.os }}
         run: python -I tools/release_assembly.py publish
+      - name: Store failure diagnostics in draft release
+        if: failure()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+        run: python -I tools/release_diagnostics.py upload verify-${{ matrix.os }} failure-reports installation-validation
   assemble-release:
     needs: [draft, python-release, cpp-release, packages-release, verify-release]
     runs-on: ${{ needs.draft.outputs.linux_runner }}
@@ -298,7 +316,16 @@ jobs:
           MF_LOCK_ASSET_DIGEST: ${{ needs.draft.outputs.lock_asset_digest }}
         run: |
           python -I tools/release_lock.py get
-          python -I tools/release_assembly.py assemble
+          python -I tools/release_diagnostics.py capture failure-reports/assembly.log python -I tools/release_assembly.py assemble
+      - name: Store failure diagnostics in draft release
+        if: failure()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+          MF_VERSION: ${{ needs.draft.outputs.version }}
+          MF_COMMIT: ${{ needs.draft.outputs.source_commit }}
+        run: python -I tools/release_diagnostics.py upload assembly failure-reports
   finalize-release:
     needs: [draft, python-release, cpp-release, packages-release, verify-release, assemble-release]
     if: ${{ success() && inputs.stable_release_id == '' }}

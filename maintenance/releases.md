@@ -138,3 +138,17 @@ to be distributed.
 Use [verification](verification.md) for acceptance and diagnostic checks.
 Once the stable distribution is accepted, review the user handbook against
 that release and deploy via [documentation maintenance](documentation.md).
+
+### Draft failure diagnostics
+
+Failed release build cells upload `diagnostics-<cell>-<run-id>-<run-attempt>.zip`
+using the existing draft ReleaseArtifactStore, not Actions artifact storage.
+Only top-level diagnostic reports are collected; packaging, installation and
+assembly command output is captured separately. A failed upload does not mask
+or replace the original job failure. No archive is uploaded if no report exists.
+Diagnostics are excluded from draft evidence and resume asset allowlists, never
+used as qualified build inputs, and deleted before RC or stable publication.
+Published asset checks remain strict. Failed drafts retain reports until asset
+or draft deletion (including configured stable-release draft cleanup). Reports
+may contain internal paths and must not be published. Standalone builds without
+an identified draft retain workflow console output only.

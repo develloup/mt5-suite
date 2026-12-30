@@ -29,6 +29,10 @@ def asset_name(name):
     return name
 
 
+def diagnostic_asset(name):
+    return bool(re.fullmatch(r"diagnostics-(?:cpp|python|package|verify|assembly)(?:-[A-Za-z0-9_.-]+)?-[0-9]+-[0-9]+\.zip", name)) and len(name) <= 200
+
+
 class ArtifactStore(ABC):
     @abstractmethod
     def put(self, name, source):

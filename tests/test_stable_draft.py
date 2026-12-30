@@ -60,10 +60,18 @@ class StableDraftTests(unittest.TestCase):
             '        run: python -I -m unittest discover -s tests -p installer_integration.py -v',
             packages,
         )
-        self.assertIn('run: python -I tools/package_suite.py', packages)
+        self.assertIn(
+            'run: python -I tools/release_diagnostics.py capture failure-reports/package.log '
+            'python -I tools/package_suite.py --native package-input/native',
+            packages,
+        )
         verify = build.split('  verify-release:\n', 1)[1].split('  assemble-release:\n', 1)[0]
         self.assertIn('needs: [draft, packages-release]', verify)
-        self.assertIn('run: python -X utf8 -I tools/check_installation.py --execute', verify)
+        self.assertIn(
+            'run: python -I tools/release_diagnostics.py capture failure-reports/verify.log '
+            'python -X utf8 -I tools/check_installation.py --execute',
+            verify,
+        )
 
 
     def test_recovery_uses_existing_draft_and_explicit_digests(self):

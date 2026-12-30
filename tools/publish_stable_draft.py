@@ -12,6 +12,7 @@ import release_notes as notes
 from artifact_store import ReleaseArtifactStore, RC, SHA
 from release_lock import get_lock, validate_lock
 from finalize_rc import EVIDENCE, validate_evidence
+from release_diagnostics import remove_diagnostics
 from release_package_bundle import retrieve
 
 
@@ -123,6 +124,7 @@ def publish(store, lock_digest, api, *, recovery_manifest=None, evidence_digest=
         if lock.get("dsl_sources"):
             raise ValueError("Private DSL releases cannot be published with current tooling")
         notes.generate(api, rs.GitHub(os.environ.get('MF_SOURCE_TOKEN')), store.repository, lock, candidate, bundle, output)
+        remove_diagnostics(store)
         rs.publish(api, store.repository, lock, output, (output/'RELEASE_NOTES.md').read_text(encoding='utf-8'), build_store=store, build_snapshot=before)
         cleanup(api, store.repository, lock, api.get(store.endpoint),
                 include_drafts=os.environ.get('MF_CLEANUP_RC_DRAFTS') == 'true')

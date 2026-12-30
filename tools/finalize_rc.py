@@ -8,14 +8,17 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import marketforge as mf
 from artifact_archive import unpack
-from artifact_store import ReleaseArtifactStore
+from artifact_store import ReleaseArtifactStore, diagnostic_asset
+from release_diagnostics import remove_diagnostics
 from release_lock import ASSET, validate_lock
 
 EVIDENCE = 'marketforge-suite-evidence.zip'
 
 
-def snapshot(store, expected):
+def snapshot(store, expected, *, draft_diagnostics=False):
     rows = store.assets()
+    if draft_diagnostics:
+        rows = {name: row for name, row in rows.items() if not diagnostic_asset(name)}
     if set(rows) != set(expected):
         raise ValueError('Unexpected or missing release assets: ' + str(sorted(set(rows) ^ set(expected))))
     result = {}
@@ -34,7 +37,7 @@ def validate_evidence(store, lock, lock_digest, evidence_digest, *, published=Fa
         raise ValueError("Approval requires a published pre-release")
     cells = mf.expected_cells(lock)
     expected = [ASSET] + (['marketforge-dsl-runtime.zip'] if lock.get('dsl_sources') else []) + [name + '.zip' for name in cells]
-    before = snapshot(store, expected + [EVIDENCE])
+    before = snapshot(store, expected + [EVIDENCE], draft_diagnostics=not published)
     if before[ASSET][2] != lock_digest or before[EVIDENCE][2] != evidence_digest:
         raise ValueError('Workflow digest mismatch')
     with tempfile.TemporaryDirectory() as tmp:
@@ -59,7 +62,7 @@ def validate_evidence(store, lock, lock_digest, evidence_digest, *, published=Fa
             raise ValueError('Evidence checksum mismatch')
         if evidence_reader is not None:
             evidence_reader(folder)
-    if snapshot(store, expected + [EVIDENCE]) != before:
+    if snapshot(store, expected + [EVIDENCE], draft_diagnostics=not published) != before:
         raise ValueError('Assets changed during finalization')
     return before
 
@@ -71,6 +74,7 @@ def finalize(store, lock, lock_digest, evidence_digest):
         raise ValueError('Stable builds require stable publication')
     before = validate_evidence(store, lock, lock_digest, evidence_digest)
     store.check_release(write=True)
+    remove_diagnostics(store)
     if snapshot(store, before) != before:
         raise ValueError('Assets changed before publication')
     store.api.request(store.endpoint, 'PATCH', {'draft': False, 'prerelease': True, 'make_latest': 'false'})

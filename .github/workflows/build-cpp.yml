@@ -340,6 +340,15 @@ jobs:
           MF_COMMIT: ${{ inputs.source_commit }}
           MF_ASSET_NAME: marketforge-cpp-${{ matrix.os }}.zip
         run: python -I tools/cpp_release_bundle.py
+      - name: Store failure diagnostics in draft release
+        if: failure() && inputs.release_id != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MF_RELEASE_ID: ${{ inputs.release_id }}
+          MF_VERSION: ${{ inputs.release_version }}
+          MF_COMMIT: ${{ inputs.source_commit }}
+        run: python -I tools/release_diagnostics.py upload cpp-${{ matrix.os }} cpp-validation/reports
   build-complete:
     needs: [plan, cpp]
     if: ${{ !cancelled() }}
